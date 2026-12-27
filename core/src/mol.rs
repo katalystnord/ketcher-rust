@@ -676,7 +676,7 @@ fn write_groups(
             "DAT" => {
                 line(format!("SDT {n:3} {:30}  {:20}  ", g.field_name, ""));
                 let absolute = g.absolute == Some(true);
-                let mut p = g.label_pos.unwrap_or_else(|| default_label_pos(s, g));
+                let mut p = g.label_pos.unwrap_or_else(|| s.default_label_pos(g, None));
                 if !absolute {
                     p = p - mass_center(s, &g.atoms);
                 }
@@ -713,14 +713,6 @@ fn write_groups(
     for chunk in expanded.chunks(15) {
         let ids: String = chunk.iter().map(|n: &usize| format!(" {n:3}")).collect();
         writeln!(out, "M  SDS EXP{:3}{ids}", chunk.len()).unwrap();
-    }
-}
-
-/// Where a data group's text goes when nobody placed it: right of its atoms.
-pub fn default_label_pos(s: &Struct, g: &SGroup) -> Vec2 {
-    match s.atom_bounds(g.atoms.iter().copied()) {
-        Some(b) => v2(b.max.x + 0.5, b.max.y + 0.5),
-        None => Vec2::default(),
     }
 }
 

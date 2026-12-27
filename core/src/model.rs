@@ -335,6 +335,10 @@ impl SGroup {
     pub fn is_contracted(&self) -> bool {
         self.kind == "SUP" && self.expanded != Some(true)
     }
+    /// Such a group shows numbered attachment points instead of brackets.
+    pub fn is_unnamed_superatom(&self) -> bool {
+        self.kind == "SUP" && self.name.is_empty() && self.class.is_none()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -511,6 +515,17 @@ impl Struct {
             group.atoms.iter().filter_map(|a| self.atoms.get(*a)).map(|a| a.pos).collect();
         let sum = points.iter().fold(Vec2::default(), |s, p| s + *p);
         sum * (1.0 / points.len().max(1) as f64)
+    }
+
+    /// Where a data S-group's text goes when nobody placed it. `bracket` is the
+    /// group's bracket box, when it is known with its labels.
+    pub fn default_label_pos(&self, g: &SGroup, bracket: Option<Rect>) -> Vec2 {
+        let Some(b) = self.atom_bounds(g.atoms.iter().copied()) else { return Vec2::default() };
+        match g.context.as_deref() {
+            Some("Atom") => b.min - v2(0.15, 0.15),
+            Some("Bond") => b.center(),
+            _ => bracket.unwrap_or(b.expand(0.35, 0.55)).max + v2(0.5, 0.5),
+        }
     }
 
     /// Connected components, each in id order.

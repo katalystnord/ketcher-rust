@@ -7,3 +7,6 @@ pub mod model;
 pub mod topology;
 pub mod ket;
 pub mod mol;
+pub mod font;
+pub mod scene;
+pub mod svg;
