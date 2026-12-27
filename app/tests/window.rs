@@ -253,7 +253,9 @@ fn opens_smiles_and_calculates() {
     let mut h = window();
     wait(&mut h);
     if h.state().worker.is_missing() {
-        assert!(std::env::var_os("CI").is_none(), "Indigo must be there in CI");
+        let why = h.state().worker.status.clone();
+        assert!(std::env::var_os("CI").is_none(), "Indigo must be there in CI: {why:?}");
+        eprintln!("SKIPPED: {why:?}; run scripts/fetch-engine.py");
         return;
     }
     h.state_mut().read(b"N[C@@H](C)C(=O)O", Purpose::Open);

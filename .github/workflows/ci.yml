@@ -28,8 +28,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: python3 scripts/fetch-engine.py
         shell: bash
-      - run: cargo test --release --workspace
+      - run: cargo test --release --workspace --no-fail-fast
         env:
+          KETCHER_ENGINE: ${{ github.workspace }}/engine
           KETCHER_DIR: ${{ github.workspace }}/ketcher-upstream
       - uses: actions/upload-artifact@v7
         with:
@@ -43,6 +44,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # The oldest Rust that must work, so that new lints do not break this.
+      - run: rustup toolchain install 1.93 --profile minimal --component clippy,rustfmt
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo +1.93 fmt --check
+      - run: cargo +1.93 clippy --workspace --all-targets -- -D warnings
