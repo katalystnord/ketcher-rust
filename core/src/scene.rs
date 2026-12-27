@@ -147,6 +147,8 @@ pub struct Options {
     pub atom_ids: bool,
     pub bond_ids: bool,
     pub valence_mode: ValenceMode,
+    /// Bonds of chains go around the monomers from one row to the next.
+    pub snake: bool,
 }
 
 impl Default for Options {
@@ -177,6 +179,7 @@ impl Default for Options {
             atom_ids: false,
             bond_ids: false,
             valence_mode: ValenceMode::Default,
+            snake: false,
         }
     }
 }

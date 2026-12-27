@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use egui::{Color32, Context, Event, Key, Modifiers, Pos2, Rect, Sense, Stroke, Ui, vec2};
+use ketcher_core::create::Draft;
 use ketcher_core::edit::Selection;
 use ketcher_core::editor::{Editor, Pointer, Request, SelectMode, Tool};
 use ketcher_core::elements::element;
@@ -11,10 +12,12 @@ use ketcher_core::geom::{Vec2, v2};
 use ketcher_core::ket;
 use ketcher_core::library;
 use ketcher_core::model::{Atom, Id, Image, SGroup, Struct, bond_type, stereo};
+use ketcher_core::monomers::Library;
 use ketcher_core::scene::{Item, Scene};
 use ketcher_indigo::{Action, Format, Input};
 
 use crate::canvas::{self, Highlights, Pictures, View};
+use crate::create::CreateForm;
 use crate::dialogs::{self, Answer, Dialog, Libraries, SaveForm, TemplateForm};
 use crate::files::{self, Read, Save};
 use crate::macromolecules::Panel;
@@ -111,6 +114,7 @@ const LEFT: &[&[&[Button]]] = &[
             ("rgroup-fragment", "R-Group Fragment Tool", "Ctrl+Shift+R"),
             ("rgroup-attpoints", "Attachment Point Tool", "Ctrl+R"),
         ],
+        &[("create-monomer", "Create Monomer", "")],
     ],
     &[
         &[("reaction-plus", "Reaction Plus Tool", "")],
@@ -322,6 +326,7 @@ pub struct Ketcher {
     /// Tool last used from each button with several.
     last_used: Vec<&'static str>,
     pub is_macro: bool,
+    pub library: Library,
     pub panel: Panel,
     recent: Vec<&'static str>,
     rings: Vec<Rc<ketcher_core::edit::Template>>,
@@ -378,13 +383,22 @@ impl Ketcher {
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let settings: Settings =
             storage.and_then(|s| eframe::get_value(s, "settings")).unwrap_or_default();
+        let worker = Worker::new(ctx);
+        let (mut library, mut panel) = (Library::get().clone(), Panel::default());
+        if let Some(own) = storage.and_then(|s| s.get_string("monomers")) {
+            library.restore(&own);
+            worker.set_monomers(library.text());
+        }
+        if let Some(kept) = storage.and_then(|s| eframe::get_value(s, "favorites")) {
+            panel.favorites = kept;
+        }
         let mut editor = Editor::new(Struct::default(), settings.options());
         editor.rotation_step = settings.rotation_step;
         Ketcher {
             editor,
             settings,
             dialog: None,
-            worker: Worker::new(ctx),
+            worker,
             libraries: Libraries::default(),
             pictures: Pictures::default(),
             own_checks: Vec::new(),
@@ -399,7 +413,8 @@ impl Ketcher {
                 .map(|b| b[0].0)
                 .collect(),
             is_macro: false,
-            panel: Panel::default(),
+            library,
+            panel,
             recent: Vec::new(),
             rings: library::read(library::RINGS),
             pending: None,
@@ -416,6 +431,10 @@ impl Ketcher {
             own_picture: None,
             to_copy: None,
         }
+    }
+
+    pub fn canvas_width(&self) -> f32 {
+        self.canvas.width()
     }
 
     pub fn view(&self) -> View {
@@ -581,6 +600,11 @@ impl Ketcher {
             "settings" => {
                 self.dialog =
                     Some(Dialog::Settings { form: Box::new(self.settings.clone()), tab: 0 });
+            }
+            "create-monomer" => {
+                if let Some(draft) = Draft::new(&self.editor.doc, &self.editor.selection) {
+                    self.dialog = Some(Dialog::Create(Box::new(CreateForm::new(draft))));
+                }
             }
             "delete" => self.editor.delete_selection(),
             "fullscreen-enter" => {
@@ -1017,6 +1041,7 @@ impl Ketcher {
 
     pub fn apply_settings(&mut self, s: Settings) {
         self.editor.options = s.options();
+        self.editor.options.snake = self.is_snake();
         self.editor.rotation_step = s.rotation_step;
         self.settings = s;
         self.editor.refresh();
@@ -1428,6 +1453,10 @@ impl Ketcher {
                 }
                 self.top_group(ui, group);
             }
+            if self.is_macro {
+                divide(ui);
+                self.layout_buttons(ui);
+            }
             if self.worker.is_busy() {
                 ui.add(egui::Spinner::new().size(16.0).color(theme::PRIMARY));
             }
@@ -1439,6 +1468,7 @@ impl Ketcher {
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| self.top_group(ui, right),
                 );
+                divide(ui);
                 self.mode_menu(ui);
                 if self.worker.is_missing() {
                     let orange = Color32::from_rgb(170, 80, 0);
@@ -1487,7 +1517,11 @@ impl Ketcher {
     /// Which format Copy produces.
     fn copy_format(&mut self, ui: &mut Ui) {
         let name = settings::COPY[self.settings.copy_format.min(3)].0;
-        let r = theme::button(ui, &format!("Copy format: {name}"), true, true);
+        let r = theme::button(ui, &format!("Copy format: {name}     "), true, true);
+        // The arrow, which the font does not have.
+        let c = r.rect.right_center() - vec2(13.0, 0.0);
+        let points = vec![c + vec2(-4.0, -2.0), c + vec2(4.0, -2.0), c + vec2(0.0, 3.0)];
+        ui.painter().add(egui::Shape::convex_polygon(points, Color32::WHITE, Stroke::NONE));
         egui::Popup::menu(&r).align(egui::RectAlign::TOP_END).show(|ui| {
             ui.set_width(170.0);
             for (i, (_, name)) in settings::COPY.iter().enumerate() {
@@ -1554,7 +1588,13 @@ impl Ketcher {
         let ctx = ui.ctx().clone();
         let shown = button.iter().find(|b| b.0 == self.last_used[at]).unwrap_or(&button[0]);
         let on = self.active == shown.0;
-        let r = icon_button(ui, shown.0, &tip(shown.1, shown.2), on);
+        let enabled = match shown.0 {
+            "enhanced-stereo" => Dialog::stereo(self).is_some(),
+            "create-monomer" => Draft::is_possible(&self.editor.doc, &self.editor.selection),
+            _ => true,
+        };
+        let show = |ui: &mut Ui| icon_button(ui, shown.0, &tip(shown.1, shown.2), on);
+        let r = ui.add_enabled_ui(enabled, show).inner;
         if r.clicked() {
             self.run(&ctx, shown.0);
         }
@@ -1700,11 +1740,10 @@ impl Ketcher {
             let margin = egui::Margin { left, right, top, bottom };
             egui::Frame::new().fill(theme::CANVAS).inner_margin(margin)
         };
-        let top = egui::Panel::top("top").show_separator_line(false).frame(bar(12, 12, 12, 0));
-        top.show(ui, |ui| {
-            theme::group(egui::Margin { left: 2, right: 2, top: 4, bottom: 4 })
-                .show(ui, |ui| self.top_bar(ui));
-        });
+        let top = egui::Panel::top("top").show_separator_line(false).frame(
+            egui::Frame::new().fill(Color32::WHITE).inner_margin(egui::Margin::symmetric(12, 6)),
+        );
+        let under = top.show(ui, |ui| self.top_bar(ui)).response.rect;
         let bottom = egui::Panel::bottom("bottom").show_separator_line(false);
         bottom.frame(bar(6, 6, 0, 6)).show(ui, |ui| self.bottom_bar(ui));
         if self.is_macro {
@@ -1732,6 +1771,12 @@ impl Ketcher {
             });
         }
         egui::CentralPanel::no_frame().show(ui, |ui| self.canvas_ui(ui));
+        // The line below the toolbar, fading out over the canvas.
+        for (i, gray) in [235, 239, 242, 246, 248, 250, 251].into_iter().enumerate() {
+            let y = under.bottom() + i as f32;
+            let row = Rect::from_x_y_ranges(under.x_range(), y..=y + 1.0);
+            ui.painter().rect_filled(row, 0.0, Color32::from_gray(gray));
+        }
 
         for request in std::mem::take(&mut self.editor.requests) {
             match request {
@@ -1746,7 +1791,8 @@ impl Ketcher {
     fn title(&self) -> String {
         let name = self.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy());
         let mark = if self.has_changes() { "*" } else { "" };
-        name.map_or("Ketcher".into(), |n| format!("{mark}{n} - Ketcher"))
+        let program = concat!("Ketcher ", env!("CARGO_PKG_VERSION"));
+        name.map_or(program.into(), |n| format!("{mark}{n} - {program}"))
     }
 }
 
@@ -1763,6 +1809,8 @@ impl eframe::App for Ketcher {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, "settings", &self.settings);
+        eframe::set_value(storage, "favorites", &self.panel.favorites);
+        storage.set_string("monomers", self.library.own());
     }
 }
 

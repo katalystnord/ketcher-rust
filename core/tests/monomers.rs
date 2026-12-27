@@ -162,3 +162,24 @@ fn ket_keeps_monomers() {
     assert_eq!((back.monomers.len(), back.links.len()), (6, 5));
     assert_eq!(ket::write(&back), text);
 }
+
+#[test]
+fn chains_are_laid_out_in_rows() {
+    let mut s = chain("ACDEFG");
+    s.arrange_in_rows(4);
+    let at: Vec<Vec2> = s.monomers.values().map(|m| m.pos).collect();
+    assert_eq!((at[0], at[3], at[4]), (v2(1.25, 1.25), v2(5.75, 1.25), v2(1.25, 2.75)));
+    let kinds = Kinds::of(&s);
+    let ways: Vec<usize> = s.links.values().map(|l| s.link_way(l, &kinds, true).len()).collect();
+    assert_eq!(ways, [2, 2, 2, 6, 2]);
+
+    let mut s = Struct::default();
+    for name in ["A", "C", "G"] {
+        s.append(&preset(name), None);
+    }
+    s.arrange_in_rows(4);
+    let kinds = Kinds::of(&s);
+    let of = |c: Class| s.monomers.values().filter(move |m| kinds.get(m).class == c);
+    let bases: Vec<Vec2> = of(Class::Base).map(|m| m.pos).collect();
+    assert_eq!(bases, [v2(1.25, 2.75), v2(4.25, 2.75), v2(1.25, 6.3)]);
+}

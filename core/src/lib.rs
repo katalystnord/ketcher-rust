@@ -1,6 +1,7 @@
 //! Headless core of Ketcher in Rust: model, chemistry rules, file formats,
 //! editing and drawing. Nothing in here knows about a window.
 
+pub mod create;
 pub mod edit;
 pub mod editor;
 pub mod elements;

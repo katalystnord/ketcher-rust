@@ -361,10 +361,17 @@ impl Highlights<'_> {
                 }
                 Item::Link(id) => {
                     let mark = self.scene.marks.iter().find(|m| m.item == Item::Link(id));
-                    if let Some(Form::Path(segs, _)) = mark.map(|m| &m.form)
-                        && let [Seg::Move(a), Seg::Line(b)] = segs[..]
-                    {
-                        plate(view.pos(a), view.pos(b), 0.3 * r);
+                    if let Some(Form::Path(segs, _)) = mark.map(|m| &m.form) {
+                        let mut from = None;
+                        for seg in segs {
+                            let (Seg::Move(to) | Seg::Line(to) | Seg::Curve(_, _, to)) = seg else {
+                                continue;
+                            };
+                            if let (Some(from), Seg::Line(_)) = (from, seg) {
+                                plate(view.pos(from), view.pos(*to), 0.3 * r);
+                            }
+                            from = Some(*to);
+                        }
                     }
                 }
                 other => {

@@ -22,13 +22,14 @@ pub struct Panel {
     search: String,
     pub tab: usize,
     is_hidden: bool,
+    is_snake: bool,
     /// Section of the RNA tab that is open.
     section: usize,
-    /// Places of the favorites in the library.
-    favorites: BTreeSet<usize>,
+    /// Keys of the favorites.
+    pub favorites: BTreeSet<String>,
     card_width: f32,
     /// The one in hand.
-    chosen: Option<usize>,
+    chosen: Option<String>,
 }
 
 impl Default for Panel {
@@ -37,6 +38,7 @@ impl Default for Panel {
             search: String::new(),
             tab: 1,
             is_hidden: false,
+            is_snake: false,
             section: 0,
             favorites: BTreeSet::new(),
             card_width: 71.0,
@@ -78,6 +80,8 @@ enum Use {
 impl Ketcher {
     pub fn set_macro(&mut self, ctx: &egui::Context, on: bool) {
         self.is_macro = on;
+        self.editor.options.snake = self.is_snake();
+        self.editor.refresh();
         self.panel.chosen = None;
         self.editor.cancel();
         self.run(ctx, "select-rectangle");
@@ -94,7 +98,7 @@ impl Ketcher {
             |x: f32| Rect::from_center_size(rect.left_center() + vec2(x, 0.0), vec2(20.0, 20.0));
         theme::paint_icon(ui, icon, box_of(14.0), ink);
         let left = egui::Align2::LEFT_CENTER;
-        let font = egui::FontId::proportional(13.0);
+        let font = egui::FontId::new(13.0, egui::FontFamily::Name("canvas-bold".into()));
         ui.painter().text(rect.left_center() + vec2(29.0, 0.0), left, name, font, ink);
         chevron(ui, rect.right_center() - vec2(10.0, 0.0), false, ink);
         let ctx = ui.ctx().clone();
@@ -107,6 +111,42 @@ impl Ketcher {
                 }
             }
         });
+    }
+
+    pub fn is_snake(&self) -> bool {
+        self.is_macro && self.panel.is_snake
+    }
+
+    /// Lay the chains out in rows that fit the canvas.
+    pub fn arrange(&mut self) {
+        if self.editor.doc.monomers.is_empty() {
+            return;
+        }
+        let per_row = self.per_row();
+        self.editor.edit(|s| s.arrange_in_rows(per_row));
+        self.center_soon = true;
+    }
+
+    fn per_row(&self) -> usize {
+        ((self.canvas_width() / 60.0) as usize).saturating_sub(2).max(1)
+    }
+
+    /// Two buttons for how chains are laid out.
+    pub fn layout_buttons(&mut self, ui: &mut Ui) {
+        let snake = self.panel.is_snake;
+        for (icon, name, is) in [
+            ("flex-layout-mode", "Flex layout", false),
+            ("snake-layout-mode", "Snake layout", true),
+        ] {
+            if theme::icon_button(ui, icon, name, snake == is).clicked() {
+                self.panel.is_snake = is;
+                self.editor.options.snake = is;
+                self.editor.refresh();
+                if is {
+                    self.arrange();
+                }
+            }
+        }
     }
 
     pub fn library_width(&self) -> f32 {
@@ -137,26 +177,34 @@ impl Ketcher {
             theme::tabs(ui, &mut self.panel.tab, &TABS);
             egui::Frame::new().fill(BACK).inner_margin(8.0).show(ui, |ui| {
                 let scroll = egui::ScrollArea::vertical().id_salt(self.panel.tab);
-                scroll.auto_shrink(false).show(ui, |ui| used = self.panel.cards(ui));
+                scroll.auto_shrink(false).show(ui, |ui| used = self.panel.cards(ui, &self.library));
             });
         });
         let Some((i, how)) = used else { return };
-        let library = Library::get();
+        let entry = &self.library.entries[i];
+        let key = entry.key.clone();
         match how {
             Use::Favor => {
-                if !self.panel.favorites.remove(&i) {
-                    self.panel.favorites.insert(i);
+                if !self.panel.favorites.remove(&key) {
+                    self.panel.favorites.insert(key);
                 }
             }
             Use::Take => {
-                self.panel.chosen = Some(i);
+                let piece = self.library.piece(entry);
+                self.panel.chosen = Some(key);
                 self.active = "monomer".into();
-                self.choose(Tool::Monomer(Rc::new(library.piece(&library.entries[i]))));
+                self.choose(Tool::Monomer(Rc::new(piece)));
             }
             Use::Append => {
-                let piece = library.piece(&library.entries[i]);
+                let piece = self.library.piece(entry);
                 let is_first = self.editor.doc.is_empty();
-                self.editor.edit(|s| drop(s.append(&piece, None)));
+                let rows = self.is_snake().then(|| self.per_row());
+                self.editor.edit(|s| {
+                    s.append(&piece, None);
+                    if let Some(n) = rows {
+                        s.arrange_in_rows(n);
+                    }
+                });
                 if is_first {
                     self.center_soon = true;
                 }
@@ -172,13 +220,13 @@ impl Ketcher {
 }
 
 impl Panel {
-    fn cards(&mut self, ui: &mut Ui) -> Option<(usize, Use)> {
+    fn cards(&mut self, ui: &mut Ui, library: &Library) -> Option<(usize, Use)> {
         self.card_width = ((ui.available_width() - 8.0) / 3.0).floor();
         let wanted = self.search.trim().to_lowercase();
-        let all = Library::get().entries.iter().enumerate();
+        let all = library.entries.iter().enumerate();
         let found: Vec<(usize, &Entry)> = all
-            .filter(|(i, e)| match self.tab {
-                0 => self.favorites.contains(i),
+            .filter(|(_, e)| match self.tab {
+                0 => self.favorites.contains(&e.key),
                 t => place(e).0 == t,
             })
             .filter(|(_, e)| {
@@ -238,7 +286,7 @@ impl Panel {
             for row in part.chunks(3) {
                 ui.horizontal(|ui| {
                     for (i, e) in row {
-                        if let Some(how) = self.card(ui, *i, e) {
+                        if let Some(how) = self.card(ui, e) {
                             used = Some((*i, how));
                         }
                     }
@@ -248,9 +296,9 @@ impl Panel {
         used
     }
 
-    fn card(&self, ui: &mut Ui, i: usize, e: &Entry) -> Option<Use> {
+    fn card(&self, ui: &mut Ui, e: &Entry) -> Option<Use> {
         let (rect, r) = ui.allocate_exact_size(vec2(self.card_width, 48.0), Sense::click());
-        let on = self.chosen == Some(i);
+        let on = self.chosen.as_ref() == Some(&e.key);
         r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, on, &e.alias));
         if !ui.is_rect_visible(rect) {
             return None;
@@ -279,7 +327,7 @@ impl Panel {
             };
             p.rect_stroke(rect, 4.0, line, egui::StrokeKind::Inside);
         }
-        let is_kept = self.favorites.contains(&i);
+        let is_kept = self.favorites.contains(&e.key);
         let star = Rect::from_center_size(rect.right_top() + vec2(-10.0, 17.0), vec2(16.0, 16.0));
         let s = ui.interact(star, r.id.with("star"), Sense::click());
         s.widget_info(|| {

@@ -18,6 +18,7 @@ use ketcher_indigo::{Action, Properties};
 use crate::app::Ketcher;
 use crate::app::chevron;
 use crate::canvas::{self, View};
+use crate::create::CreateForm;
 use crate::files;
 use crate::rich::Rich;
 use crate::settings::{self, Settings};
@@ -26,6 +27,7 @@ use crate::view3d::{self, View3d};
 use crate::worker::{Output, Purpose};
 
 pub enum Dialog {
+    Create(Box<CreateForm>),
     Atom(Box<AtomForm>),
     Bond {
         ids: Vec<Id>,
@@ -444,7 +446,7 @@ fn row<T>(ui: &mut Ui, label: &str, content: impl FnOnce(&mut Ui) -> T) -> T {
     out.inner
 }
 
-fn field(ui: &mut Ui, label: &str, text: &mut String, valid: bool) {
+pub fn field(ui: &mut Ui, label: &str, text: &mut String, valid: bool) {
     let l = ui.label(label);
     outlined(ui, valid, |ui| {
         let width = wide(ui);
@@ -467,7 +469,7 @@ fn outlined(ui: &mut Ui, valid: bool, content: impl FnOnce(&mut Ui)) {
     });
 }
 
-fn combo<T: AsRef<str>>(ui: &mut Ui, label: &str, value: &mut usize, names: &[T]) {
+pub fn combo<T: AsRef<str>>(ui: &mut Ui, label: &str, value: &mut usize, names: &[T]) {
     let l = ui.label(label);
     let width = wide(ui);
     egui::ComboBox::from_id_salt(label)
@@ -489,7 +491,7 @@ fn number<T: Copy + PartialEq>(ui: &mut Ui, label: &str, value: &mut T, all: &[(
     }
 }
 
-fn grid<T>(ui: &mut Ui, id: &str, content: impl FnOnce(&mut Ui) -> T) -> T {
+pub fn grid<T>(ui: &mut Ui, id: &str, content: impl FnOnce(&mut Ui) -> T) -> T {
     let rows = egui::Grid::new(id).num_columns(2).spacing([12.0, 7.0]);
     rows.show(ui, |ui| {
         ui.spacing_mut().text_edit_width = 170.0;
@@ -853,6 +855,7 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
             }
             answer == Answer::Stay && !new
         }
+        Dialog::Create(form) => form.show(app, ctx),
         Dialog::Save(form) => save(app, ctx, form),
         Dialog::View3d(view) => {
             let space = ctx.content_rect().size() * vec2(0.6, 0.6);

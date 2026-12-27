@@ -1,6 +1,7 @@
 //! Runs Indigo on a thread of its own, so that the window never waits for it.
 
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 
 use ketcher_core::model::Struct;
 use ketcher_indigo::{Engine, Properties};
@@ -32,6 +33,8 @@ pub enum Output {
 type Work = Box<dyn FnOnce(&Engine) -> Result<Output, String> + Send>;
 
 pub struct Worker {
+    /// Monomers for the engine to know from the next job on.
+    monomers: Arc<Mutex<Option<String>>>,
     jobs: Option<Sender<(u64, Purpose, Work)>>,
     done: Receiver<(u64, Purpose, Result<Output, String>)>,
     next: u64,
@@ -47,14 +50,20 @@ impl Worker {
         let (outbox, done) = channel();
         let (tell, version) = channel();
         let ctx = ctx.clone();
+        let monomers = Arc::new(Mutex::new(None::<String>));
+        let news = monomers.clone();
         std::thread::spawn(move || {
-            let engine = Engine::find().map(|mut e| {
+            let mut engine = Engine::find().map(|mut e| {
                 e.set_monomers(ketcher_core::monomers::LIBRARY);
                 e
             });
             let _ = tell.send(engine.as_ref().map(Engine::version).map_err(Clone::clone));
             ctx.request_repaint();
             for (id, purpose, work) in inbox {
+                let new = news.lock().ok().and_then(|mut n| n.take());
+                if let (Ok(e), Some(ket)) = (&mut engine, new) {
+                    e.set_monomers(&ket);
+                }
                 let result = match &engine {
                     Ok(e) => work(e),
                     Err(e) => Err(format!("This needs the Indigo library: {e}.")),
@@ -65,7 +74,13 @@ impl Worker {
                 ctx.request_repaint();
             }
         });
-        Worker { jobs: Some(jobs), done, next: 0, waiting: 0, version, status: None }
+        Worker { monomers, jobs: Some(jobs), done, next: 0, waiting: 0, version, status: None }
+    }
+
+    pub fn set_monomers(&self, ket: String) {
+        if let Ok(mut m) = self.monomers.lock() {
+            *m = Some(ket);
+        }
     }
 
     pub fn is_missing(&self) -> bool {

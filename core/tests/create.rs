@@ -1,0 +1,112 @@
+//! Making monomers out of structures.
+
+use ketcher_core::create::{About, Draft};
+use ketcher_core::edit::Selection;
+use ketcher_core::geom::v2;
+use ketcher_core::ket;
+use ketcher_core::model::{Atom, Bond, Id, Struct};
+use ketcher_core::monomers::{Class, Kinds, Library, LinkEnd};
+use ketcher_core::scene::Item;
+
+/// N, C, C, O, =O of an amino acid, then a CH3 on the alpha carbon.
+fn alanine() -> (Struct, Vec<Id>) {
+    let mut s = Struct::default();
+    let atoms =
+        [("N", 0., 0.), ("C", 1., 0.), ("C", 2., 0.), ("O", 3., 0.), ("O", 2., 1.), ("C", 1., 1.)];
+    let ids: Vec<Id> =
+        atoms.iter().map(|(l, x, y)| s.atoms.add(Atom::new(l, v2(*x, *y)))).collect();
+    for (a, b, kind) in [(0, 1, 1), (1, 2, 1), (2, 3, 1), (2, 4, 2), (1, 5, 1)] {
+        s.bonds.add(Bond::new(ids[a], ids[b], kind, 0));
+    }
+    (s, ids)
+}
+fn about(code: &str) -> About {
+    let (class, analog) = (Some(Class::Peptide), "A".into());
+    About { class, analog, code: code.into(), name: "Test one".into(), ..About::default() }
+}
+
+#[test]
+fn an_amino_acid_becomes_a_monomer() {
+    let (mut s, _) = alanine();
+    let mut library = Library::get().clone();
+    let mut d = Draft::new(&s, &Selection::new()).unwrap();
+    let ids: Vec<Id> = d.part.atoms.ids().collect();
+    assert!(d.problems(&about("Mine"), &library).iter().any(|p| p.contains("at least one")));
+    d.toggle(ids[0]);
+    assert_eq!((d.points.len(), d.part.atoms.len()), (1, 7), "a hydrogen leaves the nitrogen");
+    d.toggle(ids[3]);
+    assert_eq!((d.points[1].number, d.points[1].leaving), (2, ids[3]));
+    assert_eq!(d.warning(Class::Peptide), None);
+    d.renumber(0, 2);
+    assert!(d.warning(Class::Peptide).is_some());
+    d.renumber(0, 1);
+    assert_eq!(d.problems(&about("Mine"), &library), Vec::<&str>::new());
+    assert!(!d.problems(&about("A"), &library).is_empty(), "taken");
+    assert!(!d.problems(&about("a b"), &library).is_empty(), "no spaces");
+
+    let (key, template) = d.template(&about("Mine")).unwrap();
+    assert_eq!(key, "monomerTemplate-Mine___Test one");
+    let point = &template["attachmentPoints"][1];
+    let atom =
+        |i: &serde_json::Value| template["atoms"][i.as_u64().unwrap() as usize]["label"].clone();
+    assert_eq!(atom(&point["attachmentAtom"]), "C");
+    assert_eq!(atom(&point["leavingGroup"]["atoms"][0]), "O");
+    library.add_own(&key, template.clone());
+    assert!(library.entries.iter().any(|e| e.alias == "Mine"));
+    let mut again = Library::get().clone();
+    again.restore(&library.own());
+    assert!(again.has("alias", "Mine", Class::Peptide));
+
+    let id = d.replace(&mut s, &key, &template);
+    assert_eq!((s.atoms.len(), s.monomers.len()), (0, 1));
+    let back = ket::read(&ket::write(&s)).unwrap();
+    let kind = Kinds::of(&back).get(back.monomers.values().next().unwrap());
+    assert_eq!((kind.class, kind.points), (Class::Peptide, vec!["R1".into(), "R2".into()]));
+    assert!(s.monomers.contains(id));
+}
+
+#[test]
+fn a_part_keeps_its_bond_to_the_rest() {
+    let (mut s, ids) = alanine();
+    // Without the methyl group, whose bond is cut.
+    let sel: Selection = ids[..5].iter().map(|a| Item::Atom(*a)).collect();
+    let d = Draft::new(&s, &sel).unwrap();
+    assert_eq!(d.points.iter().map(|p| p.number).collect::<Vec<_>>(), [3]);
+    let (key, template) = d.template(&about("Mine")).unwrap();
+    let id = d.replace(&mut s, &key, &template);
+    assert_eq!(s.atoms.len(), 1);
+    let link = s.links.values().next().unwrap();
+    assert_eq!(link.ends, [LinkEnd::Monomer(id, "R3".into()), LinkEnd::Atoms(vec![ids[5]])]);
+}
+
+#[test]
+fn some_parts_cannot_become_monomers() {
+    let (mut s, ids) = alanine();
+    assert!(!Draft::is_possible(&Struct::default(), &Selection::new()));
+    // A double bond may not be cut.
+    let sel: Selection = ids[..4].iter().map(|a| Item::Atom(*a)).collect();
+    assert!(!Draft::is_possible(&s, &sel));
+    // An R-group at the end gives the number of its point.
+    let a = s.atoms.get_mut(ids[5]).unwrap();
+    (a.label, a.rglabel) = ("R#".into(), Some(1 << 3));
+    let d = Draft::new(&s, &Selection::new()).unwrap();
+    assert_eq!((d.points[0].number, d.points[0].leaving == ids[5]), (4, true));
+    assert_eq!(d.part.atoms.get(d.points[0].leaving).unwrap().label, "H");
+}
+
+#[test]
+fn clicks_go_through_the_ways_to_attach() {
+    let (s, _) = alanine();
+    let mut d = Draft::new(&s, &Selection::new()).unwrap();
+    let ids: Vec<Id> = d.part.atoms.ids().collect();
+    let mut state = |id: Id| {
+        d.toggle(id);
+        d.points.first().map(|p| p.leaving == id)
+    };
+    // The nitrogen loses a hydrogen, leaves, does nothing. An oxygen leaves first.
+    assert_eq!([state(ids[0]), state(ids[0]), state(ids[0])], [Some(false), Some(true), None]);
+    assert_eq!([state(ids[3]), state(ids[3]), state(ids[3])], [Some(true), Some(false), None]);
+    // The alpha carbon only has a hydrogen, the double-bonded oxygen nothing.
+    assert_eq!([state(ids[1]), state(ids[1]), state(ids[4])], [Some(false), None, None]);
+    assert_eq!(d.part.atoms.len(), 6);
+}

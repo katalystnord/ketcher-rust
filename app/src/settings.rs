@@ -160,6 +160,7 @@ impl Settings {
                 // The 2009 rules differ in Indigo only.
                 ValenceMode::Default
             },
+            snake: false,
         }
     }
 

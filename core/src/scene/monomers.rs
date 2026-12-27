@@ -2,7 +2,7 @@
 //! Ketcher's, for a scale of 40 pixels.
 
 use super::*;
-use crate::monomers::{Class, Kind, Kinds, LinkEnd};
+use crate::monomers::{Class, Kind, Kinds};
 
 const TEXT: Color = [0x33, 0x33, 0x33];
 const GRAY: Color = [0x58, 0x58, 0x58];
@@ -108,6 +108,19 @@ fn rounded(points: &[Vec2], r: f64) -> Vec<Seg> {
     out
 }
 
+/// A line with its corners rounded off.
+fn bent(way: &[Vec2], r: f64) -> Vec<Seg> {
+    let mut out = vec![Seg::Move(way[0])];
+    for w in way.windows(3) {
+        let (a, p, b) = (w[0], w[1], w[2]);
+        let near = |q: Vec2| p + (q - p) * (r / q.dist(p)).min(0.5);
+        let (from, to) = (near(a), near(b));
+        out.extend([Seg::Line(from), Seg::Curve(from.lerp(p, 0.55), to.lerp(p, 0.55), to)]);
+    }
+    out.push(Seg::Line(way[way.len() - 1]));
+    out
+}
+
 /// Corners of the outline from the middle, in pixels, and their rounding. The
 /// circle of a phosphate has none.
 pub fn monomer_outline(class: Class) -> (Vec<Vec2>, f64) {
@@ -147,22 +160,18 @@ impl Builder<'_> {
             return;
         }
         let k = self.o.scale / 40.0;
-        let place = |e: &LinkEnd| match e {
-            LinkEnd::Monomer(m, _) => s.monomers.get(*m).map(|m| m.pos),
-            LinkEnd::Atoms(a) => a.first().map(|a| match s.contracted_group_of(*a) {
-                Some(g) => s.sgroups.get(g).map_or(s.pos(*a), |g| s.contracted_pos(g)),
-                None => s.pos(*a),
-            }),
-        };
+        let kinds = Kinds::of(s);
         for (id, l) in s.links.iter() {
-            let (Some(a), Some(b)) = (place(&l.ends[0]), place(&l.ends[1])) else { continue };
+            let way = s.link_way(l, &kinds, self.o.snake);
+            if way.len() < 2 {
+                continue;
+            }
             let dash = l.is_hydrogen().then_some((2.0 * k, 2.0 * k));
             let paint = Paint { stroke: Some(TEXT), width: k, fill: None, dash };
-            let (a, b) = (a * self.o.scale, b * self.o.scale);
-            self.path(Item::Link(id), DATA, [Seg::Move(a), Seg::Line(b)], paint);
+            let way: Vec<Vec2> = way.into_iter().map(|p| p * self.o.scale).collect();
+            self.path(Item::Link(id), DATA, bent(&way, 4.0 * k), paint);
         }
 
-        let kinds = Kinds::of(s);
         let places = s.places(&kinds);
         for (id, m) in s.monomers.iter() {
             let (item, kind, c) = (Item::Monomer(id), kinds.get(m), m.pos * self.o.scale);

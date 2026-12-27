@@ -395,6 +395,88 @@ impl Struct {
         out
     }
 
+    /// The points a bond is drawn through. In the snake layout the bonds of a
+    /// chain leave to the right and come in from the left.
+    pub fn link_way(&self, l: &Link, kinds: &Kinds, snake: bool) -> Vec<Vec2> {
+        let end = |e: &LinkEnd| match e {
+            LinkEnd::Monomer(m, _) => self.monomers.get(*m).map(|m| m.pos),
+            LinkEnd::Atoms(a) => a.first().map(|a| match self.contracted_group_of(*a) {
+                Some(g) => self.sgroups.get(g).map_or(self.pos(*a), |g| self.contracted_pos(g)),
+                None => self.pos(*a),
+            }),
+        };
+        let (Some(a), Some(b)) = (end(&l.ends[0]), end(&l.ends[1])) else { return Vec::new() };
+        let point = |i: usize| match &l.ends[i] {
+            LinkEnd::Monomer(m, p) => self
+                .monomers
+                .get(*m)
+                .filter(|m| kinds.get(m).class != Class::Base)
+                .map_or("", |_| p.as_str()),
+            LinkEnd::Atoms(_) => "",
+        };
+        let (a, b) = match (point(0), point(1)) {
+            ("R2", "R1") => (a, b),
+            ("R1", "R2") => (b, a),
+            _ => return vec![a, b],
+        };
+        let d = b - a;
+        if !snake || d.y.abs() < 0.05 && d.x > 0.0 {
+            return vec![a, b];
+        }
+        // Clear of the monomer, on both sides.
+        let out = 0.9;
+        let right = a.x + out;
+        if d.x > 2.0 * out {
+            return vec![a, v2(right, a.y), v2(right, b.y), b];
+        }
+        let left = b.x - out;
+        // Below the first row's bases, and between the rows.
+        let turn = if d.y > 1.2 { b.y - 0.675 } else { a.y.max(b.y) + 0.9 };
+        vec![a, v2(right, a.y), v2(right, turn), v2(left, turn), v2(left, b.y), b]
+    }
+
+    /// Put the chains in rows of so many monomers, a base below its sugar.
+    pub fn arrange_in_rows(&mut self, per_row: usize) {
+        let kinds = Kinds::of(self);
+        let class = |s: &Struct, id: Id| s.monomers.get(id).map(|m| kinds.get(m).class);
+        let mut bases: HashMap<Id, Id> = HashMap::new();
+        for ((id, point), (other, _)) in self.at_points() {
+            if point == "R3"
+                && class(self, id) == Some(Class::Sugar)
+                && class(self, other) == Some(Class::Base)
+            {
+                bases.insert(id, other);
+            }
+        }
+        let hanging: BTreeSet<Id> = bases.values().copied().collect();
+        let mut chains = self.chains();
+        chains.retain(|c| !c.iter().all(|id| hanging.contains(id)));
+        // From the top, and a little from the left.
+        let weight = |c: &Vec<Id>| {
+            let p = self.monomers.get(c[0]).map_or(v2(0.0, 0.0), |m| m.pos);
+            p.y + 0.01 * p.x
+        };
+        chains.sort_by(|a, b| weight(a).total_cmp(&weight(b)));
+
+        let mut at = v2(1.25, 1.25);
+        for chain in chains {
+            for row in chain.chunks(per_row.max(1)) {
+                let mut is_tall = false;
+                for (i, id) in row.iter().enumerate() {
+                    let p = at + v2(i as f64 * STEP, 0.0);
+                    if let Some(m) = self.monomers.get_mut(*id) {
+                        m.pos = p;
+                    }
+                    if let Some(m) = bases.get(id).and_then(|b| self.monomers.get_mut(*b)) {
+                        m.pos = p + v2(0.0, STEP);
+                        is_tall = true;
+                    }
+                }
+                at.y += if is_tall { 3.55 } else { STEP };
+            }
+        }
+    }
+
     /// Numbers and end marks of the monomers in their chains.
     pub fn places(&self, kinds: &Kinds) -> BTreeMap<Id, Place> {
         let at = self.at_points();
@@ -453,7 +535,7 @@ impl Struct {
         }
     }
 
-    fn add_template(&mut self, key: &str, value: &Value) {
+    pub(crate) fn add_template(&mut self, key: &str, value: &Value) {
         if !self.unknown.defs.iter().any(|d| d.0 == key) {
             self.unknown.defs.push((key.into(), value.clone()));
         }
@@ -504,14 +586,17 @@ impl Struct {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     /// Key of its template, or of a group of three.
-    key: String,
+    pub key: String,
     pub alias: String,
     pub kind: Kind,
     pub is_preset: bool,
 }
 
+#[derive(Clone)]
 pub struct Library {
     all: Map<String, Value>,
+    /// Keys of what was added to Ketcher's own.
+    own: Vec<String>,
     /// In the order they are listed.
     pub entries: Vec<Entry>,
     /// Choices and mixtures it has, by what they are made of.
@@ -534,6 +619,11 @@ impl Library {
             (text(v, "subtype") == "mixture", ids)
         });
         let choices = choices.collect();
+        let entries = Library::list(&all);
+        Library { all, own: Vec::new(), entries, choices }
+    }
+
+    fn list(all: &Map<String, Value>) -> Vec<Entry> {
         let mut entries = Vec::new();
         let plain = |id: &str| {
             let v = all.get(&format!("monomerTemplate-{id}"))?;
@@ -569,7 +659,48 @@ impl Library {
             let sorted = if e.is_preset { String::new() } else { e.alias.to_lowercase() };
             (e.kind.choices > 0, analog.is_empty(), analog.clone(), e.alias != *analog, sorted)
         });
-        Library { all, entries, choices }
+        entries
+    }
+
+    /// Add a template of the user's.
+    pub fn add_own(&mut self, key: &str, template: Value) {
+        if self.all.insert(key.into(), template).is_none() {
+            self.own.push(key.into());
+            if let Some(list) = self.all["root"]["templates"].as_array_mut() {
+                list.push(json!({"$ref": key}));
+            }
+        }
+        self.entries = Library::list(&self.all);
+    }
+
+    /// The user's templates, to keep them for the next time.
+    pub fn own(&self) -> String {
+        let own = self.own.iter().filter_map(|k| Some((k.clone(), self.all.get(k)?.clone())));
+        Value::Object(own.collect()).to_string()
+    }
+
+    pub fn restore(&mut self, own: &str) {
+        if let Ok(Value::Object(own)) = serde_json::from_str(own) {
+            for (key, v) in own.into_iter().filter(|(_, v)| v["type"] == "monomerTemplate") {
+                self.add_own(&key, v);
+            }
+        }
+    }
+
+    /// All of it, as KET.
+    pub fn text(&self) -> String {
+        serde_json::to_string(&self.all).unwrap_or_default()
+    }
+
+    /// Whether another monomer of this polymer has this code or alias.
+    pub fn has(&self, key: &str, wanted: &str, of: Class) -> bool {
+        let polymer = |c: Class| match c {
+            Class::Peptide => 0,
+            Class::Chem => 1,
+            _ => 2,
+        };
+        let same = |v: &&Value| v["type"] == "monomerTemplate" && polymer(class(v)) == polymer(of);
+        self.all.values().filter(same).any(|v| v[key] == wanted)
     }
 
     /// An entry as something to put on the canvas: a monomer, or a sugar with

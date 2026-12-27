@@ -1,0 +1,181 @@
+//! The Create Monomer dialog.
+
+use egui::{Color32, Context, Stroke, vec2};
+use ketcher_core::create::{About, Draft, POINTS};
+use ketcher_core::geom::{Rect, v2};
+use ketcher_core::monomers::Class;
+use ketcher_core::scene::{Options, Scene};
+
+use crate::app::Ketcher;
+use crate::canvas::{self, View};
+use crate::dialogs::{Answer, combo, field, grid, window};
+use crate::theme;
+
+const TYPES: [(&str, Option<Class>); 7] = [
+    ("Select monomer type", None),
+    ("Amino acid", Some(Class::Peptide)),
+    ("Sugar", Some(Class::Sugar)),
+    ("Base", Some(Class::Base)),
+    ("Phosphate", Some(Class::Phosphate)),
+    ("Nucleotide (monomer)", Some(Class::Nucleotide)),
+    ("CHEM", Some(Class::Chem)),
+];
+const PEPTIDES: &str = "ACDEFGHIKLMNOPQRSTUVWY";
+const BASES: &str = "ACGTU";
+
+pub struct CreateForm {
+    pub draft: Draft,
+    pub about: About,
+    /// Say what is wrong only after the first try.
+    is_tried: bool,
+}
+
+impl CreateForm {
+    pub fn new(draft: Draft) -> CreateForm {
+        CreateForm { draft, about: About::default(), is_tried: false }
+    }
+
+    pub fn show(&mut self, app: &mut Ketcher, ctx: &Context) -> bool {
+        let answer = window(ctx, "Create Monomer", 700.0, &["Submit", "Discard"], true, |ui| {
+            ui.horizontal_top(|ui| {
+                self.picture(ui, app);
+                ui.vertical(|ui| {
+                    ui.set_width(280.0);
+                    self.fields(ui);
+                    ui.add_space(4.0);
+                    self.points(ui);
+                });
+            });
+            let problems = self.draft.problems(&self.about, &app.library);
+            if self.is_tried {
+                for p in &problems {
+                    ui.colored_label(theme::ERROR, *p);
+                }
+            }
+            if let Some(text) = self.about.class.and_then(|c| self.draft.warning(c)) {
+                ui.colored_label(Color32::from_rgb(170, 80, 0), text);
+            }
+            Answer::Stay
+        });
+        if answer != Answer::Apply {
+            return answer == Answer::Stay;
+        }
+        self.is_tried = true;
+        if !self.draft.problems(&self.about, &app.library).is_empty() {
+            return true;
+        }
+        let Some((key, template)) = self.draft.template(&self.about) else { return true };
+        app.library.add_own(&key, template.clone());
+        app.worker.set_monomers(app.library.text());
+        app.editor.edit(|s| {
+            self.draft.replace(s, &key, &template);
+        });
+        app.editor.selection.clear();
+        false
+    }
+
+    /// The structure, in which atoms can be clicked.
+    fn picture(&mut self, ui: &mut egui::Ui, app: &mut Ketcher) {
+        let (rect, r) = ui.allocate_exact_size(vec2(376.0, 330.0), egui::Sense::click());
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "Structure"));
+        let line = Stroke::new(1.0, theme::LINE);
+        ui.painter().rect(rect, 4.0, Color32::WHITE, line, egui::StrokeKind::Inside);
+        let options = Options { stereo_flags: false, ..Options::default() };
+        let scene = Scene::new(&self.draft.part, &options);
+        let bounds = scene.bounds().unwrap_or(Rect::centered(v2(0.0, 0.0), 1.0, 1.0));
+        let view = View::fit(bounds.expand(24.0, 24.0), rect.shrink(8.0), 1.5);
+        let painter = ui.painter_at(rect);
+        let spot = |id| view.pos(self.draft.part.pos(id) * options.scale);
+        let near = r.hover_pos().and_then(|p| {
+            let ids = self.draft.part.atoms.ids();
+            let all = ids.map(|id| (id, spot(id).distance(p)));
+            all.min_by(|a, b| a.1.total_cmp(&b.1)).filter(|a| a.1 < 18.0 * view.scale)
+        });
+        let radius = 13.0 * view.scale;
+        for p in &self.draft.points {
+            painter.circle_filled(spot(p.leaving), radius, Color32::from_rgb(0xc5, 0xe3, 0xe6));
+        }
+        if let Some((id, _)) = near {
+            painter.circle_stroke(spot(id), radius, Stroke::new(1.5, theme::PRIMARY));
+        }
+        canvas::paint(&painter, &view, &scene, &self.draft.part, &mut app.pictures, 1.0);
+        for p in &self.draft.points {
+            let away = (spot(p.leaving) - spot(p.atom)).normalized() * (radius + 9.0);
+            let font = egui::FontId::new(12.0, egui::FontFamily::Name("canvas-bold".into()));
+            let (at, text) = (spot(p.leaving) + away, format!("R{}", p.number));
+            painter.text(at, egui::Align2::CENTER_CENTER, text, font, theme::PRIMARY);
+        }
+        if r.clicked()
+            && let Some((id, _)) = near
+        {
+            self.draft.toggle(id);
+        }
+    }
+
+    fn fields(&mut self, ui: &mut egui::Ui) {
+        grid(ui, "create", |ui| {
+            let tried = self.is_tried;
+            let mut kind = TYPES.iter().position(|t| t.1 == self.about.class).unwrap_or(0);
+            combo(ui, "Type", &mut kind, &TYPES.map(|t| t.0));
+            if self.about.class != TYPES[kind].1 {
+                self.about.class = TYPES[kind].1;
+                self.about.analog.clear();
+            }
+            let has_code = !self.about.code.trim().is_empty();
+            field(ui, "Code", &mut self.about.code, has_code || !tried);
+            field(ui, "Name", &mut self.about.name, true);
+            if self.about.needs_analog() {
+                let peptide = self.about.class == Some(Class::Peptide);
+                let letters = if peptide { PEPTIDES } else { BASES };
+                let mut names = vec![String::new()];
+                names.extend(letters.chars().map(String::from));
+                let mut at = names.iter().position(|n| *n == self.about.analog).unwrap_or(0);
+                combo(ui, "Natural analog", &mut at, &names);
+                self.about.analog = names.swap_remove(at);
+            }
+            match self.about.class {
+                Some(Class::Nucleotide) | None => self.about.helm.clear(),
+                _ => field(ui, "HELM alias", &mut self.about.helm, true),
+            }
+            match self.about.class {
+                Some(Class::Peptide | Class::Chem) => {
+                    field(ui, "BILN alias", &mut self.about.biln, true);
+                }
+                _ => self.about.biln.clear(),
+            }
+        });
+    }
+
+    fn points(&mut self, ui: &mut egui::Ui) {
+        ui.label(theme::bold("Attachment points"));
+        let names: Vec<String> = (1..=POINTS).map(|n| format!("R{n}")).collect();
+        let mut change = None;
+        for (i, p) in self.draft.points.iter().enumerate() {
+            ui.horizontal(|ui| {
+                let mut at = usize::from(p.number) - 1;
+                egui::ComboBox::from_id_salt(("point", i)).width(60.0).show_index(
+                    ui,
+                    &mut at,
+                    names.len(),
+                    |i| names[i].clone(),
+                );
+                let label = |id| self.draft.part.atoms.get(id).map_or("", |a| a.label.as_str());
+                let leaving = if label(p.leaving) == "O" { "OH" } else { label(p.leaving) };
+                ui.label(format!("at {}, {leaving} leaves", label(p.atom)));
+                if ui.small_button("\u{d7}").on_hover_text("Remove attachment point").clicked() {
+                    change = Some((i, None));
+                } else if at + 1 != usize::from(p.number) {
+                    change = Some((i, Some(at as u8 + 1)));
+                }
+            });
+        }
+        match change {
+            Some((i, None)) => self.draft.remove(i),
+            Some((i, Some(n))) => self.draft.renumber(i, n),
+            None => {}
+        }
+        let text = "Click an atom to attach there. It loses a hydrogen or leaves itself; click \
+                    again for the other way.";
+        ui.colored_label(theme::GRAY, text);
+    }
+}

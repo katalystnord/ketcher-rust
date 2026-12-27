@@ -489,3 +489,45 @@ fn sequences_are_read_and_written() {
         h.state_mut().dialog = None;
     }
 }
+
+#[test]
+fn a_new_monomer_can_be_used_in_sequences() {
+    let mut h = window();
+    h.state_mut().read(b"N[C@@H](CS)C(=O)O", Purpose::Open);
+    wait(&mut h);
+    if h.state().worker.is_missing() {
+        eprintln!("SKIPPED: Indigo is not there");
+        return;
+    }
+    press_button(&mut h, "Create Monomer");
+    press_button(&mut h, "Submit");
+    let Some(Dialog::Create(form)) = &mut h.state_mut().dialog else { panic!("it went away") };
+    form.about.class = Some(ketcher_core::monomers::Class::Peptide);
+    (form.about.code, form.about.analog) = ("MyCys".into(), "C".into());
+    let part = &form.draft.part;
+    let find = |label: &str| {
+        let is_double =
+            |id| part.bonds.values().any(|b| b.kind == 2 && (b.begin == id || b.end == id));
+        part.atoms.iter().find(|(id, a)| a.label == label && !is_double(*id)).unwrap().0
+    };
+    for id in [find("N"), find("O")] {
+        form.draft.toggle(id);
+    }
+    h.run_steps(3);
+    press_button(&mut h, "Submit");
+    assert!(h.state().dialog.is_none());
+    assert_eq!((h.state().editor.doc.monomers.len(), atoms(&h).len()), (1, 0));
+
+    let text = "PEPTIDE1{A.[MyCys].C}$$$$V2.0";
+    h.state_mut().read(text.as_bytes(), Purpose::Open);
+    wait(&mut h);
+    assert!(h.state().dialog.is_none(), "it is not known to Indigo");
+    assert_eq!(h.state().editor.doc.monomers.len(), 3);
+    let Dialog::Save(mut form) = Dialog::save() else { unreachable!() };
+    form.format = ketcher::files::SAVES.iter().position(|s| s.0 == "HELM").unwrap();
+    h.state_mut().dialog = Some(Dialog::Save(form));
+    h.run_steps(3);
+    wait(&mut h);
+    let Some(Dialog::Save(form)) = &h.state().dialog else { panic!("no dialog") };
+    assert_eq!(form.text, Some(Ok(text.into())));
+}

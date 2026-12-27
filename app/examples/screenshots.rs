@@ -34,6 +34,8 @@ fn main() {
         "macro",
         "macro-rna",
         "macro-chem",
+        "macro-snake",
+        "create",
     ];
     // Only some of them, if asked.
     let only = std::env::var("VIEWS").unwrap_or_default();
@@ -140,6 +142,32 @@ fn main() {
                 if view == "macro" {
                     h.state_mut().run(&ctx, "select-all");
                 }
+            }
+            "create" => {
+                h.state_mut().run(&ctx, "clear");
+                h.state_mut().read(b"N[C@@H](CS)C(=O)O", ketcher::worker::Purpose::Open);
+                settle(&mut h);
+                h.state_mut().run(&ctx, "create-monomer");
+                if let Some(ketcher::dialogs::Dialog::Create(form)) = &mut h.state_mut().dialog {
+                    form.about.class = Some(ketcher_core::monomers::Class::Peptide);
+                    for label in ["N", "O", "S"] {
+                        let s = form.draft.part.clone();
+                        let near =
+                            |id| s.bonds.values().filter(move |b| b.begin == id || b.end == id);
+                        let fits = |id: &u32| near(*id).all(|b| b.kind == 1);
+                        let mut of = s.atoms.iter().filter(|(_, a)| a.label == label).map(|a| a.0);
+                        let id = of.find(fits).unwrap();
+                        form.draft.toggle(id);
+                    }
+                }
+            }
+            "macro-snake" => {
+                h.state_mut().run(&ctx, "clear");
+                let text = b"PEPTIDE1{A.C.D.E.F.G.H.I.K.L.M.N.P.Q.R.S.T.V.W.Y}|RNA1{R(A)P.R(C)P.R(G)P.R(U)P.R(A)P.R(C)P.R(G)P.R(U)P.R(A)}$$$$V2.0";
+                h.state_mut().read(text, ketcher::worker::Purpose::Open);
+                h.state_mut().set_macro(&ctx, true);
+                settle(&mut h);
+                h.get_by_label("Snake layout").click();
             }
             "leaving" => h.state_mut().leaving = true,
             "template-lib" => {

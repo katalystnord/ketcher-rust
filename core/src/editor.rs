@@ -9,7 +9,7 @@ use crate::edit::{End, History, Merge, REACH, Selection, Template};
 use crate::font;
 use crate::geom::{Rect, Vec2, dist_to_segment, in_polygon, snap_angle, v2};
 use crate::model::*;
-use crate::monomers::{Joint, Link, LinkEnd, REACH as REACH_OF_MONOMER};
+use crate::monomers::{Joint, Kinds, REACH as REACH_OF_MONOMER};
 use crate::scene::{Form, Item, Options, Scene};
 use crate::topology::Topology;
 
@@ -528,9 +528,10 @@ impl Editor {
             }
         }
         if wanted(Item::Link(0)) {
+            let kinds = Kinds::of(s);
             for (id, l) in s.links.iter() {
-                if let Some([a, b]) = self.link_ends(l) {
-                    offer(dist_to_segment(p, a, b), 0.15, Item::Link(id));
+                for w in s.link_way(l, &kinds, self.options.snake).windows(2) {
+                    offer(dist_to_segment(p, w[0], w[1]), 0.15, Item::Link(id));
                 }
             }
         }
@@ -542,15 +543,6 @@ impl Editor {
             }
         }
         best.map(|b| b.1)
-    }
-
-    /// Where a monomer's bond is drawn.
-    pub fn link_ends(&self, l: &Link) -> Option<[Vec2; 2]> {
-        let end = |e: &LinkEnd| match e {
-            LinkEnd::Monomer(m, _) => self.doc.monomers.get(*m).map(|m| m.pos),
-            LinkEnd::Atoms(a) => a.first().map(|a| self.drawn_pos(*a)),
-        };
-        Some([end(&l.ends[0])?, end(&l.ends[1])?])
     }
 
     /// Bond two monomers, or ask for what is needed to do so.
@@ -927,8 +919,10 @@ impl Editor {
             }
         }
         out.extend(s.select_monomers(&monomers));
+        let kinds = Kinds::of(s);
         for (id, l) in s.links.iter() {
-            if self.link_ends(l).is_some_and(|[a, b]| inside(a.lerp(b, 0.5))) {
+            let way = s.link_way(l, &kinds, false);
+            if way.len() == 2 && inside(way[0].lerp(way[1], 0.5)) {
                 out.insert(Item::Link(id));
             }
         }
