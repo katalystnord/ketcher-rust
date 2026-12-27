@@ -20,7 +20,7 @@ Compared with Ketcher 3.23.0-rc.1.
 | Layout, clean up, aromatize, CIP, hydrogens, check, calculated values | through Indigo |
 | Settings, ACS preset | done; saving settings to a file is missing |
 | Fragment selection | missing |
-| Haptic bonds | missing |
+| Haptic bonds | missing; kept in KET files, not shown |
 | Macromolecules mode, Create Monomer | missing; monomers in KET files are kept, not shown |
 | 3D viewer | missing |
 | Structure recognition from images | missing |

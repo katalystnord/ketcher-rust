@@ -312,3 +312,38 @@ fn data_groups_follow_their_context() {
         assert_eq!(found, sizes, "{context}");
     }
 }
+
+#[test]
+fn haptic_bonds_survive_reading_and_writing() {
+    let atom = |l: &str, x: f64| serde_json::json!({"label": l, "location": [x, 0.0, 0.0]});
+    let ket = serde_json::json!({
+        "root": {
+            "nodes": [{"$ref": "mol0"}, {"$ref": "mol1"}],
+            "connections": [{
+                "type": "haptic",
+                "endpoint1": {"moleculeId": "mol0", "atomId": "0"},
+                "endpoint2": {"moleculeId": "mol1", "attachmentGroupId": "0"},
+            }],
+        },
+        "mol0": {"type": "molecule", "atoms": [atom("Fe", 0.0)]},
+        "mol1": {
+            "type": "molecule",
+            "atoms": [atom("C", 2.0), atom("C", 3.0), atom("C", 4.0)],
+            "bonds": [{"type": 1, "atoms": [0, 1]}, {"type": 1, "atoms": [1, 2]}],
+            "attachmentGroups": [{"id": "0", "atoms": [1, 2]}],
+        },
+    });
+    let mut s = ketcher_core::ket::read(&ket.to_string()).unwrap();
+    let write = |s: &Struct| -> serde_json::Value {
+        serde_json::from_str(&ketcher_core::ket::write(s)).unwrap()
+    };
+    let out = write(&s);
+    assert_eq!(out["root"]["connections"], ket["root"]["connections"]);
+    assert_eq!(out["mol1"]["attachmentGroups"], ket["mol1"]["attachmentGroups"]);
+    // Without one of its atoms the group, and the bond to it, are gone.
+    let last = s.atoms.ids().last().unwrap();
+    s.delete(&[Item::Atom(last)].into());
+    let out = write(&s);
+    assert!(out["root"].get("connections").is_none_or(|c| c == &serde_json::json!([])));
+    assert!(out["mol1"].get("attachmentGroups").is_none());
+}

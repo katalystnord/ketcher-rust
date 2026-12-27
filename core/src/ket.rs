@@ -43,6 +43,8 @@ pub fn read(text: &str) -> Result<Struct, KetError> {
     };
     // Atom ids by molecule key and position, for connections.
     let mut places: BTreeMap<String, Vec<Option<Id>>> = BTreeMap::new();
+    // Attachment groups of haptic bonds, by molecule key and group.
+    let mut groups: Groups = BTreeMap::new();
     let mut used = BTreeSet::from(["root", "header", "ket_version"]);
     for node in nodes {
         let key = node.get("$ref").and_then(Value::as_str);
@@ -54,8 +56,18 @@ pub fn read(text: &str) -> Result<Struct, KetError> {
         let known = match def.get("type").and_then(Value::as_str) {
             Some("molecule") => read_molecule(def, None).map(|(m, ids)| {
                 let map = s.merge(&m);
-                let ids = ids.into_iter().map(|i| i.and_then(|i| map.get(&i).copied())).collect();
-                places.insert(key.unwrap_or_default().into(), ids);
+                let ids: Vec<Option<Id>> =
+                    ids.into_iter().map(|i| i.and_then(|i| map.get(&i).copied())).collect();
+                let key = key.unwrap_or_default();
+                for g in def.get("attachmentGroups").and_then(Value::as_array).into_iter().flatten()
+                {
+                    let atoms = g["atoms"].as_array().into_iter().flatten();
+                    let atoms = atoms.filter_map(|a| *ids.get(a.as_u64()? as usize)?).collect();
+                    if let Some(id) = g["id"].as_str() {
+                        groups.insert((key.into(), id.into()), atoms);
+                    }
+                }
+                places.insert(key.into(), ids);
             }),
             Some("rgroup") => read_rgroup(def).map(|m| {
                 s.merge(&m);
@@ -95,7 +107,8 @@ pub fn read(text: &str) -> Result<Struct, KetError> {
                     .iter()
                     .map(|c| Connection {
                         value: c.clone(),
-                        ends: ["endpoint1", "endpoint2"].map(|e| endpoint_atoms(c.get(e), &places)),
+                        ends: ["endpoint1", "endpoint2"]
+                            .map(|e| endpoint_atoms(c.get(e), &places, &groups)),
                     })
                     .collect();
             }
@@ -112,7 +125,21 @@ pub fn read(text: &str) -> Result<Struct, KetError> {
     Ok(s)
 }
 
-fn endpoint_atoms(end: Option<&Value>, places: &BTreeMap<String, Vec<Option<Id>>>) -> Vec<Id> {
+type Groups = BTreeMap<(String, String), Vec<Id>>;
+
+fn endpoint_atoms(
+    end: Option<&Value>,
+    places: &BTreeMap<String, Vec<Option<Id>>>,
+    groups: &Groups,
+) -> Vec<Id> {
+    let group = || {
+        let end = end?;
+        let text = |key: &str| Some(end.get(key)?.as_str()?.to_string());
+        groups.get(&(text("moleculeId")?, text("attachmentGroupId")?)).cloned()
+    };
+    if let Some(atoms) = group() {
+        return atoms;
+    }
     let find = || {
         let end = end?;
         let ids = places.get(end.get("moleculeId")?.as_str()?)?;
@@ -584,8 +611,12 @@ pub fn write(s: &Struct) -> String {
     let mut root = Obj::default();
     root.set("nodes", nodes);
     if !s.unknown.connections.is_empty() {
-        let list: Vec<Value> =
-            s.unknown.connections.iter().filter_map(|c| connection(c, &places)).collect();
+        let list: Vec<Value> = s
+            .unknown
+            .connections
+            .iter()
+            .filter_map(|c| connection(c, &places, &mut defs))
+            .collect();
         root.set("connections", list);
     }
     if !s.unknown.templates.is_empty() {
@@ -609,7 +640,11 @@ pub fn write(s: &Struct) -> String {
 
 /// A connection with its atom ends pointing at where those atoms are now, or
 /// nothing if one of them was deleted.
-fn connection(c: &Connection, places: &BTreeMap<Id, (String, usize)>) -> Option<Value> {
+fn connection(
+    c: &Connection,
+    places: &BTreeMap<Id, (String, usize)>,
+    defs: &mut [(String, Value)],
+) -> Option<Value> {
     let mut v = c.value.clone();
     for (key, atoms) in ["endpoint1", "endpoint2"].iter().zip(&c.ends) {
         if v.get(key).is_none_or(|e| e.get("moleculeId").is_none()) {
@@ -617,9 +652,32 @@ fn connection(c: &Connection, places: &BTreeMap<Id, (String, usize)>) -> Option<
         }
         let (molecule, index) = places.get(atoms.first()?)?;
         v[key]["moleculeId"] = molecule.as_str().into();
+        if v[key].get("attachmentGroupId").is_some() {
+            let part = |a: &Id| places.get(a).filter(|p| p.0 == *molecule).map(|p| p.1);
+            let part: Vec<usize> = atoms.iter().filter_map(part).collect();
+            // A bond to a group is gone when the group is no longer whole.
+            if part.len() < 2 || part.len() != atoms.len() {
+                return None;
+            }
+            let (_, body) = defs.iter_mut().find(|d| d.0 == *molecule)?;
+            v[key]["attachmentGroupId"] = attachment_group(body, &part)?.into();
+            continue;
+        }
         v[key]["atomId"] = index.to_string().into();
     }
     Some(v)
+}
+
+/// Id of the attachment group of these atoms, which is added if it is new.
+fn attachment_group(molecule: &mut Value, atoms: &[usize]) -> Option<String> {
+    let all = molecule.as_object_mut()?.entry("attachmentGroups").or_insert_with(|| json!([]));
+    let all = all.as_array_mut()?;
+    if let Some(g) = all.iter().find(|g| g["atoms"] == json!(atoms)) {
+        return Some(g["id"].as_str()?.into());
+    }
+    let id = all.len().to_string();
+    all.push(json!({"id": id, "atoms": atoms}));
+    Some(id)
 }
 
 /// Atom sets to write as one molecule each: fragments, joined where an S-group

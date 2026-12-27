@@ -16,8 +16,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      # The corpus tests read Ketcher's own test files.
+      # The corpus tests read Ketcher's own test files, some of whose names are
+      # too long for Windows. Without them those tests are skipped.
       - uses: actions/checkout@v7
+        if: runner.os != 'Windows'
         with:
           repository: epam/ketcher
           ref: 23c6b9396dbb0576a5dd0f6fbb4f4e8ef62a3d67
