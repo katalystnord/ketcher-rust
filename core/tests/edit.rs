@@ -1,0 +1,199 @@
+//! The editing rules, on small drawings.
+
+use std::collections::BTreeSet;
+
+use ketcher_core::edit::{End, History, Template};
+use ketcher_core::geom::{Vec2, v2};
+use ketcher_core::model::*;
+use ketcher_core::scene::Item;
+use ketcher_core::topology::{Topology, ValenceMode};
+
+fn carbon(x: f64, y: f64) -> Atom {
+    Atom::new("C", v2(x, y))
+}
+fn single() -> Bond {
+    Bond::new(0, 0, bond_type::SINGLE, 0)
+}
+fn ring(name: &str) -> Template {
+    let text = include_str!("../data/rings.sdf");
+    let records = ketcher_core::mol::read_sdf(text);
+    let at = records
+        .iter()
+        .position(|r| r.molfile.starts_with(name))
+        .expect("in the file");
+    let mol = ketcher_core::mol::read(&records[at].molfile).expect("readable");
+    let (atom, bond) = (mol.atoms.ids().next(), mol.bonds.ids().next());
+    Template {
+        name: name.into(),
+        mol,
+        atom,
+        bond,
+        ..Default::default()
+    }
+}
+fn doubles(s: &Struct) -> usize {
+    s.bonds
+        .values()
+        .filter(|b| b.kind == bond_type::DOUBLE)
+        .count()
+}
+fn overfull(s: &Struct) -> usize {
+    let t = Topology::new(s, ValenceMode::Default);
+    s.atoms.ids().filter(|a| t.info(*a).bad_valence).count()
+}
+
+#[test]
+fn chain_is_a_zigzag() {
+    let mut s = Struct::default();
+    let atoms = s.add_chain(End::New(carbon(0.0, 0.0)), Vec2::default(), 0.0, 5);
+    assert_eq!((atoms.len(), s.bonds.len()), (6, 5));
+    for b in s.bonds.values() {
+        assert!((s.pos(b.begin).dist(s.pos(b.end)) - 1.0).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn new_bond_continues_the_zigzag_and_triple_is_linear() {
+    let mut s = Struct::default();
+    let atoms = s.add_chain(End::New(carbon(0.0, 0.0)), Vec2::default(), 0.0, 3);
+    let (last, before) = (atoms[3], atoms[1]);
+    let (_, end) = s.new_bond_end(last, bond_type::SINGLE);
+    let next = v2(4.0 * (std::f64::consts::PI / 6.0).cos(), 0.0);
+    assert!(end.dist(next) < 1e-6, "{end:?} is not {next:?}");
+    let (_, end) = s.new_bond_end(last, bond_type::TRIPLE);
+    let along = s.pos(last) - s.pos(atoms[2]);
+    assert!((end - s.pos(last)).angle_to(along).abs() < 1e-6);
+    // Between two bonds, the new one goes into the wide gap.
+    let (_, end) = s.new_bond_end(before, bond_type::SINGLE);
+    assert!(s.atoms.values().all(|a| a.pos.dist(end) > 0.9));
+}
+
+#[test]
+fn bond_tool_cycles_and_wedges_turn() {
+    let mut s = Struct::default();
+    let (a, b, id) = s.add_bond(
+        End::New(carbon(0.0, 0.0)),
+        End::New(carbon(1.0, 0.0)),
+        &single(),
+    );
+    for want in [bond_type::DOUBLE, bond_type::TRIPLE, bond_type::SINGLE] {
+        s.change_bond(id, &single());
+        assert_eq!(s.bonds.get(id).unwrap().kind, want);
+    }
+    let wedge = Bond::new(0, 0, bond_type::SINGLE, stereo::UP);
+    s.change_bond(id, &wedge);
+    assert_eq!(s.bonds.get(id).unwrap().begin, a);
+    s.change_bond(id, &wedge);
+    assert_eq!(s.bonds.get(id).unwrap().begin, b);
+}
+
+#[test]
+fn wedge_makes_and_unmakes_a_stereo_center() {
+    let mut s = Struct::default();
+    let c = s.add_atom(carbon(0.0, 0.0));
+    for (label, x, y) in [("F", 1.0, 0.0), ("Cl", -0.5, 0.87), ("Br", -0.5, -0.87)] {
+        s.add_bond(
+            End::Atom(c),
+            End::New(Atom::new(label, v2(x, y))),
+            &single(),
+        );
+    }
+    let first = s.bonds.ids().next().unwrap();
+    s.change_bond(first, &Bond::new(0, 0, bond_type::SINGLE, stereo::UP));
+    assert_eq!(s.atoms.get(c).unwrap().stereo_label.as_deref(), Some("abs"));
+    s.change_bond(first, &single());
+    assert_eq!(s.atoms.get(c).unwrap().stereo_label, None);
+}
+
+#[test]
+fn benzene_fuses_to_naphthalene_on_every_bond() {
+    let t = ring("Benzene");
+    let mut one = Struct::default();
+    one.stamp(&t, Vec2::default(), 0.0);
+    for bond in one.bonds.ids().collect::<Vec<_>>() {
+        let mut s = one.clone();
+        let flip = s.flips_on(&t, bond, &Topology::new(&s, ValenceMode::Default));
+        s.stamp_on_bond(&t, bond, flip);
+        assert_eq!(
+            (s.atoms.len(), s.bonds.len(), doubles(&s)),
+            (10, 11, 5),
+            "bond {bond}"
+        );
+        assert_eq!(overfull(&s), 0, "bond {bond}");
+    }
+}
+
+#[test]
+fn ring_on_atom_shares_it_or_adds_a_bond() {
+    let t = ring("Cyclohexane");
+    let mut s = Struct::default();
+    let chain = s.add_chain(End::New(carbon(0.0, 0.0)), Vec2::default(), 0.0, 1);
+    let mut far = s.clone();
+    s.stamp_on_atom(&t, chain[1], None, false);
+    assert_eq!((s.atoms.len(), s.bonds.len()), (7, 7));
+    far.stamp_on_atom(&t, chain[1], None, true);
+    assert_eq!((far.atoms.len(), far.bonds.len()), (8, 8));
+}
+
+#[test]
+fn dropping_a_ring_on_a_ring_joins_them() {
+    let t = ring("Cyclohexane");
+    let mut s = Struct::default();
+    let first = s.stamp(&t, Vec2::default(), 0.0);
+    let second: BTreeSet<Id> = s
+        .stamp(&t, v2(3.0_f64.sqrt() + 0.1, 0.05), 0.0)
+        .into_iter()
+        .collect();
+    let m = s.find_merge(&second);
+    assert_eq!((m.bonds.len(), m.atoms.len()), (1, 0));
+    s.apply_merge(&m);
+    assert_eq!((s.atoms.len(), s.bonds.len()), (10, 11));
+    assert!(first.iter().all(|a| s.atoms.contains(*a)));
+}
+
+#[test]
+fn deleting_an_atom_takes_its_bonds_and_empty_groups() {
+    let mut s = Struct::default();
+    let atoms = s.add_chain(End::New(carbon(0.0, 0.0)), Vec2::default(), 0.0, 2);
+    s.set_sgroup(
+        None,
+        SGroup {
+            kind: "GEN".into(),
+            atoms: vec![atoms[1]],
+            ..Default::default()
+        },
+    );
+    s.delete(&[Item::Atom(atoms[1])].into());
+    assert_eq!((s.atoms.len(), s.bonds.len(), s.sgroups.len()), (2, 0, 0));
+}
+
+#[test]
+fn turns_flips_and_copies() {
+    let mut s = Struct::default();
+    s.stamp(&ring("Benzene"), v2(3.0, 2.0), 0.0);
+    let (all, before) = (s.select_all(), s.clone());
+    let c = v2(1.0, 1.0);
+    s.flip(&all, c, true);
+    assert_ne!(s, before);
+    s.flip(&all, c, true);
+    s.rotate(&all, c, 1.0);
+    s.rotate(&all, c, -1.0);
+    for (id, a) in before.atoms.iter() {
+        assert!(a.pos.dist(s.pos(id)) < 1e-9);
+    }
+    let copy = s.copy(&all);
+    let pasted = s.paste(&copy);
+    assert_eq!((s.atoms.len(), pasted.len()), (12, 12));
+}
+
+#[test]
+fn undo_and_redo() {
+    let (mut s, mut h) = (Struct::default(), History::default());
+    let before = s.clone();
+    s.add_atom(carbon(0.0, 0.0));
+    assert!(h.record(before, &s));
+    assert!(!h.record(s.clone(), &s), "nothing changed");
+    assert!(h.undo(&mut s) && s.atoms.is_empty());
+    assert!(h.redo(&mut s) && s.atoms.len() == 1);
+    assert!(!h.redo(&mut s));
+}

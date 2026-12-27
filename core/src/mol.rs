@@ -74,13 +74,18 @@ fn read_mol(lines: &[&str]) -> Result<Struct> {
 }
 
 fn read_rxn(lines: &[&str]) -> Result<Struct> {
-    if lines[0].split_whitespace().nth(1).is_some_and(|v| v != "V2000") {
+    if lines[0]
+        .split_whitespace()
+        .nth(1)
+        .is_some_and(|v| v != "V2000")
+    {
         return Err(MolError::NeedsEngine);
     }
     let counts = lines.get(4).copied().unwrap_or("");
     let (reactants, products) = (field(counts, 0, 3) as usize, field(counts, 3, 3) as usize);
-    let starts: Vec<usize> =
-        (5..lines.len()).filter(|i| lines[*i].starts_with("$MOL")).collect();
+    let starts: Vec<usize> = (5..lines.len())
+        .filter(|i| lines[*i].starts_with("$MOL"))
+        .collect();
     let mut mols = Vec::new();
     for (i, start) in starts.iter().enumerate() {
         let part = &lines[start + 1..starts.get(i + 1).copied().unwrap_or(lines.len())];
@@ -92,16 +97,28 @@ fn read_rxn(lines: &[&str]) -> Result<Struct> {
     }
     let mut lengths: Vec<f64> = mols.iter().filter_map(Struct::median_bond_length).collect();
     lengths.sort_by(f64::total_cmp);
-    if let Some(m) = lengths.get(lengths.len() / 2).filter(|m| **m > 1e-3 && **m < 1e3) {
+    if let Some(m) = lengths
+        .get(lengths.len() / 2)
+        .filter(|m| **m > 1e-3 && **m < 1e3)
+    {
         mols.iter_mut().for_each(|s| s.scale(1.0 / m));
     }
-    let mut s = Struct { name: lines.get(1).unwrap_or(&"").trim().into(), ..Struct::default() };
+    let mut s = Struct {
+        name: lines.get(1).unwrap_or(&"").trim().into(),
+        ..Struct::default()
+    };
     let bounds: Vec<Option<Rect>> = mols.iter().map(Struct::bounds).collect();
     for m in &mols {
         s.merge(m);
     }
     let side = |from: usize, to: usize| -> Vec<Rect> {
-        bounds.iter().take(to).skip(from).flatten().copied().collect()
+        bounds
+            .iter()
+            .take(to)
+            .skip(from)
+            .flatten()
+            .copied()
+            .collect()
     };
     let (left, right) = (side(0, reactants), side(reactants, reactants + products));
     for boxes in [&left, &right] {
@@ -172,7 +189,12 @@ fn read_rg(lines: &[&str]) -> Result<Struct> {
 fn pairs(data: &str) -> Vec<(i64, String)> {
     let n = field(data, 0, 3).max(0) as usize;
     (0..n)
-        .map(|i| (field(data, 4 + 8 * i, 3) - 1, cut(data, 8 + 8 * i, 3).trim().to_owned()))
+        .map(|i| {
+            (
+                field(data, 4 + 8 * i, 3) - 1,
+                cut(data, 8 + 8 * i, 3).trim().to_owned(),
+            )
+        })
         .collect()
 }
 
@@ -184,7 +206,9 @@ struct RawGroup {
 }
 
 fn read_ctab(lines: &[&str]) -> Result<Struct> {
-    let Some(counts) = lines.first() else { return bad("there is no counts line") };
+    let Some(counts) = lines.first() else {
+        return bad("there is no counts line");
+    };
     match cut(counts, 33, 6).trim() {
         "V2000" => {}
         "V3000" => return Err(MolError::NeedsEngine),
@@ -195,9 +219,13 @@ fn read_ctab(lines: &[&str]) -> Result<Struct> {
     let mut s = Struct::default();
     let mut rows = lines[1..].iter().copied();
     for _ in 0..atoms {
-        let Some(l) = rows.next() else { return bad("atoms are missing") };
+        let Some(l) = rows.next() else {
+            return bad("atoms are missing");
+        };
         let coord = |i: usize| cut(l, 10 * i, 10).trim().parse::<f64>().ok();
-        let (Some(x), Some(y)) = (coord(0), coord(1)) else { return bad("an atom has no position") };
+        let (Some(x), Some(y)) = (coord(0), coord(1)) else {
+            return bad("an atom has no position");
+        };
         s.atoms.add(Atom {
             label: cut(l, 31, 3).trim().into(),
             pos: v2(x, 0.0 - y),
@@ -220,7 +248,9 @@ fn read_ctab(lines: &[&str]) -> Result<Struct> {
     }
     let atom = |n: i64| Some(n as Id).filter(|_| n >= 0 && (n as usize) < atoms);
     for _ in 0..bonds {
-        let Some(l) = rows.next() else { return bad("bonds are missing") };
+        let Some(l) = rows.next() else {
+            return bad("bonds are missing");
+        };
         let (Some(begin), Some(end)) = (atom(field(l, 0, 3) - 1), atom(field(l, 3, 3) - 1)) else {
             return bad("a bond to an atom that is not there");
         };
@@ -242,8 +272,12 @@ fn read_ctab(lines: &[&str]) -> Result<Struct> {
         }
     };
     for _ in 0..lists {
-        let Some(l) = rows.next() else { return bad("atom lists are missing") };
-        let ids = (0..field(l, 10, 1)).map(|i| field(l, 11 + 4 * i as usize, 3) as u32).collect();
+        let Some(l) = rows.next() else {
+            return bad("atom lists are missing");
+        };
+        let ids = (0..field(l, 10, 1))
+            .map(|i| field(l, 11 + 4 * i as usize, 3) as u32)
+            .collect();
         set_list(&mut s, field(l, 0, 3) - 1, cut(l, 4, 1) == "T", ids);
     }
     let mut rows = rows.skip(stext);
@@ -255,7 +289,10 @@ fn read_ctab(lines: &[&str]) -> Result<Struct> {
             let id = field(l, 3, 4) - 1;
             let value = rows.next().unwrap_or("");
             if let Some(a) = atom(id).and_then(|id| s.atoms.get_mut(id)) {
-                let quoted = value.trim().strip_prefix('\'').and_then(|v| v.strip_suffix('\''));
+                let quoted = value
+                    .trim()
+                    .strip_prefix('\'')
+                    .and_then(|v| v.strip_suffix('\''));
                 match quoted.filter(|q| !q.is_empty()) {
                     Some(q) => a.label = q.into(),
                     None => a.alias = Some(value.into()),
@@ -279,7 +316,9 @@ fn read_ctab(lines: &[&str]) -> Result<Struct> {
                 }
                 for (id, v) in pairs(data) {
                     let v = int(&v) as i32;
-                    let Some(a) = atom(id).and_then(|id| s.atoms.get_mut(id)) else { continue };
+                    let Some(a) = atom(id).and_then(|id| s.atoms.get_mut(id)) else {
+                        continue;
+                    };
                     match kind {
                         "CHG" => a.charge = v,
                         "RAD" => a.radical = v.clamp(0, 3) as u8,
@@ -287,7 +326,9 @@ fn read_ctab(lines: &[&str]) -> Result<Struct> {
                         "RBC" => a.ring_bond_count = v,
                         "SUB" => a.substitution_count = v,
                         "UNS" => a.unsaturated = v != 0,
-                        "APO" => a.attachment_points = if v == -1 { 3 } else { v.clamp(0, 3) as u8 },
+                        "APO" => {
+                            a.attachment_points = if v == -1 { 3 } else { v.clamp(0, 3) as u8 }
+                        }
                         _ => a.rglabel = Some(a.rglabel.unwrap_or(0) | rgroup_mask([v as u32])),
                     }
                 }
@@ -312,13 +353,24 @@ fn read_ctab(lines: &[&str]) -> Result<Struct> {
             }
             "STY" => {
                 for (id, v) in pairs(data) {
-                    let group = SGroup { kind: v, ..SGroup::default() };
-                    groups.insert(id, RawGroup { group, ..RawGroup::default() });
+                    let group = SGroup {
+                        kind: v,
+                        ..SGroup::default()
+                    };
+                    groups.insert(
+                        id,
+                        RawGroup {
+                            group,
+                            ..RawGroup::default()
+                        },
+                    );
                 }
             }
             "SST" | "SCN" | "SPL" => {
                 for (id, v) in pairs(data) {
-                    let Some(g) = groups.get_mut(&id) else { continue };
+                    let Some(g) = groups.get_mut(&id) else {
+                        continue;
+                    };
                     match kind {
                         "SST" => g.group.subtype = Some(v),
                         "SCN" => g.group.connectivity = v.to_lowercase(),
@@ -334,14 +386,20 @@ fn read_ctab(lines: &[&str]) -> Result<Struct> {
                 }
             }
             _ => {
-                let Some(g) = groups.get_mut(&gid) else { continue };
+                let Some(g) = groups.get_mut(&gid) else {
+                    continue;
+                };
                 let rest = cut(data, 5, usize::MAX - 5);
                 match kind {
                     "SAL" | "SPA" => {
                         let count = field(data, 4, 4).max(0) as usize;
                         let ids = (0..count).filter_map(|i| atom(field(data, 8 + 4 * i, 3) - 1));
-                        if kind == "SAL" { &mut g.group.atoms } else { &mut g.parent_atoms }
-                            .extend(ids);
+                        if kind == "SAL" {
+                            &mut g.group.atoms
+                        } else {
+                            &mut g.parent_atoms
+                        }
+                        .extend(ids);
                     }
                     "SMT" => g.group.subscript = rest.trim().into(),
                     "SCL" => g.group.class = Some(rest.trim().into()),
@@ -358,14 +416,19 @@ fn read_ctab(lines: &[&str]) -> Result<Struct> {
                         v.push_str(rest);
                         if kind == "SED" {
                             let t = v.trim_end();
-                            let t = t.strip_prefix('"').and_then(|t| t.strip_suffix('"')).unwrap_or(t);
+                            let t = t
+                                .strip_prefix('"')
+                                .and_then(|t| t.strip_suffix('"'))
+                                .unwrap_or(t);
                             *v = t.to_owned();
                         }
                     }
                     "SAP" => {
                         for i in 0..field(data, 4, 3).max(0) as usize {
                             let at = 7 + 11 * i;
-                            let Some(a) = atom(field(data, at + 1, 3) - 1) else { continue };
+                            let Some(a) = atom(field(data, at + 1, 3) - 1) else {
+                                continue;
+                            };
                             let id = cut(data, at + 9, 2).trim();
                             g.group.attachment_points.push(AttachmentPoint {
                                 atom: a,
@@ -465,7 +528,10 @@ pub fn write(s: &Struct) -> Result<String> {
     }
     let part = |group: Option<u32>| -> Vec<BTreeSet<Id>> {
         let is = |a: &Id| s.atoms.get(*a).is_some_and(|a| a.rgroup == group);
-        s.components().into_iter().filter(|c| c.iter().all(is)).collect()
+        s.components()
+            .into_iter()
+            .filter(|c| c.iter().all(is))
+            .collect()
     };
     let core: BTreeSet<Id> = part(None).into_iter().flatten().collect();
     let mut core = s.subset(&core).0;
@@ -485,16 +551,27 @@ pub fn write(s: &Struct) -> Result<String> {
 }
 
 fn header(name: &str) -> String {
-    format!("{}\n  Ketcher                 2D 1   1.00000     0.00000     0\n\n", name.trim())
+    format!(
+        "{}\n  Ketcher                 2D 1   1.00000     0.00000     0\n\n",
+        name.trim()
+    )
 }
 
 fn write_ctab(s: &Struct, with_logic: bool) -> Result<String> {
     let mut s = s.clone();
     let mut parents: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
-    let multiples: Vec<Id> =
-        s.sgroups.iter().filter(|(_, g)| g.kind == "MUL").map(|(id, _)| id).collect();
+    let multiples: Vec<Id> = s
+        .sgroups
+        .iter()
+        .filter(|(_, g)| g.kind == "MUL")
+        .map(|(id, _)| id)
+        .collect();
     for id in multiples {
-        let original = s.sgroups.get(id).map(|g| g.atoms.clone()).unwrap_or_default();
+        let original = s
+            .sgroups
+            .get(id)
+            .map(|g| g.atoms.clone())
+            .unwrap_or_default();
         expand_multiple(&mut s, id);
         parents.insert(id, original);
     }
@@ -504,8 +581,11 @@ fn write_ctab(s: &Struct, with_logic: bool) -> Result<String> {
     }
     let atom: BTreeMap<Id, usize> = s.atoms.ids().zip(1..).collect();
     let bond: BTreeMap<Id, usize> = s.bonds.ids().zip(1..).collect();
-    let labels: BTreeSet<&str> =
-        s.atoms.values().filter_map(|a| a.stereo_label.as_deref()).collect();
+    let labels: BTreeSet<&str> = s
+        .atoms
+        .values()
+        .filter_map(|a| a.stereo_label.as_deref())
+        .collect();
     let chiral = labels.iter().any(|l| *l == "abs");
     let mut out = format!(
         "{:3}{:3}  0  0{:3}  0  0  0  0  0999 V2000\n",
@@ -528,7 +608,11 @@ fn write_ctab(s: &Struct, with_logic: bool) -> Result<String> {
         }
         let coordinate = |v: f64| {
             let t = format!("{:10.4}", v + 0.0);
-            if t.len() > 10 { Err(MolError::TooLarge) } else { Ok(t) }
+            if t.len() > 10 {
+                Err(MolError::TooLarge)
+            } else {
+                Ok(t)
+            }
         };
         let valence = match a.explicit_valence {
             0 => 15,
@@ -560,8 +644,11 @@ fn write_ctab(s: &Struct, with_logic: bool) -> Result<String> {
     }
 
     let list = |f: &dyn Fn(&Atom) -> Vec<i32>| -> Vec<(usize, i32)> {
-        s.atoms.iter().flat_map(|(id, a)| f(a).into_iter().map(move |v| (id, v)))
-            .map(|(id, v)| (atom[&id], v)).collect()
+        s.atoms
+            .iter()
+            .flat_map(|(id, a)| f(a).into_iter().map(move |v| (id, v)))
+            .map(|(id, v)| (atom[&id], v))
+            .collect()
     };
     let nonzero = |v: i32| if v == 0 { vec![] } else { vec![v] };
     let mut property = |tag: &str, values: Vec<(usize, i32)>| {
@@ -576,10 +663,13 @@ fn write_ctab(s: &Struct, with_logic: bool) -> Result<String> {
     property("CHG", list(&|a| nonzero(a.charge)));
     property("ISO", list(&|a| nonzero(a.isotope.unwrap_or(0))));
     property("RAD", list(&|a| nonzero(a.radical.into())));
-    property("RGP", list(&|a| match a.rglabel {
-        Some(m) if a.label == "R#" => rgroup_numbers(m).into_iter().map(|n| n as i32).collect(),
-        _ => vec![],
-    }));
+    property(
+        "RGP",
+        list(&|a| match a.rglabel {
+            Some(m) if a.label == "R#" => rgroup_numbers(m).into_iter().map(|n| n as i32).collect(),
+            _ => vec![],
+        }),
+    );
     if with_logic {
         for (n, g) in &s.rgroups {
             if g.resth || g.if_then > 0 || !g.range.is_empty() {
@@ -625,7 +715,13 @@ fn write_groups(
     let mut expanded = Vec::new();
     // Query components have no molfile form; every real S-group type has three letters.
     let known = |g: &SGroup| g.kind.len() == 3;
-    for ((_, (id, g)), n) in s.sgroups.iter().filter(|(_, g)| known(g)).enumerate().zip(1..) {
+    for ((_, (id, g)), n) in s
+        .sgroups
+        .iter()
+        .filter(|(_, g)| known(g))
+        .enumerate()
+        .zip(1..)
+    {
         let mut line = |text: String| {
             out.push_str("M  ");
             out.push_str(&text);
@@ -640,12 +736,22 @@ fn write_groups(
             line(format!("SCN  1 {n:3} {:3}", g.connectivity.to_uppercase()));
         }
         if g.kind == "SRU" {
-            line(format!("SMT {n:3} {}", if g.subscript.is_empty() { "n" } else { &g.subscript }));
+            line(format!(
+                "SMT {n:3} {}",
+                if g.subscript.is_empty() {
+                    "n"
+                } else {
+                    &g.subscript
+                }
+            ));
         }
         for p in &g.attachment_points {
             let leaving = p.leaving.and_then(|l| atom.get(&l)).copied().unwrap_or(0);
             let id: String = p.id.as_deref().unwrap_or("").chars().take(2).collect();
-            line(format!("SAP {n:3}  1 {:3} {leaving:3} {id:2}", atom[&p.atom]));
+            line(format!(
+                "SAP {n:3}  1 {:3} {leaving:3} {id:2}",
+                atom[&p.atom]
+            ));
         }
         let mut numbers = |tag: &str, ids: Vec<usize>| {
             for chunk in ids.chunks(15) {
@@ -658,9 +764,10 @@ fn write_groups(
             numbers("SPA", p.iter().map(|a| atom[a]).collect());
         }
         if g.kind != "DAT" {
-            let crossing = s.bonds.iter().filter(|(_, b)| {
-                g.atoms.contains(&b.begin) != g.atoms.contains(&b.end)
-            });
+            let crossing = s
+                .bonds
+                .iter()
+                .filter(|(_, b)| g.atoms.contains(&b.begin) != g.atoms.contains(&b.end));
             numbers("SBL", crossing.map(|(id, _)| bond[&id]).collect());
         }
         match g.kind.as_str() {
@@ -689,10 +796,14 @@ fn write_groups(
                 ));
                 for text in g.field_value.trim_end_matches('\n').split('\n') {
                     let chars: Vec<char> = text.chars().collect();
-                    let chunks: Vec<String> = chars.chunks(69).map(|c| c.iter().collect()).collect();
+                    let chunks: Vec<String> =
+                        chars.chunks(69).map(|c| c.iter().collect()).collect();
                     let last = chunks.len().saturating_sub(1);
                     for (i, c) in chunks.iter().enumerate() {
-                        line(format!("{} {n:3} {c}", if i == last { "SED" } else { "SCD" }));
+                        line(format!(
+                            "{} {n:3} {c}",
+                            if i == last { "SED" } else { "SCD" }
+                        ));
                     }
                 }
             }
@@ -703,7 +814,9 @@ fn write_groups(
             let b = b.expand(0.35, 0.55);
             for x in [b.min.x, b.max.x] {
                 let (top, bottom) = (0.0 - b.min.y, 0.0 - b.max.y);
-                line(format!("SDI {n:3}  4{x:10.4}{bottom:10.4}{x:10.4}{top:10.4}"));
+                line(format!(
+                    "SDI {n:3}  4{x:10.4}{bottom:10.4}{x:10.4}{top:10.4}"
+                ));
             }
         }
         if g.kind == "SUP" && !g.is_contracted() {
@@ -718,7 +831,9 @@ fn write_groups(
 
 /// Write out every repeat of a multiple group, bonding each to the one before.
 fn expand_multiple(s: &mut Struct, id: Id) {
-    let Some(g) = s.sgroups.get(id).cloned() else { return };
+    let Some(g) = s.sgroups.get(id).cloned() else {
+        return;
+    };
     let inside: BTreeSet<Id> = g.atoms.iter().copied().collect();
     let crossing: Vec<Id> = s
         .bonds
@@ -728,7 +843,11 @@ fn expand_multiple(s: &mut Struct, id: Id) {
         .collect();
     let end_in = |s: &Struct, bond: Id| {
         let b = s.bonds.get(bond).expect("listed above");
-        if inside.contains(&b.begin) { b.begin } else { b.end }
+        if inside.contains(&b.begin) {
+            b.begin
+        } else {
+            b.end
+        }
     };
     // Repeats chain from the atom of the second crossing bond to that of the first.
     let link = match crossing[..] {
@@ -739,19 +858,28 @@ fn expand_multiple(s: &mut Struct, id: Id) {
     let mut all = g.atoms.clone();
     let mut tail = link.map(|(_, out, _)| out);
     for _ in 1..g.mul.unwrap_or(1) {
-        let bare = Struct { atoms: unit.atoms.clone(), bonds: unit.bonds.clone(), ..Struct::default() };
+        let bare = Struct {
+            atoms: unit.atoms.clone(),
+            bonds: unit.bonds.clone(),
+            ..Struct::default()
+        };
         let to_copy = s.merge(&bare);
         let copy = |a: Id| to_copy[&to_unit[&a]];
         all.extend(g.atoms.iter().map(|a| copy(*a)));
         if let (Some((first, out, _)), Some(from)) = (link, tail) {
-            s.bonds.add(Bond::new(from, copy(first), bond_type::SINGLE, 0));
+            s.bonds
+                .add(Bond::new(from, copy(first), bond_type::SINGLE, 0));
             tail = Some(copy(out));
         }
     }
     if let (Some((_, out, bond)), Some(tail)) = (link, tail)
         && let Some(b) = s.bonds.get_mut(bond)
     {
-        if b.begin == out { b.begin = tail } else { b.end = tail }
+        if b.begin == out {
+            b.begin = tail
+        } else {
+            b.end = tail
+        }
     }
     if let Some(g) = s.sgroups.get_mut(id) {
         g.atoms = all;
@@ -764,21 +892,40 @@ pub fn write_rxn(s: &Struct) -> Result<String> {
         .arrows
         .values()
         .map(|a| (a.pos[0], a.pos[1]))
-        .chain(s.multitail_arrows.values().map(|m| (m.spine[0].lerp(m.spine[1], 0.5), m.head)))
+        .chain(
+            s.multitail_arrows
+                .values()
+                .map(|m| (m.spine[0].lerp(m.spine[1], 0.5), m.head)),
+        )
         .next();
-    let Some((from, to)) = arrow else { return bad("a reaction needs an arrow") };
+    let Some((from, to)) = arrow else {
+        return bad("a reaction needs an arrow");
+    };
     let dir = (to - from).normalized();
     let length = to.dist(from);
     // Molecules joined by an S-group or closer to one plus than another stay one component each.
     let mut sides: [Vec<BTreeSet<Id>>; 3] = Default::default();
     for part in s.components() {
-        let Some(b) = s.atom_bounds(part.iter().copied()) else { continue };
+        let Some(b) = s.atom_bounds(part.iter().copied()) else {
+            continue;
+        };
         let along = (b.center() - from).dot(dir);
-        let side = if along <= 0.0 { 0 } else if along >= length { 1 } else { 2 };
+        let side = if along <= 0.0 {
+            0
+        } else if along >= length {
+            1
+        } else {
+            2
+        };
         sides[side].push(part);
     }
     let count = |i: usize| sides[i].len();
-    let mut out = format!("$RXN\n{}\n  Ketcher\n\n{:3}{:3}", s.name, count(0), count(1));
+    let mut out = format!(
+        "$RXN\n{}\n  Ketcher\n\n{:3}{:3}",
+        s.name,
+        count(0),
+        count(1)
+    );
     if count(2) > 0 {
         write!(out, "{:3}", count(2)).unwrap();
     }
@@ -800,7 +947,10 @@ pub struct SdfRecord {
 
 impl SdfRecord {
     pub fn prop(&self, name: &str) -> Option<&str> {
-        self.props.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+        self.props
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
     }
 }
 
@@ -823,7 +973,10 @@ pub fn read_sdf(text: &str) -> Vec<SdfRecord> {
         } else if let Some(rest) = line.strip_prefix('>') {
             let name = rest.split_once('<').and_then(|(_, r)| r.rsplit_once('>'));
             let Some((name, _)) = name else { continue };
-            let value: Vec<&str> = lines.by_ref().take_while(|l| !l.trim().is_empty()).collect();
+            let value: Vec<&str> = lines
+                .by_ref()
+                .take_while(|l| !l.trim().is_empty())
+                .collect();
             record.props.push((name.trim().into(), value.join("\n")));
         }
     }

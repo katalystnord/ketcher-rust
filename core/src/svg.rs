@@ -9,7 +9,9 @@ use crate::scene::{Color, Form, Options, Paint, Scene, Seg};
 /// An SVG document of the whole structure, with a margin in pixels.
 pub fn export(s: &Struct, o: &Options, margin: f64) -> String {
     let scene = Scene::new(s, o);
-    let bounds = scene.bounds().unwrap_or(Rect::centered(Default::default(), 1.0, 1.0));
+    let bounds = scene
+        .bounds()
+        .unwrap_or(Rect::centered(Default::default(), 1.0, 1.0));
     let b = bounds.expand(margin, margin);
     let mut out = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" \
@@ -38,13 +40,22 @@ fn hex(c: Color) -> String {
 }
 
 fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 fn paint(p: &Paint) -> String {
     let mut out = format!(" fill=\"{}\"", p.fill.map_or("none".into(), hex));
     if let Some(c) = p.stroke {
-        write!(out, " stroke=\"{}\" stroke-width=\"{}\"", hex(c), n(p.width)).unwrap();
+        write!(
+            out,
+            " stroke=\"{}\" stroke-width=\"{}\"",
+            hex(c),
+            n(p.width)
+        )
+        .unwrap();
         match p.dash {
             Some((on, off)) => write!(out, " stroke-dasharray=\"{} {}\"", n(on), n(off)).unwrap(),
             None => out.push_str(" stroke-linecap=\"round\" stroke-linejoin=\"round\""),
@@ -71,19 +82,41 @@ fn write_form(out: &mut String, s: &Struct, form: &Form) {
             }
             writeln!(out, "<path d=\"{d}\"{}/>", paint(p)).unwrap();
         }
-        Form::Ellipse { center, radius, paint: p } => {
+        Form::Ellipse {
+            center,
+            radius,
+            paint: p,
+        } => {
             let (x, y, a, b) = (n(center.x), n(center.y), n(radius.x), n(radius.y));
-            writeln!(out, "<ellipse cx=\"{x}\" cy=\"{y}\" rx=\"{a}\" ry=\"{b}\"{}/>", paint(p))
-                .unwrap();
+            writeln!(
+                out,
+                "<ellipse cx=\"{x}\" cy=\"{y}\" rx=\"{a}\" ry=\"{b}\"{}/>",
+                paint(p)
+            )
+            .unwrap();
         }
-        Form::Rect { rect, corner, paint: p } => {
+        Form::Rect {
+            rect,
+            corner,
+            paint: p,
+        } => {
             let (x, y) = (n(rect.min.x), n(rect.min.y));
             let (w, h, r) = (n(rect.width()), n(rect.height()), n(*corner));
             let p = paint(p);
-            writeln!(out, "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"{r}\"{p}/>")
-                .unwrap();
+            writeln!(
+                out,
+                "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"{r}\"{p}/>"
+            )
+            .unwrap();
         }
-        Form::Text { pos, text, size, style, color, opacity } => {
+        Form::Text {
+            pos,
+            text,
+            size,
+            style,
+            color,
+            opacity,
+        } => {
             let mut extra = String::new();
             if style.bold {
                 extra.push_str(" font-weight=\"bold\"");
@@ -107,9 +140,15 @@ fn write_form(out: &mut String, s: &Struct, form: &Form) {
             .unwrap();
         }
         Form::Image { rect, id } => {
-            let Some(image) = s.images.get(*id) else { return };
-            let (x, y, w, h) =
-                (n(rect.min.x), n(rect.min.y), n(rect.width()), n(rect.height()));
+            let Some(image) = s.images.get(*id) else {
+                return;
+            };
+            let (x, y, w, h) = (
+                n(rect.min.x),
+                n(rect.min.y),
+                n(rect.width()),
+                n(rect.height()),
+            );
             let (format, data) = (escape(&image.format), escape(&image.data));
             writeln!(
                 out,

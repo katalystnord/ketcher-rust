@@ -87,8 +87,11 @@ impl Topology {
 
     /// Middle of the widest free sector around an atom.
     pub fn free_direction(&self, atom: Id) -> Vec2 {
-        let angles: Vec<f64> =
-            self.neighbors(atom).iter().map(|h| self.half_bonds[*h].angle).collect();
+        let angles: Vec<f64> = self
+            .neighbors(atom)
+            .iter()
+            .map(|h| self.half_bonds[*h].angle)
+            .collect();
         let (mut from, mut widest) = (-PI / 2.0, 0.0);
         for (i, a) in angles.iter().enumerate() {
             let next = angles.get(i + 1).copied().unwrap_or(angles[0] + 2.0 * PI);
@@ -123,11 +126,18 @@ impl Topology {
                 _ => s.pos(atom),
             };
             let d = place(b.end, g2) - place(b.begin, g1);
-            let dir = if d.len() > 1e-4 { d.normalized() } else { v2(1.0, 0.0) };
+            let dir = if d.len() > 1e-4 {
+                d.normalized()
+            } else {
+                v2(1.0, 0.0)
+            };
             let first = self.half_bonds.len();
             self.of_bond.insert(id, first);
             for (begin, end, dir) in [(b.begin, b.end, dir), (b.end, b.begin, -dir)] {
-                self.neighbors.entry(begin).or_default().push(self.half_bonds.len());
+                self.neighbors
+                    .entry(begin)
+                    .or_default()
+                    .push(self.half_bonds.len());
                 self.half_bonds.push(HalfBond {
                     bond: id,
                     begin,
@@ -144,13 +154,20 @@ impl Topology {
             }
         }
         for list in self.neighbors.values_mut() {
-            list.sort_by(|a, b| self.half_bonds[*a].angle.total_cmp(&self.half_bonds[*b].angle));
+            list.sort_by(|a, b| {
+                self.half_bonds[*a]
+                    .angle
+                    .total_cmp(&self.half_bonds[*b].angle)
+            });
             for i in 0..list.len() {
                 let (left, hb) = (list[i], list[(i + 1) % list.len()]);
                 self.half_bonds[left ^ 1].next = hb;
                 let (dl, dh) = (self.half_bonds[left].dir, self.half_bonds[hb].dir);
                 let (cos, sin) = (dl.dot(dh), dl.cross(dh));
-                (self.half_bonds[left].right_cos, self.half_bonds[left].right_sin) = (cos, sin);
+                (
+                    self.half_bonds[left].right_cos,
+                    self.half_bonds[left].right_sin,
+                ) = (cos, sin);
                 (self.half_bonds[hb].left_cos, self.half_bonds[hb].left_sin) = (cos, sin);
             }
         }
@@ -180,9 +197,7 @@ impl Topology {
                 if !self.is_inner(&part) || self.crosses_itself(s, &part) {
                     continue;
                 }
-                let kind = |h: &usize| {
-                    s.bonds.get(self.half_bonds[*h].bond).map_or(0, |b| b.kind)
-                };
+                let kind = |h: &usize| s.bonds.get(self.half_bonds[*h].bond).map_or(0, |b| b.kind);
                 let ring = Ring {
                     double_bonds: part.iter().filter(|h| kind(h) == bond_type::DOUBLE).count(),
                     aromatic: part.iter().all(|h| kind(h) == bond_type::AROMATIC),
@@ -251,7 +266,14 @@ impl Topology {
                 bond_type::TRIPLE => sum += 3,
                 bond_type::DATIVE | bond_type::HYDROGEN => {}
                 bond_type::AROMATIC => {
-                    return (if list.len() == 1 { -1 } else { list.len() as i32 }, true);
+                    return (
+                        if list.len() == 1 {
+                            -1
+                        } else {
+                            list.len() as i32
+                        },
+                        true,
+                    );
                 }
                 _ => return (-1, false),
             }
@@ -260,7 +282,10 @@ impl Topology {
     }
 
     fn implicit_hydrogens(&self, s: &Struct, id: Id, atom: &Atom, mode: ValenceMode) -> AtomInfo {
-        let h = |implicit_h| AtomInfo { implicit_h, bad_valence: false };
+        let h = |implicit_h| AtomInfo {
+            implicit_h,
+            bad_valence: false,
+        };
         let (mut conn, aromatic) = self.connections(s, id);
         if aromatic {
             if atom.charge == 0 && atom.label == "C" {
@@ -283,11 +308,19 @@ impl Topology {
                 Some(_) => atom.explicit_valence - valence_without_hydrogens(atom, conn),
                 None => 0,
             };
-            return AtomInfo { implicit_h: left.max(0), bad_valence: left < 0 };
+            return AtomInfo {
+                implicit_h: left.max(0),
+                bad_valence: left < 0,
+            };
         }
-        let Some(count) = default_hydrogens(atom, conn, mode) else { return h(0) };
+        let Some(count) = default_hydrogens(atom, conn, mode) else {
+            return h(0);
+        };
         let count = atom.implicit_h_count.unwrap_or(count);
-        AtomInfo { implicit_h: count.max(0), bad_valence: count < 0 }
+        AtomInfo {
+            implicit_h: count.max(0),
+            bad_valence: count < 0,
+        }
     }
 }
 
@@ -332,9 +365,21 @@ fn default_hydrogens(atom: &Atom, conn: i32, mode: ValenceMode) -> Option<i32> {
             "H" | "Li" | "Na" | "K" | "Rb" | "Cs" | "Fr" => 1 - used,
             _ => 0,
         },
-        2 => if used == 2 || used == 0 { 0 } else { -1 },
+        2 => {
+            if used == 2 || used == 0 {
+                0
+            } else {
+                -1
+            }
+        }
         3 => match label {
-            "B" | "Al" | "Ga" | "In" => if q == -1 { 4 - rad - conn } else { 3 - used },
+            "B" | "Al" | "Ga" | "In" => {
+                if q == -1 {
+                    4 - rad - conn
+                } else {
+                    3 - used
+                }
+            }
             "Tl" => match q {
                 -1 => fit(&[2, 4], rad + conn),
                 -2 => fit(&[3, 5], rad + conn),
@@ -353,14 +398,30 @@ fn default_hydrogens(atom: &Atom, conn: i32, mode: ValenceMode) -> Option<i32> {
             ("N" | "P", _) => fit(&[3, 5], used),
             ("Bi" | "Sb", 1) if rad + conn <= 2 => 2 - rad - conn,
             ("Bi" | "Sb" | "As", 1) => 4 - rad - conn,
-            ("Bi" | "Sb" | "As", _) => if rad + conn <= 3 { 3 - used } else { 5 - used },
+            ("Bi" | "Sb" | "As", _) => {
+                if rad + conn <= 3 {
+                    3 - used
+                } else {
+                    5 - used
+                }
+            }
             _ => 0,
         },
         6 => match label {
-            "O" => if q >= 1 { 3 - rad - conn } else { 2 - used },
+            "O" => {
+                if q >= 1 {
+                    3 - rad - conn
+                } else {
+                    2 - used
+                }
+            }
             "S" | "Se" | "Po" => {
                 if q == 1 {
-                    if conn <= 3 { 3 - rad - conn } else { 5 - rad - conn }
+                    if conn <= 3 {
+                        3 - rad - conn
+                    } else {
+                        5 - rad - conn
+                    }
                 } else {
                     fit(&[2, 4, 6], used)
                 }
@@ -380,15 +441,33 @@ fn default_hydrogens(atom: &Atom, conn: i32, mode: ValenceMode) -> Option<i32> {
                 1 if conn <= 2 => 2 - rad - conn,
                 1 if matches!(conn, 3 | 5) || conn >= 7 => -1,
                 0 if conn <= 1 => 1 - rad - conn,
-                0 if matches!(conn, 2 | 4 | 6) => if rad == 1 { 0 } else { -1 },
+                0 if matches!(conn, 2 | 4 | 6) => {
+                    if rad == 1 {
+                        0
+                    } else {
+                        -1
+                    }
+                }
                 0 if conn > 7 => -1,
                 _ => 0,
             },
             _ => 0,
         },
         8 => match label {
-            "Pt" => if used <= 4 { fit(&[2, 4], used) } else { -1 },
-            _ => if used == 0 { 0 } else { -1 },
+            "Pt" => {
+                if used <= 4 {
+                    fit(&[2, 4], used)
+                } else {
+                    -1
+                }
+            }
+            _ => {
+                if used == 0 {
+                    0
+                } else {
+                    -1
+                }
+            }
         },
         _ => 0,
     })
