@@ -21,6 +21,7 @@ use crate::create::CreateForm;
 use crate::dialogs::{self, Answer, Dialog, Libraries, SaveForm, TemplateForm};
 use crate::files::{self, Read, Save};
 use crate::macromolecules::Panel;
+use crate::sequence::Sequencing;
 use crate::settings::{self, Settings};
 use crate::theme::{self, icon_button};
 use crate::worker::{Output, Purpose, Worker};
@@ -328,6 +329,7 @@ pub struct Ketcher {
     pub is_macro: bool,
     pub library: Library,
     pub panel: Panel,
+    pub sequencing: Sequencing,
     recent: Vec<&'static str>,
     rings: Vec<Rc<ketcher_core::edit::Template>>,
     /// Transformation being calculated, and the document it is for.
@@ -415,6 +417,7 @@ impl Ketcher {
             is_macro: false,
             library,
             panel,
+            sequencing: Sequencing::default(),
             recent: Vec::new(),
             rings: library::read(library::RINGS),
             pending: None,
@@ -606,6 +609,7 @@ impl Ketcher {
                     self.dialog = Some(Dialog::Create(Box::new(CreateForm::new(draft))));
                 }
             }
+            "delete" if self.is_sequence() => self.delete_selected_letters(),
             "delete" => self.editor.delete_selection(),
             "fullscreen-enter" => {
                 let on = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
@@ -665,6 +669,11 @@ impl Ketcher {
         if self.dialog.is_some() || ctx.egui_wants_keyboard_input() {
             return;
         }
+        // Letters and arrows write the sequence instead of choosing tools.
+        let typing = self.is_sequence() && self.sequence_keys(ctx);
+        if typing {
+            return;
+        }
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             let busy = self.editor.is_dragging() || !self.editor.selection.is_empty();
             self.editor.cancel();
@@ -688,7 +697,7 @@ impl Ketcher {
                 Event::Key { key: Key::V, pressed: false, modifiers, .. } if modifiers.command => {
                     self.paste_own_picture();
                 }
-                Event::Text(t) => {
+                Event::Text(t) if !self.is_sequence() => {
                     if let Some((_, ids)) = CHARACTERS.iter().find(|c| c.0 == t) {
                         self.shortcut(ctx, ids);
                     }
@@ -1042,6 +1051,7 @@ impl Ketcher {
     pub fn apply_settings(&mut self, s: Settings) {
         self.editor.options = s.options();
         self.editor.options.snake = self.is_snake();
+        self.editor.options.sequence = self.is_sequence();
         self.editor.rotation_step = s.rotation_step;
         self.settings = s;
         self.editor.refresh();
@@ -1167,6 +1177,9 @@ impl Ketcher {
         }
         if pressed && over {
             self.editor.press(&p);
+            if self.is_sequence() {
+                self.caret_to(at);
+            }
         }
         // A quick click can come and go within one frame.
         if released {
@@ -1206,6 +1219,12 @@ impl Ketcher {
         let view = self.view();
         let e = &self.editor;
         let lights = Highlights { doc: &e.doc, scene: &e.scene, options: &e.options };
+        if self.is_sequence() {
+            self.paint_sequence(ui, &painter);
+            let e = &self.editor;
+            canvas::paint(&painter, &view, &e.scene, &e.doc, &mut self.pictures, 1.0);
+            return;
+        }
         lights.paint(&painter, &view, &e.selection, canvas::SELECTED, Stroke::NONE);
         if let Some(item) = e.hover {
             let on = e.selection.contains(&item);
@@ -1375,6 +1394,14 @@ impl Ketcher {
             }
             _ => {}
         }
+        if self.is_macro && self.can_antisense() {
+            if ui.button("Create Antisense RNA Strand").clicked() {
+                self.create_antisense(false);
+            }
+            if ui.button("Create Antisense DNA Strand").clicked() {
+                self.create_antisense(true);
+            }
+        }
         if !chosen.is_empty() {
             if ui.button("Delete").clicked() {
                 self.editor.edit(|s| s.delete(&chosen));
@@ -1456,6 +1483,10 @@ impl Ketcher {
             if self.is_macro {
                 divide(ui);
                 self.layout_buttons(ui);
+            }
+            if self.is_sequence() {
+                divide(ui);
+                self.typing_buttons(ui);
             }
             if self.worker.is_busy() {
                 ui.add(egui::Spinner::new().size(16.0).color(theme::PRIMARY));

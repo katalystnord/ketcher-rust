@@ -12,7 +12,9 @@ use crate::model::*;
 use crate::topology::{Topology, ValenceMode};
 
 mod monomers;
+mod sequence;
 pub use monomers::{monomer_colors, monomer_outline};
+pub use sequence::{LINE, Letter, Slot, layout};
 
 pub type Color = [u8; 3];
 pub const BLACK: Color = [0, 0, 0];
@@ -149,6 +151,8 @@ pub struct Options {
     pub valence_mode: ValenceMode,
     /// Bonds of chains go around the monomers from one row to the next.
     pub snake: bool,
+    /// Chains are drawn as rows of letters.
+    pub sequence: bool,
 }
 
 impl Default for Options {
@@ -180,6 +184,7 @@ impl Default for Options {
             bond_ids: false,
             valence_mode: ValenceMode::Default,
             snake: false,
+            sequence: false,
         }
     }
 }
@@ -209,6 +214,10 @@ pub struct Scene {
     pub brackets: BTreeMap<Id, Rect>,
     /// Boxes around data S-group texts.
     pub data: BTreeMap<Id, Rect>,
+    /// In the sequence layout, the box of each letter, by its first monomer.
+    pub letters: BTreeMap<Id, Rect>,
+    /// Every place a letter could sit, the empty one at a chain's end too.
+    pub cells: Vec<Rect>,
 }
 
 impl Scene {
@@ -246,7 +255,11 @@ impl Scene {
         for (id, text) in s.texts.iter() {
             b.text_block(id, text);
         }
-        b.monomers();
+        if o.sequence && !s.monomers.is_empty() {
+            b.sequence()
+        } else {
+            b.monomers()
+        }
         let mut scene = b.scene;
         scene.marks.sort_by_key(|m| m.layer);
         scene

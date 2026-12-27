@@ -8,6 +8,7 @@ pub mod files;
 pub mod icons;
 pub mod macromolecules;
 pub mod rich;
+pub mod sequence;
 pub mod settings;
 pub mod theme;
 pub mod view3d;

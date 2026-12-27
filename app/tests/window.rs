@@ -531,3 +531,85 @@ fn a_new_monomer_can_be_used_in_sequences() {
     let Some(Dialog::Save(form)) = &h.state().dialog else { panic!("no dialog") };
     assert_eq!(form.text, Some(Ok(text.into())));
 }
+
+/// Switch to the sequence layout, type into it, and pair it with a strand.
+#[test]
+fn sequences_are_typed_and_paired() {
+    let mut h = window();
+    let ctx = h.ctx.clone();
+    h.state_mut().set_macro(&ctx, true);
+    h.run_steps(3);
+    press_button(&mut h, "Sequence layout");
+    assert!(h.state().is_sequence());
+
+    for letter in ["a", "c", "g"] {
+        type_key(&mut h, letter);
+        h.run_steps(2);
+    }
+    let letters = |h: &Window| {
+        let doc = &h.state().editor.doc;
+        let kinds = ketcher_core::monomers::Kinds::of(doc);
+        doc.sequences(&kinds)
+            .iter()
+            .map(|c| c.iter().map(|n| n.letter.clone()).collect::<String>())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(letters(&h), ["ACG"]);
+
+    // Backspace takes the last letter away.
+    h.event(Event::Key {
+        key: Key::Backspace,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(3);
+    assert_eq!(letters(&h), ["AC"]);
+
+    // Enter starts a chain of its own.
+    h.event(Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(3);
+    type_key(&mut h, "u");
+    h.run_steps(3);
+    assert_eq!(letters(&h), ["AC", "U"]);
+
+    // Amino acids instead.
+    press_button(&mut h, "Peptide");
+    type_key(&mut h, "k");
+    h.run_steps(3);
+    assert_eq!(letters(&h), ["AC", "UK"]);
+
+    // The strand that pairs with the first one.
+    run(&mut h, "select-all");
+    assert!(h.state().can_antisense());
+    h.state_mut().create_antisense(false);
+    h.run_steps(3);
+    assert!(letters(&h).contains(&"GU".to_string()), "{:?}", letters(&h));
+}
+
+#[test]
+fn a_preset_can_be_built_and_placed() {
+    let mut h = window();
+    let ctx = h.ctx.clone();
+    h.state_mut().set_macro(&ctx, true);
+    h.state_mut().panel.tab = 2;
+    h.run_steps(3);
+    press_button(&mut h, "New Preset");
+    press_button(&mut h, "R");
+    press_button(&mut h, "Base: Not selected");
+    press_button(&mut h, "baA");
+    assert_eq!(h.state().panel.rna.name, "R(baA)");
+    press_button(&mut h, "Add to presets");
+    assert!(h.state().library.has_preset("R(baA)"));
+    // It is in the library, and goes on the canvas as a sugar and a base.
+    press_button(&mut h, "R(baA)");
+    click(&mut h, middle());
+    assert_eq!(h.state().editor.doc.monomers.len(), 2);
+}

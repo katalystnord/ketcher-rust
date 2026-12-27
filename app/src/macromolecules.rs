@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use egui::{Color32, Rect, Sense, Stroke, Ui, vec2};
 use ketcher_core::editor::Tool;
-use ketcher_core::monomers::{Class, Entry, Library};
+use ketcher_core::monomers::{Class, Entry, Kind, Library};
 use ketcher_core::scene::monomer_colors;
 
 use crate::app::{Ketcher, chevron};
@@ -13,16 +13,50 @@ use crate::canvas;
 use crate::theme;
 
 pub const WIDTH: f32 = 262.0;
+
+/// A stand-in kind, to color the icon of a slot.
+fn kind_of(class: Class) -> Kind {
+    Kind {
+        class,
+        name: String::new(),
+        points: Vec::new(),
+        analog: String::new(),
+        is_modified: false,
+        is_unresolved: false,
+        choices: 0,
+        label: None,
+    }
+}
 const TABS: [&str; 4] = ["\u{2605}", "Peptides", "RNA", "CHEM"];
 const BACK: Color32 = Color32::from_rgb(0xe1, 0xe5, 0xea);
 const PRESET: Color32 = Color32::from_rgb(0xfa, 0xa5, 0x00);
+
+/// The RNA builder: the parts of a preset being put together.
+#[derive(Default)]
+pub struct Rna {
+    pub editing: bool,
+    /// Keys of the sugar, the base and the phosphate.
+    pub parts: [Option<String>; 3],
+    /// Which of the three is being chosen.
+    pub slot: usize,
+    pub name: String,
+    /// The name was typed, so it is left alone.
+    renamed: bool,
+}
+
+const SLOTS: [(&str, &str, Class); 3] = [
+    ("sugar", "Sugar", Class::Sugar),
+    ("base", "Base", Class::Base),
+    ("phosphate", "Phosphate", Class::Phosphate),
+];
 
 /// State of the library beside the canvas.
 pub struct Panel {
     search: String,
     pub tab: usize,
     is_hidden: bool,
-    is_snake: bool,
+    /// 0 flex, 1 snake, 2 sequence.
+    pub layout: usize,
     /// Section of the RNA tab that is open.
     section: usize,
     /// Keys of the favorites.
@@ -30,6 +64,7 @@ pub struct Panel {
     card_width: f32,
     /// The one in hand.
     chosen: Option<String>,
+    pub rna: Rna,
 }
 
 impl Default for Panel {
@@ -38,11 +73,12 @@ impl Default for Panel {
             search: String::new(),
             tab: 1,
             is_hidden: false,
-            is_snake: false,
+            layout: 0,
             section: 0,
             favorites: BTreeSet::new(),
             card_width: 71.0,
             chosen: None,
+            rna: Rna::default(),
         }
     }
 }
@@ -77,10 +113,18 @@ enum Use {
     Favor,
 }
 
+/// What the RNA builder's buttons did.
+enum Build {
+    Start,
+    Cancel,
+    Save,
+}
+
 impl Ketcher {
     pub fn set_macro(&mut self, ctx: &egui::Context, on: bool) {
         self.is_macro = on;
         self.editor.options.snake = self.is_snake();
+        self.editor.options.sequence = self.is_sequence();
         self.editor.refresh();
         self.panel.chosen = None;
         self.editor.cancel();
@@ -114,7 +158,7 @@ impl Ketcher {
     }
 
     pub fn is_snake(&self) -> bool {
-        self.is_macro && self.panel.is_snake
+        self.is_macro && self.panel.layout > 0
     }
 
     /// Lay the chains out in rows that fit the canvas.
@@ -131,20 +175,28 @@ impl Ketcher {
         ((self.canvas_width() / 60.0) as usize).saturating_sub(2).max(1)
     }
 
-    /// Two buttons for how chains are laid out.
+    /// Three buttons for how chains are laid out.
     pub fn layout_buttons(&mut self, ui: &mut Ui) {
-        let snake = self.panel.is_snake;
-        for (icon, name, is) in [
-            ("flex-layout-mode", "Flex layout", false),
-            ("snake-layout-mode", "Snake layout", true),
-        ] {
-            if theme::icon_button(ui, icon, name, snake == is).clicked() {
-                self.panel.is_snake = is;
-                self.editor.options.snake = is;
+        let now = self.panel.layout;
+        for (at, (icon, name)) in [
+            ("flex-layout-mode", "Flex layout"),
+            ("snake-layout-mode", "Snake layout"),
+            ("sequence-layout-mode", "Sequence layout"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if theme::icon_button(ui, icon, name, now == at).clicked() {
+                self.panel.layout = at;
+                self.editor.options.snake = at > 0;
+                self.editor.options.sequence = at == 2;
+                self.editor.cancel();
+                self.editor.selection.clear();
                 self.editor.refresh();
-                if is {
+                if at > 0 {
                     self.arrange();
                 }
+                self.center_soon = true;
             }
         }
     }
@@ -175,6 +227,33 @@ impl Ketcher {
                 });
             });
             theme::tabs(ui, &mut self.panel.tab, &TABS);
+            let mut built = None;
+            if self.panel.tab == 2 {
+                built = self.panel.rna_builder(ui, &self.library);
+            }
+            match built {
+                Some(Build::Start) => {
+                    self.panel.rna.editing = true;
+                    self.panel.section = 1;
+                }
+                Some(Build::Cancel) => self.panel.rna = Rna::default(),
+                Some(Build::Save) => {
+                    let parts = self.panel.rna.parts.clone();
+                    let keys = parts.each_ref().map(|p| p.as_deref());
+                    let name = self.panel.rna.name.trim().to_string();
+                    if name.is_empty() {
+                        self.say_rna("Give the preset a name.");
+                    } else if self.library.has_preset(&name) {
+                        self.say_rna("A preset of that name is in the library already.");
+                    } else {
+                        self.library.add_preset(&name, keys);
+                        self.worker.set_monomers(self.library.text());
+                        self.panel.rna = Rna::default();
+                        self.panel.section = 0;
+                    }
+                }
+                None => {}
+            }
             egui::Frame::new().fill(BACK).inner_margin(8.0).show(ui, |ui| {
                 let scroll = egui::ScrollArea::vertical().id_salt(self.panel.tab);
                 scroll.auto_shrink(false).show(ui, |ui| used = self.panel.cards(ui, &self.library));
@@ -183,6 +262,20 @@ impl Ketcher {
         let Some((i, how)) = used else { return };
         let entry = &self.library.entries[i];
         let key = entry.key.clone();
+        // While the builder is open, a card fills the slot it belongs to.
+        if self.panel.rna.editing && matches!(how, Use::Take) {
+            let slot = SLOTS.iter().position(|s| s.2 == entry.kind.class);
+            if let Some(slot) = slot {
+                self.panel.rna.parts[slot] = Some(key);
+                self.panel.rna.slot = slot;
+                if !self.panel.rna.renamed {
+                    let parts = self.panel.rna.parts.clone();
+                    self.panel.rna.name =
+                        self.library.preset_name(parts.each_ref().map(|p| p.as_deref()));
+                }
+                return;
+            }
+        }
         match how {
             Use::Favor => {
                 if !self.panel.favorites.remove(&key) {
@@ -199,6 +292,7 @@ impl Ketcher {
                 let piece = self.library.piece(entry);
                 let is_first = self.editor.doc.is_empty();
                 let rows = self.is_snake().then(|| self.per_row());
+                let _ = &rows;
                 self.editor.edit(|s| {
                     s.append(&piece, None);
                     if let Some(n) = rows {
@@ -212,6 +306,10 @@ impl Ketcher {
         }
     }
 
+    fn say_rna(&mut self, text: &str) {
+        self.dialog = Some(crate::dialogs::Dialog::message("RNA Builder", text.to_string()));
+    }
+
     pub fn chosen_monomer_is_stale(&mut self) {
         if !matches!(self.editor.tool, Tool::Monomer(_)) {
             self.panel.chosen = None;
@@ -220,6 +318,82 @@ impl Ketcher {
 }
 
 impl Panel {
+    /// The builder above the RNA tab: the three parts, a name, and the
+    /// buttons that keep it or let it go.
+    fn rna_builder(&mut self, ui: &mut Ui, library: &Library) -> Option<Build> {
+        let mut done = None;
+        egui::Frame::new().inner_margin(8.0).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = vec2(4.0, 6.0);
+            if !self.rna.editing {
+                let r = theme::button(ui, "New Preset", false, true);
+                if r.clicked() {
+                    done = Some(Build::Start);
+                }
+                return;
+            }
+            let field = theme::line(&mut self.rna.name).hint_text("Name your structure");
+            if ui.add(field.desired_width(ui.available_width())).changed() {
+                self.rna.renamed = true;
+            }
+            for (at, (icon, name, class)) in SLOTS.iter().enumerate() {
+                let chosen = self.rna.parts[at]
+                    .as_ref()
+                    .and_then(|k| library.entries.iter().find(|e| &e.key == k))
+                    .map(|e| e.alias.clone());
+                let (rect, r) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+                let text = chosen.clone().unwrap_or_else(|| "Not selected".into());
+                let on = self.rna.slot == at;
+                r.widget_info(|| {
+                    let label = format!("{name}: {text}");
+                    egui::WidgetInfo::selected(egui::WidgetType::Button, true, on, label)
+                });
+                let fill = if on { theme::LIGHT } else { Color32::WHITE };
+                ui.painter().rect_filled(rect, 4.0, fill);
+                let ink = if chosen.is_some() { theme::TEXT } else { theme::LINE_HOVER };
+                let box_of =
+                    Rect::from_center_size(rect.left_center() + vec2(16.0, 0.0), vec2(16.0, 16.0));
+                theme::paint_icon(
+                    ui,
+                    icon,
+                    box_of,
+                    canvas::color(monomer_colors(&kind_of(*class)).0),
+                );
+                let font = egui::FontId::proportional(12.0);
+                let left = egui::Align2::LEFT_CENTER;
+                let p = ui.painter();
+                p.text(
+                    rect.left_center() + vec2(30.0, 0.0),
+                    left,
+                    *name,
+                    font.clone(),
+                    theme::TEXT,
+                );
+                p.text(
+                    rect.right_center() - vec2(8.0, 0.0),
+                    egui::Align2::RIGHT_CENTER,
+                    text,
+                    font,
+                    ink,
+                );
+                if r.clicked() {
+                    self.rna.slot = at;
+                    self.section = at + 1;
+                }
+            }
+            ui.horizontal(|ui| {
+                if theme::button(ui, "Cancel", false, true).clicked() {
+                    done = Some(Build::Cancel);
+                }
+                let ready = self.rna.parts[0].is_some() && self.rna.parts[1].is_some();
+                if theme::button(ui, "Add to presets", true, ready).clicked() && ready {
+                    done = Some(Build::Save);
+                }
+            });
+        });
+        done
+    }
+
     fn cards(&mut self, ui: &mut Ui, library: &Library) -> Option<(usize, Use)> {
         self.card_width = ((ui.available_width() - 8.0) / 3.0).floor();
         let wanted = self.search.trim().to_lowercase();

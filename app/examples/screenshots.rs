@@ -35,6 +35,10 @@ fn main() {
         "macro-rna",
         "macro-chem",
         "macro-snake",
+        "macro-sequence",
+        "macro-antisense",
+        "macro-double",
+        "macro-builder",
         "create",
     ];
     // Only some of them, if asked.
@@ -159,6 +163,35 @@ fn main() {
                         let id = of.find(fits).unwrap();
                         form.draft.toggle(id);
                     }
+                }
+            }
+            "macro-sequence" | "macro-antisense" | "macro-double" => {
+                h.state_mut().run(&ctx, "clear");
+                let text = b"PEPTIDE1{A.C.D.E.F.G.H.I.K.L.M.N.P.Q.R.S.T.V.W.Y}|RNA1{R(A)P.R(C)P.R(G)P.R(U)P.R(A)P.R(C)P.R(G)P.R(U)P.R(A)}$$$$V2.0";
+                h.state_mut().read(text, ketcher::worker::Purpose::Open);
+                h.state_mut().set_macro(&ctx, true);
+                settle(&mut h);
+                if view != "macro-sequence" {
+                    h.state_mut().run(&ctx, "select-all");
+                    h.state_mut().create_antisense(false);
+                    settle(&mut h);
+                    h.state_mut().run(&ctx, "deselect");
+                }
+                let button =
+                    if view == "macro-double" { "Snake layout" } else { "Sequence layout" };
+                h.get_by_label(button).click();
+            }
+            "macro-builder" => {
+                h.state_mut().run(&ctx, "clear");
+                h.state_mut().set_macro(&ctx, true);
+                h.state_mut().panel.tab = 2;
+                settle(&mut h);
+                h.get_by_label("New Preset").click();
+                h.run_steps(3);
+                // The builder opens with the sugars shown.
+                for name in ["R", "Base: Not selected", "baA"] {
+                    h.get_by_label(name).click();
+                    h.run_steps(3);
                 }
             }
             "macro-snake" => {

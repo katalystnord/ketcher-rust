@@ -23,9 +23,12 @@ Compared with Ketcher 3.23.0-rc.1.
 | Haptic bonds | missing; kept in KET files, not shown |
 | Macromolecules: monomer library, drawing, placing, bonds, selecting, moving, copying | done |
 | HELM, sequences, FASTA, IDT, AxoLabs, BILN | through Indigo |
-| Snake layout | done for single strands; double strands and side chains are not lined up yet |
+| Snake layout | done, double strands lined up; side chains are not laid out yet |
 | Create Monomer | done, except nucleotide presets, modification types and editing an existing monomer |
-| Macromolecules: sequence layout, typing sequences, RNA builder, antisense strands, properties | missing |
+| Sequence layout, typing sequences | done: letters, counters, modifications, strand pairs, caret, RNA/DNA/peptide typing |
+| Antisense strands | done, through the canvas menu |
+| RNA builder | presets of a sugar, a base and a phosphate; saved to the library |
+| Macromolecules: calculated properties | missing |
 | Expanding monomers to atoms | missing |
 | 3D viewer | works: turn, zoom, lines, balls and sticks, licorice; Apply keeps the new shape |
 | Structure recognition from images | missing |

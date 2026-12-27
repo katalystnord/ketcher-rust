@@ -423,6 +423,12 @@ impl Editor {
     /// The closest item at a point, of the kinds wanted.
     pub fn pick(&self, p: Vec2, wanted: &dyn Fn(Item) -> bool) -> Option<Item> {
         let (s, scale) = (&self.doc, self.options.scale);
+        // In the sequence layout only the letters are there to be picked.
+        if self.options.sequence && !s.monomers.is_empty() {
+            let inside = |r: &Rect| r.scale(1.0 / scale).contains(p);
+            let found = self.scene.letters.iter().find(|(_, r)| inside(r));
+            return found.map(|(id, _)| Item::Monomer(*id)).filter(|i| wanted(*i));
+        }
         let mut best: Option<(f64, Item)> = None;
         let mut offer = |d: f64, limit: f64, item: Item| {
             if d < limit && best.is_none_or(|b| d < b.0) {
@@ -761,7 +767,8 @@ impl Editor {
                         g.drag = Drag::Rotate { center, from: (grip - center).angle() };
                     } else if let Some(i) = item {
                         self.press_item(i, mode == SelectMode::Structure || p.alt, p.shift);
-                        g.drag = Drag::Move;
+                        // Letters stay in their row; they are not dragged.
+                        g.drag = if self.options.sequence { Drag::Idle } else { Drag::Move };
                     } else {
                         if p.shift {
                             g.kept = self.selection.clone();
@@ -802,6 +809,11 @@ impl Editor {
             }
             Item::SGroup(_) => doc.selection_of(&doc.atoms_of(&Selection::from([item]))),
             Item::Monomer(m) if whole => doc.select_monomers(&doc.polymer_of(m)),
+            // A letter stands for every monomer it is made of.
+            Item::Monomer(m) if self.options.sequence => {
+                let kinds = crate::monomers::Kinds::of(doc);
+                doc.select_monomers(&doc.node_of(m, &kinds).into_iter().collect())
+            }
             Item::RGroup(n) => {
                 let atoms = doc.atoms.iter().filter(|(_, a)| a.rgroup == Some(n));
                 doc.selection_of(&atoms.map(|(id, _)| id).collect())

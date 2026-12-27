@@ -14,5 +14,6 @@ pub mod model;
 pub mod mol;
 pub mod monomers;
 pub mod scene;
+pub mod strands;
 pub mod svg;
 pub mod topology;

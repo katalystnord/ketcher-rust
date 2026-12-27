@@ -1,0 +1,211 @@
+//! Sequences, two strands side by side, and antisense.
+
+use std::collections::BTreeSet;
+
+use ketcher_core::model::{Id, Struct};
+use ketcher_core::monomers::{Class, Kinds, Library};
+use ketcher_core::strands::{Cell, Sort};
+
+fn piece(alias: &str, class: Class) -> Struct {
+    let l = Library::get();
+    let find = |e: &&ketcher_core::monomers::Entry| {
+        e.alias == alias && e.kind.class == class && !e.is_preset && e.kind.choices == 0
+    };
+    l.piece(l.entries.iter().find(find).unwrap())
+}
+
+fn preset(name: &str) -> Struct {
+    let l = Library::get();
+    l.piece(l.entries.iter().find(|e| e.is_preset && e.alias == name).unwrap())
+}
+
+/// A chain of nucleotides, from presets.
+fn rna(letters: &str) -> Struct {
+    let mut s = Struct::default();
+    for c in letters.chars() {
+        s.append(&preset(&c.to_string()), None);
+    }
+    s
+}
+
+fn peptide(letters: &str) -> Struct {
+    let mut s = Struct::default();
+    for c in letters.chars() {
+        s.append(&piece(&c.to_string(), Class::Peptide), None);
+    }
+    s
+}
+
+/// The letters of each row of each block; a row of nothing comes out empty.
+fn rows(s: &Struct) -> Vec<[String; 2]> {
+    s.blocks(&Kinds::of(s))
+        .iter()
+        .map(|b| {
+            [0, 1]
+                .map(|r| {
+                    b.columns
+                        .iter()
+                        .map(|c| match &c[r] {
+                            Cell::Node(n) => n.letter.clone(),
+                            Cell::Dash => "-".into(),
+                            Cell::Blank => " ".into(),
+                        })
+                        .collect::<String>()
+                })
+                .map(|r: String| if r.trim().is_empty() { String::new() } else { r })
+        })
+        .collect()
+}
+
+fn all(s: &Struct) -> BTreeSet<Id> {
+    s.monomers.ids().collect()
+}
+
+#[test]
+fn a_chain_reads_as_letters() {
+    let s = peptide("ACDE");
+    let nodes = s.sequences(&Kinds::of(&s));
+    assert_eq!(nodes.len(), 1);
+    let letters: String = nodes[0].iter().map(|n| n.letter.as_str()).collect();
+    assert_eq!(letters, "ACDE");
+    assert!(nodes[0].iter().all(|n| n.sort == Sort::Peptide));
+
+    let s = rna("ACG");
+    let nodes = s.sequences(&Kinds::of(&s));
+    let letters: String = nodes[0].iter().map(|n| n.letter.as_str()).collect();
+    // Each is a sugar, a base and the phosphate leading on. The last sugar has
+    // nothing after it, so its phosphate is a letter of its own.
+    assert_eq!(letters, "ACGp");
+    let sorts: Vec<Sort> = nodes[0].iter().map(|n| n.sort).collect();
+    assert_eq!(sorts, [Sort::Nucleotide, Sort::Nucleotide, Sort::Nucleoside, Sort::Phosphate]);
+    assert_eq!(nodes[0][0].monomers.len(), 3);
+}
+
+#[test]
+fn a_lone_chem_is_one_letter() {
+    let mut s = peptide("AC");
+    s.append(&piece("A6OH", Class::Chem), None);
+    s.append(&piece("D", Class::Peptide), None);
+    let nodes = s.sequences(&Kinds::of(&s));
+    let letters: String = nodes[0].iter().map(|n| n.letter.as_str()).collect();
+    assert_eq!(letters, "AC@D");
+}
+
+#[test]
+fn an_antisense_strand_pairs_with_the_sense_one() {
+    let mut s = rna("ACGU");
+    let library = Library::get();
+    let (new, trouble) = s.add_antisense(&all(&s), false, library);
+    assert_eq!(trouble, None);
+    // Four nucleosides, with four phosphates: one between each pair, and one
+    // for the phosphate at the end of the sense strand.
+    assert_eq!(new.len(), 12);
+    assert_eq!(s.links.values().filter(|l| l.is_hydrogen()).count(), 4);
+    // The second strand is read backwards, so it pairs letter by letter.
+    assert_eq!(rows(&s), [["ACGUp".to_string(), "UGCAp".to_string()]]);
+
+    // For DNA, A pairs with T.
+    let mut s = rna("A");
+    let (_, trouble) = s.add_antisense(&all(&s), true, library);
+    assert_eq!(trouble, None);
+    assert_eq!(rows(&s), [["Ap".to_string(), "Tp".to_string()]]);
+}
+
+#[test]
+fn a_shorter_strand_leaves_blanks() {
+    let mut s = rna("ACGU");
+    let library = Library::get();
+    let first: BTreeSet<Id> =
+        s.sequences(&Kinds::of(&s))[0][1..3].iter().flat_map(|n| n.monomers.clone()).collect();
+    let (_, trouble) = s.add_antisense(&first, false, library);
+    assert_eq!(trouble, None);
+    // The antisense keeps the phosphate of its own 5' end, on the right.
+    assert_eq!(rows(&s), [["ACGUp".to_string(), " GCp ".to_string()]]);
+}
+
+#[test]
+fn two_strands_lie_above_each_other() {
+    let mut s = rna("ACGU");
+    s.add_antisense(&all(&s), false, Library::get());
+    s.arrange_in_rows(10);
+    let kinds = Kinds::of(&s);
+    let of = |c: Class| {
+        let mut at: Vec<_> = s
+            .monomers
+            .values()
+            .filter(|m| kinds.get(m).class == c)
+            .map(|m| (m.pos.x, m.pos.y))
+            .collect();
+        at.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        at
+    };
+    let sugars = of(Class::Sugar);
+    // The upper strand runs left to right, the lower one right to left,
+    // three steps below.
+    assert_eq!(sugars.first(), Some(&(1.25, 1.25)));
+    assert!(sugars.iter().all(|p| p.1 == 1.25 || p.1 == 5.75), "{sugars:?}");
+    // The bases face each other, between the strands.
+    let bases = of(Class::Base);
+    assert!(bases.iter().all(|p| p.1 == 2.75 || p.1 == 4.25), "{bases:?}");
+}
+
+#[test]
+fn deleting_letters_closes_the_gap() {
+    let library = Library::get();
+    let mut s = peptide("ACDE");
+    let nodes = s.sequences(&Kinds::of(&s));
+    let middle: BTreeSet<Id> = nodes[0][1..3].iter().map(|n| n.first).collect();
+    s.cut_out(&middle, library);
+    assert_eq!(s.monomers.len(), 2);
+    assert_eq!(rows(&s), [["AE".to_string(), String::new()]]);
+
+    // Taking a nucleotide out leaves one phosphate between its neighbors.
+    let mut s = rna("ACG");
+    let nodes = s.sequences(&Kinds::of(&s));
+    let one: BTreeSet<Id> = nodes[0][1].monomers.iter().copied().collect();
+    s.cut_out(&one, library);
+    assert_eq!(rows(&s), [["AGp".to_string(), String::new()]]);
+    assert_eq!(s.monomers.len(), 6);
+}
+
+#[test]
+fn nodes_are_joined_through_a_phosphate_when_one_is_missing() {
+    let library = Library::get();
+    let mut s = rna("A");
+    let other = rna("C");
+    s.merge(&other);
+    let nodes = s.sequences(&Kinds::of(&s));
+    assert_eq!(nodes.len(), 2);
+    let (a, b) = (nodes[0].last().unwrap().clone(), nodes[1][0].clone());
+    s.join_nodes((a.last, a.sort == Sort::Nucleoside), (b.first, b.is_nucleic()), library).unwrap();
+    assert_eq!(rows(&s), [["ACp".to_string(), String::new()]]);
+    assert_eq!(s.monomers.len(), 6);
+}
+
+#[test]
+fn typing_letters_builds_a_chain() {
+    let library = Library::get();
+    let mut s = Struct::default();
+    let mut before = None;
+    for c in "ACG".chars() {
+        let (_, node) = s
+            .insert_letter(c, before.as_ref(), None, ketcher_core::strands::Typing::Rna, library)
+            .unwrap();
+        before = Some(node);
+    }
+    assert_eq!(rows(&s), [["ACG".to_string(), String::new()]]);
+    // Two phosphates were put in, between the three sugars.
+    assert_eq!(s.monomers.len(), 8);
+
+    // One typed in the middle takes a phosphate of its own.
+    let nodes = s.sequences(&Kinds::of(&s));
+    let (a, b) = (nodes[0][0].clone(), nodes[0][1].clone());
+    s.insert_letter('U', Some(&a), Some(&b), ketcher_core::strands::Typing::Rna, library).unwrap();
+    assert_eq!(rows(&s), [["AUCG".to_string(), String::new()]]);
+
+    let mut s = Struct::default();
+    let (_, node) =
+        s.insert_letter('a', None, None, ketcher_core::strands::Typing::Peptide, library).unwrap();
+    assert_eq!(node.letter, "A");
+    assert_eq!(s.monomers.len(), 1);
+}

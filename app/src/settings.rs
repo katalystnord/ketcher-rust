@@ -161,6 +161,7 @@ impl Settings {
                 ValenceMode::Default
             },
             snake: false,
+            sequence: false,
         }
     }
 
