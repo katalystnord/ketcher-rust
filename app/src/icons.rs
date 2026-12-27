@@ -43,6 +43,7 @@ pub fn icon(name: &str) -> Option<ImageSource<'static>> {
 
 #[rustfmt::skip]
 icons! {
+    "3d"
     "about"
     "add-image"
     "analyse"
@@ -84,6 +85,7 @@ icons! {
     "explicit-hydrogens"
     "extended-table"
     "fullscreen-enter"
+    "help"
     "hand"
     "layout"
     "open"

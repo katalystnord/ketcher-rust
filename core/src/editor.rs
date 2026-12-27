@@ -577,8 +577,19 @@ impl Editor {
         if !sel.iter().all(turns) || (atoms.len() < 2 && !others) {
             return None;
         }
-        let r = self.doc.selection_bounds(sel)?;
+        let r = self.selection_box()?;
         Some((self.turning_point(sel)?, v2(r.center().x, r.min.y - 1.2)))
+    }
+
+    /// Bounds of what is selected, with the labels of its atoms.
+    pub fn selection_box(&self) -> Option<Rect> {
+        let mut out = self.doc.selection_bounds(&self.selection)?;
+        for id in self.doc.atoms_of(&self.selection) {
+            if let Some(b) = self.scene.labels.get(&id) {
+                out = out.union(b.scale(1.0 / self.options.scale));
+            }
+        }
+        Some(out)
     }
 
     /// A selection hanging on the rest by one atom turns around that atom,

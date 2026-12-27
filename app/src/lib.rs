@@ -8,4 +8,5 @@ pub mod icons;
 pub mod rich;
 pub mod settings;
 pub mod theme;
+pub mod view3d;
 pub mod worker;

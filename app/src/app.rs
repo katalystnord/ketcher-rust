@@ -12,12 +12,12 @@ use ketcher_core::ket;
 use ketcher_core::library;
 use ketcher_core::model::{Atom, Id, Image, SGroup, Struct, bond_type, stereo};
 use ketcher_core::scene::{Item, Scene};
-use ketcher_indigo::Action;
+use ketcher_indigo::{Action, Format, Input};
 
 use crate::canvas::{self, Highlights, Pictures, View};
 use crate::dialogs::{self, Answer, Dialog, Libraries, SaveForm, TemplateForm};
 use crate::files::{self, Read, Save};
-use crate::settings::Settings;
+use crate::settings::{self, Settings};
 use crate::theme::{self, icon_button};
 use crate::worker::{Output, Purpose, Worker};
 
@@ -26,6 +26,10 @@ const ZOOMS: [f32; 21] = [
     4.0, 5.0,
 ];
 const SNAP_LINE: Color32 = Color32::from_rgb(0x36, 0x5c, 0xff);
+
+/// Ketcher's own manual, for the version this is a port of.
+const HELP: &str =
+    "https://github.com/epam/ketcher/blob/master/documentation/help.md#ketcher-overview";
 
 /// A button of a toolbar: its command, name and shortcut.
 type Button = (&'static str, &'static str, &'static str);
@@ -36,12 +40,7 @@ const TOP: &[&[Button]] = &[
         ("open", "Open...", "Ctrl+O"),
         ("save", "Save As...", "Ctrl+S"),
     ],
-    &[
-        ("copy", "Copy", "Ctrl+C"),
-        ("copy-image", "Copy Image", "Ctrl+Shift+F"),
-        ("paste", "Paste", "Ctrl+V"),
-        ("cut", "Cut", "Ctrl+X"),
-    ],
+    &[("copy", "Copy", "Ctrl+C"), ("paste", "Paste", "Ctrl+V"), ("cut", "Cut", "Ctrl+X")],
     &[("undo", "Undo", "Ctrl+Z"), ("redo", "Redo", "Ctrl+Shift+Z")],
     &[
         ("arom", "Aromatize", "Alt+A"),
@@ -52,17 +51,23 @@ const TOP: &[&[Button]] = &[
         ("check", "Check Structure", "Alt+S"),
         ("analyse", "Calculated Values", "Alt+C"),
         ("explicit-hydrogens", "Add/Remove explicit hydrogens", ""),
-    ],
-    &[
-        ("transform-flip-h", "Horizontal Flip", "Alt+H"),
-        ("transform-flip-v", "Vertical Flip", "Alt+V"),
+        ("3d", "3D Viewer", ""),
     ],
     // The last group is on the right.
     &[
         ("settings", "Settings", ""),
+        ("help", "Help", "?"),
         ("about", "About", ""),
         ("fullscreen-enter", "Fullscreen mode", ""),
     ],
+];
+
+/// What the menu of the Copy button has.
+const COPIES: [Button; 4] = [
+    ("copy", "Copy", "Ctrl+C"),
+    ("copy-mol", "Copy as MOL", "Ctrl+Shift+M"),
+    ("copy-ket", "Copy as KET", "Ctrl+Shift+K"),
+    ("copy-image", "Copy Image", "Ctrl+Shift+F"),
 ];
 
 /// Buttons with several tools behind them show the one used last.
@@ -289,6 +294,7 @@ const CHARACTERS: &[(&str, &[&str])] = &[
     ("N", &["atom-Na"]),
     ("B", &["atom-B"]),
     ("*", &["atom-*"]),
+    ("?", &["help"]),
 ];
 
 pub struct Ketcher {
@@ -322,6 +328,27 @@ pub struct Ketcher {
     copied: Option<(String, Struct)>,
     ghost: Option<(Struct, Scene)>,
     clipboard: Option<clipboard_rs::ClipboardContext>,
+    own_picture: Option<OwnPicture>,
+    /// Text on its way to the clipboard.
+    to_copy: Option<String>,
+}
+
+/// The picture last copied, and what it shows.
+struct OwnPicture {
+    image: Vec<u8>,
+    vector: bool,
+    part: Struct,
+}
+
+/// The clipboard's name of PNG or SVG on each system.
+fn picture_format(vector: bool) -> &'static str {
+    match (std::env::consts::OS, vector) {
+        ("windows", false) => "PNG",
+        ("macos", false) => "public.png",
+        ("macos", true) => "public.svg-image",
+        (_, false) => "image/png",
+        (_, true) => "image/svg+xml",
+    }
 }
 
 impl Ketcher {
@@ -362,6 +389,8 @@ impl Ketcher {
             copied: None,
             ghost: None,
             clipboard: None,
+            own_picture: None,
+            to_copy: None,
         }
     }
 
@@ -474,7 +503,11 @@ impl Ketcher {
             "save" => self.dialog = Some(Dialog::save()),
             "copy" => self.copy(ctx, false),
             "cut" => self.copy(ctx, true),
-            "paste" => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
+            "paste" => {
+                if !self.paste_own_picture() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                }
+            }
             "copy-image" => self.copy_image(),
             "copy-ket" => ctx.copy_text(ket::write(&self.chosen_part())),
             "copy-mol" => match files::write_mol(&self.chosen_part()) {
@@ -525,6 +558,8 @@ impl Ketcher {
                 let on = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!on));
             }
+            "help" => ctx.open_url(egui::OpenUrl::new_tab(HELP)),
+            "3d" => self.dialog = Some(Dialog::View3d(Box::default())),
             "about" => self.dialog = Some(Dialog::About),
             "period-table" => self.dialog = Some(Dialog::Periodic { kind: 0, chosen: Vec::new() }),
             "extended-table" => self.dialog = Some(Dialog::Extended),
@@ -593,6 +628,10 @@ impl Ketcher {
                 Event::Copy => self.copy(ctx, false),
                 Event::Cut => self.copy(ctx, true),
                 Event::Paste(text) => self.paste(&text),
+                // Without text on the clipboard only the key's release is told.
+                Event::Key { key: Key::V, pressed: false, modifiers, .. } if modifiers.command => {
+                    self.paste_own_picture();
+                }
                 Event::Text(t) => {
                     if let Some((_, ids)) = CHARACTERS.iter().find(|c| c.0 == t) {
                         self.shortcut(ctx, ids);
@@ -616,10 +655,25 @@ impl Ketcher {
             return;
         }
         let part = self.chosen_part();
-        // Other programs know molfiles; KET holds what those cannot.
-        let text = files::write_mol(&part).unwrap_or_else(|| ket::write(&part));
-        ctx.copy_text(text.clone());
-        self.copied = Some((text, part));
+        match self.settings.copy_format {
+            0 | 1 => {
+                if !self.copy_picture(part, self.settings.copy_format == 1) {
+                    return;
+                }
+            }
+            3 if !self.worker.is_missing() => {
+                let (ket, set) = (ket::write(&part), self.settings.engine());
+                self.worker.run(Purpose::Copy(Box::new(part)), move |e| {
+                    e.convert(&ket, Input::Auto, Format::Smiles, &set).map(Output::Text)
+                });
+            }
+            _ => {
+                // Other programs know molfiles; KET holds what those cannot.
+                let text = files::write_mol(&part).unwrap_or_else(|| ket::write(&part));
+                ctx.copy_text(text.clone());
+                self.copied = Some((text, part));
+            }
+        }
         if cut {
             self.editor.delete_selection();
         }
@@ -643,36 +697,59 @@ impl Ketcher {
         self.editor.hover(&self.pointer);
     }
 
-    /// Put a picture on the clipboard that knows its size on paper, so that it
-    /// arrives in a document as large as it is drawn.
     pub fn copy_image(&mut self) {
-        use clipboard_rs::{Clipboard, ClipboardContent, ClipboardContext};
         let part = self.chosen_part();
         if part.is_empty() {
             return self.say("Copy Image", "There is nothing on the canvas.");
         }
+        self.copy_picture(part, false);
+    }
+
+    /// Put a picture on the clipboard that knows its size on paper, so that it
+    /// arrives in a document as large as it is drawn.
+    fn copy_picture(&mut self, part: Struct, vector: bool) -> bool {
+        use clipboard_rs::{Clipboard, ClipboardContent, ClipboardContext};
         let dpi = 300.0;
-        let image = files::picture(&part, &self.editor.options, dpi)
-            .and_then(|(size, pixels)| files::png(size, &pixels, dpi));
+        let options = &self.editor.options;
+        let image = if vector {
+            Some(ketcher_core::svg::export(&part, options, 10.0).into_bytes())
+        } else {
+            files::picture(&part, options, dpi)
+                .and_then(|(size, pixels)| files::png(size, &pixels, dpi))
+        };
         let Some(image) = image else {
-            return self.say("Copy Image", "The image could not be made.");
+            self.say("Copy Image", "The image could not be made.");
+            return false;
         };
         if self.clipboard.is_none() {
             self.clipboard = ClipboardContext::new().ok();
         }
-        // The names of the PNG format on each system.
-        let name = match std::env::consts::OS {
-            "windows" => "PNG",
-            "macos" => "public.png",
-            _ => "image/png",
-        };
-        let content = vec![ClipboardContent::Other(name.into(), image)];
-        let done = self.clipboard.as_ref().map(|c| c.set(content));
-        match done {
-            Some(Ok(())) => {}
+        let content = ClipboardContent::Other(picture_format(vector).into(), image.clone());
+        match self.clipboard.as_ref().map(|c| c.set(vec![content])) {
+            Some(Ok(())) => {
+                self.own_picture = Some(OwnPicture { image, vector, part });
+                return true;
+            }
             Some(Err(e)) => self.say("Copy Image", format!("The clipboard refused it: {e}")),
             None => self.say("Copy Image", "The clipboard cannot be reached."),
         }
+        false
+    }
+
+    /// A picture copied here is pasted as the structure it shows, as long as it
+    /// is still the one on the clipboard.
+    fn paste_own_picture(&mut self) -> bool {
+        use clipboard_rs::Clipboard;
+        let (Some(own), Some(clipboard)) = (&self.own_picture, &self.clipboard) else {
+            return false;
+        };
+        let now = clipboard.get_buffer(picture_format(own.vector));
+        if !now.is_ok_and(|b| b == own.image) {
+            self.own_picture = None;
+            return false;
+        }
+        self.insert(own.part.clone());
+        true
     }
 
     // ---- files ----
@@ -856,6 +933,10 @@ impl Ketcher {
                         Output::Values(_) => String::new(),
                     }));
                 }
+            }
+            (Purpose::Copy(part), Ok(Output::Text(text))) => {
+                self.to_copy = Some(text.clone());
+                self.copied = Some((text, *part));
             }
             (Purpose::Check, Ok(Output::Text(json))) => {
                 if let Some(Dialog::Check { results, .. }) = &mut self.dialog {
@@ -1086,7 +1167,7 @@ impl Ketcher {
             }
         }
         if let Some((center, grip)) = e.rotation_handle()
-            && let Some(bounds) = e.doc.selection_bounds(&e.selection)
+            && let Some(bounds) = e.selection_box()
         {
             let (c, g) = (pos(center), pos(grip));
             let line = Stroke::new(1.0, theme::FRAME);
@@ -1282,7 +1363,10 @@ impl Ketcher {
                 _ => true,
             };
             let tip = tip(name, keys);
-            if ui.add_enabled_ui(on, |ui| icon_button(ui, id, &tip, false)).inner.clicked() {
+            let r = ui.add_enabled_ui(on, |ui| icon_button(ui, id, &tip, false)).inner;
+            if *id == "copy" {
+                self.copy_menu(ui, &r);
+            } else if r.clicked() {
                 self.run(&ctx, id);
             }
         }
@@ -1322,6 +1406,54 @@ impl Ketcher {
                     );
                 }
             });
+        });
+    }
+
+    /// The corner of the Copy button, or a right click on it, opens the other ways.
+    fn copy_menu(&mut self, ui: &mut Ui, r: &egui::Response) {
+        let ctx = ui.ctx().clone();
+        let c = r.rect.right_bottom() - vec2(1.0, 1.0);
+        let points = vec![c, c - vec2(6.0, 0.0), c - vec2(0.0, 6.0)];
+        ui.painter().add(egui::Shape::convex_polygon(points, theme::TEXT, Stroke::NONE));
+        let area = Rect::from_min_max(c - vec2(10.0, 10.0), c);
+        let corner = ui.interact(area, ui.id().with("copy-menu"), Sense::click());
+        corner.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Ways to copy")
+        });
+        if r.clicked() {
+            self.run(&ctx, "copy");
+        }
+        let toggled = corner.clicked() || r.secondary_clicked();
+        egui::Popup::from_response(r)
+            .open_memory(toggled.then_some(egui::SetOpenCommand::Toggle))
+            .gap(6.0)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+            .show(|ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for (id, name, keys) in COPIES {
+                        let on = id != "copy" || !self.editor.selection.is_empty();
+                        let button = |ui: &mut Ui| icon_button(ui, id, &tip(name, keys), false);
+                        if ui.add_enabled_ui(on, button).inner.clicked() {
+                            self.run(&ctx, id);
+                        }
+                    }
+                });
+            });
+    }
+
+    /// Which format Copy produces.
+    fn copy_format(&mut self, ui: &mut Ui) {
+        let name = settings::COPY[self.settings.copy_format.min(3)].0;
+        let r = theme::button(ui, &format!("Copy format: {name}"), true, true);
+        egui::Popup::menu(&r).align(egui::RectAlign::TOP_END).show(|ui| {
+            ui.set_width(170.0);
+            for (i, (_, name)) in settings::COPY.iter().enumerate() {
+                let on = i == self.settings.copy_format;
+                if ui.selectable_label(on, *name).clicked() {
+                    self.settings.copy_format = i;
+                }
+            }
         });
     }
 
@@ -1455,14 +1587,18 @@ impl Ketcher {
 
     fn bottom_bar(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        theme::group(egui::Margin::same(4)).show(ui, |ui| {
-            ui.horizontal(|ui| {
+        ui.horizontal(|ui| {
+            theme::group(egui::Margin::same(4)).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 for (id, name, keys) in RINGS {
                     if icon_button(ui, id, &tip(name, keys), self.active == id).clicked() {
                         self.run(&ctx, id);
                     }
                 }
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(8.0);
+                self.copy_format(ui);
             });
         });
     }
@@ -1501,6 +1637,9 @@ impl Ketcher {
         let ctx = ui.ctx().clone();
         while let Some((id, purpose, result)) = self.worker.poll() {
             self.finished(id, purpose, result);
+        }
+        if let Some(text) = self.to_copy.take() {
+            ctx.copy_text(text);
         }
         self.keys(&ctx);
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
@@ -1590,7 +1729,7 @@ fn tip(name: &str, keys: &str) -> String {
 pub fn buttons() -> Vec<&'static str> {
     let top = TOP.iter().copied().flatten();
     let left = LEFT.iter().copied().flatten().copied().flatten();
-    top.chain(left).chain(&RINGS).map(|b| b.0).collect()
+    top.chain(left).chain(&RINGS).chain(&COPIES).map(|b| b.0).collect()
 }
 
 /// Everything a button or shortcut can do.

@@ -4,11 +4,21 @@ use ketcher_core::scene::{Color, HydrogenLabels, Options, StereoColors, StereoLa
 use ketcher_core::topology::ValenceMode;
 use serde::{Deserialize, Serialize};
 
+use crate::view3d::Look;
+
 pub const RESET: [&str; 3] = ["Auto-Select On", "Auto-Select After Paste", "Manual Select"];
 pub const HYDROGENS: [&str; 5] = ["Off", "Hetero", "Terminal", "Terminal and Hetero", "On"];
 pub const STEREO_LABELS: [&str; 4] = ["IUPAC style", "Classic", "On", "Off"];
 pub const STEREO_COLORS: [&str; 4] = ["Labels Only", "Bonds Only", "Labels And Bonds", "Off"];
 pub const VALENCE: [&str; 3] = ["BIOVIA 2009", "BIOVIA 2017", "Default"];
+
+/// One format at a time: programs that are offered several often take the wrong one.
+pub const COPY: [(&str, &str); 4] = [
+    ("PNG", "PNG (image)"),
+    ("SVG", "SVG (vector image)"),
+    ("Molfile", "Molfile (chemical text)"),
+    ("SMILES", "SMILES (chemical text)"),
+];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -50,6 +60,11 @@ pub struct Settings {
     pub dearomatize_on_load: bool,
     pub atom_ids: bool,
     pub bond_ids: bool,
+    pub mode_3d: usize,
+    pub theme_3d: usize,
+    pub labels_3d: usize,
+    /// What Copy puts on the clipboard, by its place in [`COPY`].
+    pub copy_format: usize,
 }
 
 impl Default for Settings {
@@ -91,6 +106,10 @@ impl Default for Settings {
             dearomatize_on_load: false,
             atom_ids: false,
             bond_ids: false,
+            mode_3d: 0,
+            theme_3d: 0,
+            labels_3d: 1,
+            copy_format: 0,
         }
     }
 }
@@ -142,6 +161,10 @@ impl Settings {
                 ValenceMode::Default
             },
         }
+    }
+
+    pub fn look_3d(&self) -> Look {
+        Look { mode: self.mode_3d, dark: self.theme_3d == 1, labels: self.labels_3d }
     }
 
     pub fn image_dpi(&self) -> u32 {

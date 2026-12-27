@@ -6,7 +6,7 @@ is one native program: no browser, no server.
 
 **This is early work.** Drawing and editing small molecules and reactions
 works, with Ketcher's tools, shortcuts, dialogs and templates. Large molecules
-(peptides, RNA, DNA) and the 3D viewer do not exist yet.
+(peptides, RNA, DNA) does not exist yet.
 [PORTING.md](PORTING.md) lists what is there and what is missing.
 
 ## Running it

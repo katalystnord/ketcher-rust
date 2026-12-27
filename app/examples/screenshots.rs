@@ -29,6 +29,8 @@ fn main() {
         "leaving",
         "context",
         "zoom",
+        "3d",
+        "copy",
     ];
     for view in views {
         let mut h = Harness::builder()
@@ -107,6 +109,15 @@ fn main() {
                     h.step();
                 }
             }
+            "3d" => {
+                h.state_mut().settings.mode_3d = 1;
+                let ctx = h.ctx.clone();
+                h.state_mut().run(&ctx, "3d");
+                if let Some(ketcher::dialogs::Dialog::View3d(v)) = &mut h.state_mut().dialog {
+                    v.rotate(0.6, 0.5);
+                }
+            }
+            "copy" => h.get_by_label("Ways to copy").click(),
             "zoom" => h.get_by_label("Zoom").click(),
             "leaving" => h.state_mut().leaving = true,
             "template-lib" => {

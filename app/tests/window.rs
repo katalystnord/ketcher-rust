@@ -18,6 +18,8 @@ fn window() -> Window {
         .with_size(vec2(1200.0, 800.0))
         .with_step_dt(1.0 / 60.0)
         .build_eframe(|cc| Ketcher::new(&cc.egui_ctx, None));
+    // Pictures would go to the real clipboard.
+    h.state_mut().settings.copy_format = 2;
     h.run_steps(3);
     h
 }
@@ -246,6 +248,24 @@ fn every_command_runs() {
         }
         wait(&mut h);
     }
+}
+
+#[test]
+fn a_structure_turned_in_3d_keeps_its_new_shape() {
+    let mut h = window();
+    run(&mut h, "template-0");
+    click(&mut h, middle());
+    let before = h.state().editor.doc.bounds().unwrap();
+    run(&mut h, "3d");
+    h.run_steps(3);
+    drag(&mut h, middle(), middle() + vec2(80.0, 0.0));
+    h.get_by_label("Apply").click();
+    h.run_steps(3);
+    let s = &h.state().editor.doc;
+    let after = s.bounds().unwrap();
+    assert!(after.width() < 0.9 * before.width());
+    assert!((after.height() - before.height()).abs() < 1e-6);
+    assert!(s.atoms.values().any(|a| a.z.abs() > 0.1));
 }
 
 #[test]

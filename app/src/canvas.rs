@@ -325,9 +325,10 @@ impl Highlights<'_> {
                     Some(g) => self.group(painter, view, g, fill, line),
                     None => match self.scene.labels.get(&id) {
                         // Wide labels get a plate that covers them.
-                        Some(b) if b.width() > 2.0 * self.options.font_size => {
-                            let rect = view.rect(b.expand(4.0, 4.0));
-                            painter.rect(rect, r, fill, line, egui::StrokeKind::Middle);
+                        Some(b) if b.width() > 1.1 * self.options.font_size => {
+                            let pad = 0.38 * self.options.font_size;
+                            let rect = view.rect(b.expand(pad, pad));
+                            painter.rect(rect, 0.76 * r, fill, line, egui::StrokeKind::Middle);
                         }
                         _ => drop(painter.circle(view.pos(self.pos(id)), r, fill, line)),
                     },

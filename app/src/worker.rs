@@ -2,6 +2,7 @@
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use ketcher_core::model::Struct;
 use ketcher_indigo::{Engine, Properties};
 
 /// What a finished job is for.
@@ -19,6 +20,8 @@ pub enum Purpose {
     Preview,
     Check,
     Values,
+    /// Text for the clipboard, and the structure it stands for.
+    Copy(Box<Struct>),
 }
 
 pub enum Output {

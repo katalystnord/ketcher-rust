@@ -21,6 +21,7 @@ use crate::files;
 use crate::rich::Rich;
 use crate::settings::{self, Settings};
 use crate::theme;
+use crate::view3d::{self, View3d};
 use crate::worker::{Output, Purpose};
 
 pub enum Dialog {
@@ -41,6 +42,7 @@ pub enum Dialog {
     Check { on: [bool; 12], results: Option<Vec<(String, String)>> },
     Values { values: Option<Box<Properties>>, decimals: [usize; 3] },
     Settings { form: Box<Settings>, tab: usize },
+    View3d(Box<View3d>),
     Open { text: String },
     Save(SaveForm),
     About,
@@ -750,6 +752,26 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
             answer == Answer::Stay && !new
         }
         Dialog::Save(form) => save(app, ctx, form),
+        Dialog::View3d(view) => {
+            let space = ctx.content_rect().size() * vec2(0.6, 0.6);
+            let look = app.settings.look_3d();
+            let answer = window(ctx, "3D View", space.x + 24.0, &["Apply", "Cancel"], true, |ui| {
+                let sense = egui::Sense::click_and_drag();
+                let (rect, r) = ui.allocate_exact_size(space, sense);
+                r.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "3D structure")
+                });
+                view.handle(&r);
+                view.paint(&ui.painter_at(rect), rect, &app.editor.doc, look);
+                let text = "Stereocenters can be changed after the strong 3D rotation";
+                ui.colored_label(theme::GRAY, text);
+                Answer::Stay
+            });
+            if answer == Answer::Apply {
+                app.editor.edit(|s| view.apply(s));
+            }
+            answer == Answer::Stay
+        }
         Dialog::About => {
             let answer = window(ctx, "About", 320.0, &["Close"], true, |ui| {
                 ui.label(theme::bold("Ketcher in Rust").size(18.0));
@@ -1698,7 +1720,8 @@ pub fn check_results(own: &[(String, String)], json: &str) -> Vec<(String, Strin
 // ---- settings ----
 
 fn settings_form(ui: &mut Ui, s: &mut Settings, tab: &mut usize) {
-    let names = ["General", "Stereochemistry", "Atoms", "Bonds", "Calculations", "Debugging"];
+    let names =
+        ["General", "Stereochemistry", "Atoms", "Bonds", "Calculations", "3D Viewer", "Debugging"];
     theme::tabs(ui, tab, &names);
     ui.add_space(6.0);
     let flag =
@@ -1776,6 +1799,11 @@ fn settings_form(ui: &mut Ui, s: &mut Settings, tab: &mut usize) {
                 flag(ui, "Add Isotopes at mass calculation", &mut s.count_isotopes);
                 flag(ui, "Skip superatoms when aromatizing", &mut s.skip_superatoms);
                 flag(ui, "Dearomatize on load", &mut s.dearomatize_on_load);
+            }
+            5 => {
+                combo(ui, "Display mode", &mut s.mode_3d, &view3d::MODES);
+                combo(ui, "Background color", &mut s.theme_3d, &view3d::THEMES);
+                combo(ui, "Label coloring", &mut s.labels_3d, &view3d::LABELS);
             }
             _ => {
                 flag(ui, "Show atom Ids", &mut s.atom_ids);
