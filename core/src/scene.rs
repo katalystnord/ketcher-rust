@@ -1398,6 +1398,24 @@ impl Builder<'_> {
     }
 }
 
+/// How much room a text takes, in bond lengths.
+pub fn text_size(t: &Text, o: &Options) -> Vec2 {
+    let mut size = Vec2::default();
+    for p in &t.paragraphs {
+        let line = |r: &TextRun| {
+            let small = r.subscript || r.superscript;
+            let base = r.size.unwrap_or(o.font_size);
+            let size = if small { r.size.unwrap_or(o.sub_size) * 0.5 } else { base };
+            let style = Style { bold: r.bold, italic: r.italic };
+            v2(font::width(&r.text, size, style), font::height(size))
+        };
+        let parts: Vec<Vec2> = p.runs.iter().map(line).collect();
+        size.x = size.x.max(parts.iter().map(|r| r.x).sum());
+        size.y += parts.iter().map(|r| r.y).fold(font::height(o.font_size), f64::max);
+    }
+    size * (1.0 / o.scale)
+}
+
 /// `#rrggbb`.
 pub fn parse_color(text: &str) -> Option<Color> {
     let hex = text.trim().strip_prefix('#').filter(|h| h.len() == 6 && h.is_ascii())?;

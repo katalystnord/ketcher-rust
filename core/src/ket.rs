@@ -507,6 +507,12 @@ fn location(p: Vec2, z: f64) -> Value {
     json!([p.x, 0.0 - p.y, z])
 }
 
+/// Atoms in the order [`write`] puts them, which is how Indigo counts them.
+pub fn atom_order(s: &Struct) -> Vec<Id> {
+    let of = |n: u32| s.atoms.iter().filter(move |(_, a)| a.rgroup == Some(n)).map(|(id, _)| id);
+    s.rgroups.keys().flat_map(|n| of(*n)).chain(molecules(s).into_iter().flatten()).collect()
+}
+
 pub fn write(s: &Struct) -> String {
     let taken: BTreeSet<&str> = s.unknown.defs.iter().map(|d| d.0.as_str()).collect();
     let mut nodes: Vec<Value> = Vec::new();

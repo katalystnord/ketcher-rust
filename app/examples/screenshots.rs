@@ -1,0 +1,81 @@
+//! Pictures of the window with different things open, drawn without a screen.
+//!
+//!     cargo run -p ketcher --example screenshots -- FOLDER [FILE]
+
+use egui::{Event, Modifiers, PointerButton, pos2, vec2};
+use egui_kittest::Harness;
+use ketcher::app::Ketcher;
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let folder = args.next().expect("a folder");
+    let file = args.next();
+    let views = [
+        "",
+        "period-table",
+        "extended-table",
+        "template-lib",
+        "settings",
+        "save",
+        "analyse",
+        "check",
+        "atom",
+        "sgroup",
+        "text",
+    ];
+    for view in views {
+        let mut h = Harness::builder()
+            .with_size(vec2(1200.0, 800.0))
+            .wgpu()
+            .build_eframe(|cc| Ketcher::new(&cc.egui_ctx, None));
+        h.run_steps(3);
+        if let Some(f) = &file {
+            h.state_mut().open_path(f.as_ref());
+        } else {
+            h.state_mut().read(b"C[C@H](N)c1ccc(cc1)C(=O)OCC", ketcher::worker::Purpose::Open);
+        }
+        let mut settle = |h: &mut Harness<Ketcher>| {
+            for _ in 0..400 {
+                h.step();
+                if !h.state().worker.is_busy() && h.state().worker.status.is_some() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            h.run_steps(5);
+        };
+        settle(&mut h);
+        let ctx = h.ctx.clone();
+        match view {
+            "" => {
+                h.state_mut().run(&ctx, "select-all");
+            }
+            "atom" => {
+                let id = h.state().editor.doc.atoms.ids().next().unwrap();
+                let p = ketcher::app::screen_of_atom(h.state(), id);
+                for pressed in [true, false, true, false] {
+                    let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+                    h.event(Event::PointerMoved(p));
+                    h.event(Event::PointerButton { pos: p, button, pressed, modifiers });
+                }
+            }
+            "sgroup" => {
+                h.state_mut().run(&ctx, "select-all");
+                h.state_mut().run(&ctx, "sgroup");
+            }
+            "text" => {
+                h.state_mut().run(&ctx, "text");
+                let p = pos2(300.0, 600.0);
+                for pressed in [true, false] {
+                    let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+                    h.event(Event::PointerMoved(p));
+                    h.event(Event::PointerButton { pos: p, button, pressed, modifiers });
+                }
+            }
+            id => h.state_mut().run(&ctx, id),
+        }
+        settle(&mut h);
+        let name = if view.is_empty() { "main" } else { view };
+        h.render().expect("a picture").save(format!("{folder}/{name}.png")).expect("saved");
+    }
+}

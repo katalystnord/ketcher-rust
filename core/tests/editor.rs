@@ -289,3 +289,26 @@ fn a_drag_can_be_abandoned() {
     assert!(e.doc.is_empty() && !e.can_undo());
     assert_eq!(e.pick(v2(0.0, 0.0), &|i| matches!(i, Item::Atom(_))), None);
 }
+
+#[test]
+fn data_groups_follow_their_context() {
+    use ketcher_core::model::{Bond, SGroup};
+    let mut s = Struct::default();
+    let atom =
+        |s: &mut Struct, x: f64| s.atoms.add(ketcher_core::model::Atom::new("C", v2(x, 0.0)));
+    let ids: Vec<_> = [0.0, 1.0, 2.0, 5.0].map(|x| atom(&mut s, x)).to_vec();
+    s.bonds.add(Bond::new(ids[0], ids[1], 1, 0));
+    s.bonds.add(Bond::new(ids[1], ids[2], 1, 0));
+    let sel = s.selection_of(&ids[..2].iter().copied().collect());
+    assert_eq!(s.context_of(&sel), "Bond");
+    assert_eq!(s.context_of(&s.select_all()), "Multifragment");
+    for (context, sizes) in
+        [("Atom", vec![1, 1]), ("Bond", vec![2]), ("Fragment", vec![3]), ("Group", vec![2])]
+    {
+        let mut s = s.clone();
+        let like = SGroup { context: Some(context.into()), ..SGroup::new("DAT", Vec::new()) };
+        let made = s.add_sgroups(&sel, &like);
+        let found: Vec<_> = made.iter().map(|g| s.sgroups.get(*g).unwrap().atoms.len()).collect();
+        assert_eq!(found, sizes, "{context}");
+    }
+}

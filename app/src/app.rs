@@ -1,0 +1,1504 @@
+//! The main window: toolbars, canvas, shortcuts and files.
+
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use egui::{Color32, Context, Event, Key, Modifiers, Pos2, Rect, Sense, Stroke, Ui, vec2};
+use ketcher_core::edit::Selection;
+use ketcher_core::editor::{Editor, Pointer, Request, SelectMode, Tool};
+use ketcher_core::elements::element;
+use ketcher_core::geom::{Vec2, v2};
+use ketcher_core::ket;
+use ketcher_core::library;
+use ketcher_core::model::{Atom, Id, Image, SGroup, Struct, bond_type, stereo};
+use ketcher_core::scene::{Item, Scene};
+use ketcher_indigo::Action;
+
+use crate::canvas::{self, Highlights, Pictures, View};
+use crate::dialogs::{self, Dialog, Libraries, SaveForm, TemplateForm};
+use crate::files::{self, Read, Save};
+use crate::icons::icon;
+use crate::settings::Settings;
+use crate::worker::{Output, Purpose, Worker};
+
+const ZOOMS: [f32; 21] = [
+    0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.7, 2.0, 2.5, 3.0, 3.5,
+    4.0, 5.0,
+];
+const SNAP_LINE: Color32 = Color32::from_rgb(0x36, 0x5c, 0xff);
+
+/// A button of a toolbar: its command, name and shortcut.
+type Button = (&'static str, &'static str, &'static str);
+
+const TOP: &[&[Button]] = &[
+    &[
+        ("clear", "Clear Canvas", "Ctrl+Del"),
+        ("open", "Open...", "Ctrl+O"),
+        ("save", "Save As...", "Ctrl+S"),
+    ],
+    &[
+        ("copy", "Copy", "Ctrl+C"),
+        ("copy-image", "Copy Image", "Ctrl+Shift+F"),
+        ("paste", "Paste", "Ctrl+V"),
+        ("cut", "Cut", "Ctrl+X"),
+    ],
+    &[("undo", "Undo", "Ctrl+Z"), ("redo", "Redo", "Ctrl+Shift+Z")],
+    &[
+        ("layout", "Layout", "Ctrl+L"),
+        ("clean", "Clean Up", "Ctrl+Shift+L"),
+        ("arom", "Aromatize", "Alt+A"),
+        ("dearom", "Dearomatize", "Ctrl+Alt+A"),
+        ("cip", "Calculate CIP", "Ctrl+P"),
+        ("check", "Check Structure", "Alt+S"),
+        ("analyse", "Calculated Values", "Alt+C"),
+        ("explicit-hydrogens", "Add/Remove explicit hydrogens", ""),
+    ],
+    &[
+        ("transform-flip-h", "Horizontal Flip", "Alt+H"),
+        ("transform-flip-v", "Vertical Flip", "Alt+V"),
+    ],
+    &[("settings", "Settings", ""), ("about", "About", "")],
+];
+
+/// Buttons with several tools behind them show the one used last.
+const LEFT: &[&[&[Button]]] = &[
+    &[
+        &[("hand", "Hand tool", "Ctrl+Alt+H")],
+        &[
+            ("select-rectangle", "Rectangle Selection", "Esc"),
+            ("select-lasso", "Lasso Selection", "Esc"),
+            ("select-structure", "Structure Selection", "Esc"),
+        ],
+        &[("erase", "Erase", "Del")],
+    ],
+    &[
+        &[
+            ("bond-single", "Single Bond", "1"),
+            ("bond-double", "Double Bond", "2"),
+            ("bond-triple", "Triple Bond", "3"),
+            ("bond-up", "Single Up Bond", "1"),
+            ("bond-down", "Single Down Bond", "1"),
+            ("bond-updown", "Single Up/Down Bond", "1"),
+            ("bond-crossed", "Double Cis/Trans Bond", "2"),
+            ("bond-aromatic", "Aromatic Bond", "4"),
+            ("bond-any", "Any Bond", "0"),
+            ("bond-hydrogen", "Hydrogen Bond", ""),
+            ("bond-dative", "Dative Bond", ""),
+            ("bond-singledouble", "Single/Double Bond", ""),
+            ("bond-singlearomatic", "Single/Aromatic Bond", ""),
+            ("bond-doublearomatic", "Double/Aromatic Bond", ""),
+        ],
+        &[("chain", "Chain", "")],
+        &[("enhanced-stereo", "Stereochemistry", "Alt+E")],
+        &[("charge-plus", "Charge Plus", "+")],
+        &[("charge-minus", "Charge Minus", "-")],
+    ],
+    &[
+        &[("sgroup", "S-Group", "Ctrl+G")],
+        &[
+            ("rgroup-label", "R-Group Label Tool", "Ctrl+R"),
+            ("rgroup-fragment", "R-Group Fragment Tool", "Ctrl+Shift+R"),
+            ("rgroup-attpoints", "Attachment Point Tool", "Ctrl+R"),
+        ],
+    ],
+    &[
+        &[("reaction-plus", "Reaction Plus Tool", "")],
+        &[
+            ("reaction-arrow-open-angle", "Arrow Open Angle Tool", ""),
+            ("reaction-arrow-filled-triangle", "Arrow Filled Triangle Tool", ""),
+            ("reaction-arrow-filled-bow", "Arrow Filled Bow Tool", ""),
+            ("reaction-arrow-dashed-open-angle", "Arrow Dashed Open Angle Tool", ""),
+            ("reaction-arrow-failed", "Failed Arrow Tool", ""),
+            ("reaction-arrow-retrosynthetic", "Retrosynthetic Arrow Tool", ""),
+            (
+                "reaction-arrow-both-ends-filled-triangle",
+                "Arrow Both Ends Filled Triangle Tool",
+                "",
+            ),
+            (
+                "reaction-arrow-equilibrium-filled-half-bow",
+                "Arrow Equilibrium Filled Half Bow Tool",
+                "",
+            ),
+            (
+                "reaction-arrow-equilibrium-filled-triangle",
+                "Arrow Equilibrium Filled Triangle Tool",
+                "",
+            ),
+            ("reaction-arrow-equilibrium-open-angle", "Arrow Equilibrium Open Angle Tool", ""),
+            (
+                "reaction-arrow-unbalanced-equilibrium-filled-half-bow",
+                "Arrow Unbalanced Equilibrium Filled Half Bow Tool",
+                "",
+            ),
+            (
+                "reaction-arrow-unbalanced-equilibrium-open-half-angle",
+                "Arrow Unbalanced Equilibrium Open Half Angle Tool",
+                "",
+            ),
+            (
+                "reaction-arrow-unbalanced-equilibrium-large-filled-half-bow",
+                "Arrow Unbalanced Equilibrium Large Filled Half Bow Tool",
+                "",
+            ),
+            (
+                "reaction-arrow-unbalanced-equilibrium-filled-half-triangle",
+                "Arrow Unbalanced Equilibrium Filled Half Triangle Tool",
+                "",
+            ),
+            (
+                "reaction-arrow-elliptical-arc-arrow-filled-bow",
+                "Arrow Elliptical Arc Filled Bow Tool",
+                "",
+            ),
+            (
+                "reaction-arrow-elliptical-arc-arrow-filled-triangle",
+                "Arrow Elliptical Arc Filled Triangle Tool",
+                "",
+            ),
+            (
+                "reaction-arrow-elliptical-arc-arrow-open-angle",
+                "Arrow Elliptical Arc Open Angle Tool",
+                "",
+            ),
+            (
+                "reaction-arrow-elliptical-arc-arrow-open-half-angle",
+                "Arrow Elliptical Arc Open Half Angle Tool",
+                "",
+            ),
+            ("reaction-arrow-multitail", "Multi-Tailed Arrow Tool", ""),
+        ],
+        &[
+            ("reaction-map", "Reaction Mapping Tool", ""),
+            ("reaction-unmap", "Reaction Unmapping Tool", ""),
+            ("reaction-automap", "Reaction Auto-Mapping Tool", ""),
+        ],
+    ],
+    &[
+        &[
+            ("shape-ellipse", "Shape Ellipse", ""),
+            ("shape-rectangle", "Shape Rectangle", ""),
+            ("shape-line", "Shape Line", ""),
+        ],
+        &[("text", "Add Text", "Alt+T")],
+        &[("add-image", "Add Image", "")],
+    ],
+];
+
+const ATOMS: [&str; 10] = ["H", "C", "N", "O", "S", "P", "F", "Cl", "Br", "I"];
+const RINGS: [Button; 9] = [
+    ("template-0", "Benzene", "T"),
+    ("template-1", "Cyclopentadiene", "T"),
+    ("template-2", "Cyclohexane", "T"),
+    ("template-3", "Cyclopentane", "T"),
+    ("template-4", "Cyclopropane", "T"),
+    ("template-5", "Cyclobutane", "T"),
+    ("template-6", "Cycloheptane", "T"),
+    ("template-7", "Cyclooctane", "T"),
+    ("template-lib", "Custom Templates", "Shift+T"),
+];
+
+/// Shortcuts with a modifier, and keys that are not characters. The more
+/// specific ones come first.
+const KEYS: &[(Modifiers, Key, &[&str])] = &[
+    (CTRL_SHIFT, Key::Z, &["redo"]),
+    (CTRL_SHIFT, Key::L, &["clean"]),
+    (CTRL_SHIFT, Key::A, &["deselect"]),
+    (CTRL_SHIFT, Key::F, &["copy-image"]),
+    (CTRL_SHIFT, Key::M, &["copy-mol"]),
+    (CTRL_SHIFT, Key::K, &["copy-ket"]),
+    (CTRL_SHIFT, Key::R, &["rgroup-fragment"]),
+    (CTRL_ALT, Key::A, &["dearom"]),
+    (CTRL_ALT, Key::H, &["hand"]),
+    (Modifiers::COMMAND, Key::Delete, &["clear"]),
+    (Modifiers::COMMAND, Key::Backspace, &["clear"]),
+    (Modifiers::COMMAND, Key::O, &["open"]),
+    (Modifiers::COMMAND, Key::S, &["save"]),
+    (Modifiers::COMMAND, Key::Z, &["undo"]),
+    (Modifiers::COMMAND, Key::Y, &["redo"]),
+    (Modifiers::COMMAND, Key::A, &["select-all"]),
+    (Modifiers::COMMAND, Key::L, &["layout"]),
+    (Modifiers::COMMAND, Key::P, &["cip"]),
+    (Modifiers::COMMAND, Key::G, &["sgroup"]),
+    (Modifiers::COMMAND, Key::R, &["rgroup-label", "rgroup-attpoints"]),
+    (Modifiers::COMMAND, Key::Num0, &["zoom-reset"]),
+    (Modifiers::COMMAND, Key::Minus, &["zoom-out"]),
+    (Modifiers::COMMAND, Key::Equals, &["zoom-in"]),
+    (Modifiers::COMMAND, Key::Plus, &["zoom-in"]),
+    (Modifiers::ALT, Key::A, &["arom"]),
+    (Modifiers::ALT, Key::S, &["check"]),
+    (Modifiers::ALT, Key::C, &["analyse"]),
+    (Modifiers::ALT, Key::E, &["enhanced-stereo"]),
+    (Modifiers::ALT, Key::H, &["transform-flip-h"]),
+    (Modifiers::ALT, Key::V, &["transform-flip-v"]),
+    (Modifiers::ALT, Key::T, &["text"]),
+    (Modifiers::SHIFT, Key::Tab, SELECTS),
+    (Modifiers::NONE, Key::Delete, &["erase"]),
+    (Modifiers::NONE, Key::Backspace, &["erase"]),
+];
+const CTRL_SHIFT: Modifiers = Modifiers { shift: true, ..Modifiers::COMMAND };
+const CTRL_ALT: Modifiers = Modifiers { alt: true, ..Modifiers::COMMAND };
+const SELECTS: &[&str] = &["select-rectangle", "select-lasso", "select-structure"];
+const RING_CYCLE: &[&str] = &[
+    "template-0",
+    "template-1",
+    "template-2",
+    "template-3",
+    "template-4",
+    "template-5",
+    "template-6",
+    "template-7",
+];
+
+/// Shortcuts that are characters, whatever key the keyboard has them on.
+/// Several commands take turns.
+const CHARACTERS: &[(&str, &[&str])] = &[
+    ("1", &["bond-single", "bond-up", "bond-down", "bond-updown"]),
+    ("2", &["bond-double", "bond-crossed"]),
+    ("3", &["bond-triple"]),
+    ("4", &["bond-aromatic"]),
+    ("0", &["bond-any"]),
+    ("+", &["charge-plus"]),
+    ("=", &["charge-plus"]),
+    ("-", &["charge-minus"]),
+    ("t", RING_CYCLE),
+    ("T", &["template-lib"]),
+    ("h", &["atom-H"]),
+    ("c", &["atom-C"]),
+    ("n", &["atom-N"]),
+    ("o", &["atom-O"]),
+    ("s", &["atom-S"]),
+    ("p", &["atom-P"]),
+    ("f", &["atom-F"]),
+    ("l", &["atom-Cl"]),
+    ("b", &["atom-Br"]),
+    ("i", &["atom-I"]),
+    ("a", &["atom-A"]),
+    ("q", &["atom-Q"]),
+    ("r", &["atom-R"]),
+    ("k", &["atom-K"]),
+    ("m", &["atom-M"]),
+    ("x", &["atom-X"]),
+    ("d", &["atom-D"]),
+    ("S", &["atom-Si"]),
+    ("N", &["atom-Na"]),
+    ("B", &["atom-B"]),
+    ("*", &["atom-*"]),
+];
+
+pub struct Ketcher {
+    pub editor: Editor,
+    pub settings: Settings,
+    pub dialog: Option<Dialog>,
+    pub worker: Worker,
+    pub libraries: Libraries,
+    pub pictures: Pictures,
+    /// Findings of the check that are not Indigo's.
+    pub own_checks: Vec<(String, String)>,
+    /// Command of the tool in hand, for the pressed-in button.
+    pub active: String,
+    pub zoom: f32,
+    /// Where the scene's origin is, from the canvas's corner.
+    offset: egui::Vec2,
+    canvas: Rect,
+    /// Tool last used from each button with several.
+    last_used: Vec<&'static str>,
+    recent: Vec<&'static str>,
+    rings: Vec<Rc<ketcher_core::edit::Template>>,
+    /// Transformation being calculated, and the document it is for.
+    pending: Option<(u64, u64)>,
+    preview: u64,
+    pointer: Pointer,
+    context: Option<Item>,
+    center_soon: bool,
+    path: Option<PathBuf>,
+    saved: Struct,
+    leaving: bool,
+    copied: Option<(String, Struct)>,
+    ghost: Option<(Struct, Scene)>,
+    clipboard: Option<clipboard_rs::ClipboardContext>,
+}
+
+impl Ketcher {
+    pub fn new(ctx: &Context, storage: Option<&dyn eframe::Storage>) -> Ketcher {
+        canvas::install_fonts(ctx);
+        egui_extras::install_image_loaders(ctx);
+        // Like Ketcher, whose canvas and icons are made for a light background.
+        ctx.set_theme(egui::Theme::Light);
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        let settings: Settings =
+            storage.and_then(|s| eframe::get_value(s, "settings")).unwrap_or_default();
+        let mut editor = Editor::new(Struct::default(), settings.options());
+        editor.rotation_step = settings.rotation_step;
+        Ketcher {
+            editor,
+            settings,
+            dialog: None,
+            worker: Worker::new(ctx),
+            libraries: Libraries::default(),
+            pictures: Pictures::default(),
+            own_checks: Vec::new(),
+            active: "select-rectangle".into(),
+            zoom: 1.0,
+            offset: vec2(0.0, 0.0),
+            canvas: Rect::NOTHING,
+            last_used: LEFT.iter().flat_map(|g| g.iter()).map(|b| b[0].0).collect(),
+            recent: Vec::new(),
+            rings: library::read(library::RINGS),
+            pending: None,
+            preview: 0,
+            pointer: Pointer::default(),
+            context: None,
+            center_soon: true,
+            path: None,
+            saved: Struct::default(),
+            leaving: false,
+            copied: None,
+            ghost: None,
+            clipboard: None,
+        }
+    }
+
+    pub fn view(&self) -> View {
+        View { scale: self.zoom, origin: self.canvas.min + self.offset }
+    }
+
+    /// Where a point of the document is on the screen.
+    pub fn to_screen(&self, p: Vec2) -> Pos2 {
+        self.view().pos(p * self.settings.bond_length)
+    }
+    fn to_doc(&self, p: Pos2) -> Vec2 {
+        self.view().back(p) * (1.0 / self.settings.bond_length)
+    }
+
+    fn say(&mut self, title: &str, text: impl Into<String>) {
+        self.dialog = Some(Dialog::message(title, text));
+    }
+
+    // ---- tools and commands ----
+
+    pub fn choose(&mut self, tool: Tool) {
+        self.editor.choose(tool);
+    }
+
+    pub fn choose_atom(&mut self, atom: Atom) {
+        if let Some(e) = element(&atom.label).filter(|e| !ATOMS.contains(&e.label)) {
+            self.recent.retain(|r| *r != e.label);
+            self.recent.insert(0, e.label);
+            self.recent.truncate(4);
+        }
+        self.active = format!("atom-{}", atom.label);
+        self.choose(Tool::Atom(Box::new(atom)));
+    }
+
+    fn tool(&self, id: &str) -> Option<Tool> {
+        use bond_type as b;
+        let bond = |kind, stereo| Some(Tool::Bond { kind, stereo });
+        if let Some(label) = id.strip_prefix("atom-") {
+            return Some(Tool::Atom(Box::new(Atom::new(label, Vec2::default()))));
+        }
+        if let Some(n) = id.strip_prefix("template-").and_then(|n| n.parse::<usize>().ok()) {
+            return self.rings.get(n).cloned().map(Tool::Template);
+        }
+        if let Some(mode) = id.strip_prefix("shape-") {
+            return Some(Tool::Shape(mode.into()));
+        }
+        Some(match id {
+            "hand" => Tool::Hand,
+            "select-rectangle" => Tool::Select(SelectMode::Rectangle),
+            "select-lasso" => Tool::Select(SelectMode::Lasso),
+            "select-structure" => Tool::Select(SelectMode::Structure),
+            "erase" => Tool::Erase,
+            "bond-single" => return bond(b::SINGLE, stereo::NONE),
+            "bond-up" => return bond(b::SINGLE, stereo::UP),
+            "bond-down" => return bond(b::SINGLE, stereo::DOWN),
+            "bond-updown" => return bond(b::SINGLE, stereo::EITHER),
+            "bond-double" => return bond(b::DOUBLE, stereo::NONE),
+            "bond-crossed" => return bond(b::DOUBLE, stereo::CIS_TRANS),
+            "bond-triple" => return bond(b::TRIPLE, stereo::NONE),
+            "bond-aromatic" => return bond(b::AROMATIC, stereo::NONE),
+            "bond-any" => return bond(b::ANY, stereo::NONE),
+            "bond-hydrogen" => return bond(b::HYDROGEN, stereo::NONE),
+            "bond-dative" => return bond(b::DATIVE, stereo::NONE),
+            "bond-singledouble" => return bond(b::SINGLE_OR_DOUBLE, stereo::NONE),
+            "bond-singlearomatic" => return bond(b::SINGLE_OR_AROMATIC, stereo::NONE),
+            "bond-doublearomatic" => return bond(b::DOUBLE_OR_AROMATIC, stereo::NONE),
+            "chain" => Tool::Chain,
+            "charge-plus" => Tool::Charge(1),
+            "charge-minus" => Tool::Charge(-1),
+            "sgroup" => Tool::SGroup,
+            "rgroup-label" => Tool::RGroupLabel,
+            "rgroup-fragment" => Tool::RGroupFragment,
+            "rgroup-attpoints" => Tool::AttachmentPoint,
+            "reaction-plus" => Tool::Plus,
+            "reaction-arrow-multitail" => Tool::MultitailArrow,
+            "reaction-map" => Tool::Map,
+            "reaction-unmap" => Tool::Unmap,
+            "text" => Tool::Text,
+            "add-image" => Tool::Image,
+            _ => Tool::Arrow(id.strip_prefix("reaction-arrow-")?.into()),
+        })
+    }
+
+    /// Do what a button or shortcut stands for.
+    pub fn run(&mut self, ctx: &Context, id: &str) {
+        if let Some(tool) = self.tool(id) {
+            if let Some(label) = id.strip_prefix("atom-") {
+                return self.choose_atom(Atom::new(label, Vec2::default()));
+            }
+            // Erasing or changing a selection leaves the tool in hand.
+            let keeps = !self.editor.selection.is_empty()
+                && matches!(tool, Tool::Erase | Tool::SGroup | Tool::Charge(_));
+            if !keeps {
+                self.active = id.into();
+            }
+            for (at, button) in LEFT.iter().flat_map(|g| g.iter()).enumerate() {
+                if let Some(b) = button.iter().find(|b| b.0 == id) {
+                    self.last_used[at] = b.0;
+                }
+            }
+            return self.choose(tool);
+        }
+        match id {
+            "clear" => {
+                self.editor.edit(|s| *s = Struct::default());
+                self.path = None;
+            }
+            "open" => self.dialog = Some(Dialog::Open { text: String::new() }),
+            "save" => self.dialog = Some(Dialog::save()),
+            "copy" => self.copy(ctx, false),
+            "cut" => self.copy(ctx, true),
+            "paste" => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
+            "copy-image" => self.copy_image(),
+            "copy-ket" => ctx.copy_text(ket::write(&self.chosen_part())),
+            "copy-mol" => match files::write_mol(&self.chosen_part()) {
+                Some(mol) => ctx.copy_text(mol),
+                None => self.say("Copy", "This structure cannot be written as a V2000 Molfile."),
+            },
+            "undo" => self.editor.undo(),
+            "redo" => self.editor.redo(),
+            "layout" => self.transform(Action::Layout),
+            "clean" => {
+                let chosen = self.editor.doc.atoms_of(&self.editor.selection);
+                let order = ket::atom_order(&self.editor.doc).into_iter();
+                let at = order.enumerate().filter(|(_, a)| chosen.contains(a));
+                self.transform(Action::Clean(at.map(|(i, _)| i as i32).collect()));
+            }
+            "arom" => self.transform(Action::Aromatize),
+            "dearom" => self.transform(Action::Dearomatize),
+            "cip" => self.transform(Action::CalculateCip),
+            "explicit-hydrogens" => self.transform(Action::ToggleHydrogens),
+            "check" => self.dialog = Some(Dialog::check()),
+            "analyse" => {
+                self.dialog = Some(Dialog::values());
+                let (ket, set) = (ket::write(&self.chosen_part()), self.settings.engine());
+                self.worker.run(Purpose::Values, move |e| {
+                    e.calculate(&ket, &set).map(|v| Output::Values(Box::new(v)))
+                });
+            }
+            "transform-flip-h" => self.editor.flip(false),
+            "transform-flip-v" => self.editor.flip(true),
+            "enhanced-stereo" => match Dialog::stereo(self) {
+                Some(d) => self.dialog = Some(d),
+                None => self.say("Stereochemistry", "There are no stereocenters to label."),
+            },
+            "reaction-automap" => {
+                if self.editor.doc.arrows.is_empty() && self.editor.doc.multitail_arrows.is_empty()
+                {
+                    let text = "Auto-Mapping can only be applied to reactions.";
+                    return self.say("Reaction Auto-Mapping", text);
+                }
+                self.dialog = Some(Dialog::Automap { mode: 0 });
+            }
+            "settings" => {
+                self.dialog =
+                    Some(Dialog::Settings { form: Box::new(self.settings.clone()), tab: 0 });
+            }
+            "about" => self.dialog = Some(Dialog::About),
+            "period-table" => self.dialog = Some(Dialog::Periodic { kind: 0, chosen: Vec::new() }),
+            "extended-table" => self.dialog = Some(Dialog::Extended),
+            "template-lib" => {
+                self.dialog = Some(Dialog::Templates(Box::new(TemplateForm::on_tab(0))));
+            }
+            "select-all" => {
+                self.editor.cancel();
+                if !matches!(self.editor.tool, Tool::Select(_)) {
+                    self.run(ctx, "select-rectangle");
+                }
+                self.editor.selection = self.editor.doc.select_all();
+            }
+            "deselect" => self.editor.selection.clear(),
+            "zoom-in" => self.step_zoom(1),
+            "zoom-out" => self.step_zoom(-1),
+            "zoom-reset" => self.zoom_to(1.0, self.canvas.center()),
+            _ => debug_assert!(false, "no command {id}"),
+        }
+    }
+
+    /// A shortcut acts on what is under the pointer if it can, and otherwise
+    /// takes up the tool; pressed again it goes to the next in turn.
+    fn shortcut(&mut self, ctx: &Context, ids: &[&str]) {
+        let at = ids.iter().position(|i| *i == self.active).map_or(0, |i| (i + 1) % ids.len());
+        let selected = !self.editor.selection.is_empty();
+        if !selected
+            && !self.editor.is_dragging()
+            && self.editor.hover.is_some()
+            && let Some(tool) = self.tool(self.next_on_hover(ids))
+            && self.editor.use_on_hover(&tool)
+        {
+            return;
+        }
+        self.run(ctx, ids[at]);
+    }
+
+    /// Over a bond, the same key goes through the kinds of bond in turn.
+    fn next_on_hover<'a>(&self, ids: &[&'a str]) -> &'a str {
+        let Some(Item::Bond(id)) = self.editor.hover else { return ids[0] };
+        let Some(b) = self.editor.doc.bonds.get(id) else { return ids[0] };
+        let same = |i: &&str| matches!(self.tool(i), Some(Tool::Bond { kind, stereo }) if (kind, stereo) == (b.kind, b.stereo));
+        ids.iter().position(same).map_or(ids[0], |i| ids[(i + 1) % ids.len()])
+    }
+
+    fn keys(&mut self, ctx: &Context) {
+        if self.dialog.is_some() || ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            let busy = self.editor.is_dragging() || !self.editor.selection.is_empty();
+            self.editor.cancel();
+            self.editor.selection.clear();
+            if !busy || !matches!(self.editor.tool, Tool::Select(_)) {
+                self.shortcut(ctx, SELECTS);
+            }
+        }
+        for (modifiers, key, ids) in KEYS {
+            if ctx.input_mut(|i| i.consume_key(*modifiers, *key)) {
+                self.shortcut(ctx, ids);
+            }
+        }
+        let events = ctx.input(|i| i.events.clone());
+        for e in events {
+            match e {
+                Event::Copy => self.copy(ctx, false),
+                Event::Cut => self.copy(ctx, true),
+                Event::Paste(text) => self.paste(&text),
+                Event::Text(t) => {
+                    if let Some((_, ids)) = CHARACTERS.iter().find(|c| c.0 == t) {
+                        self.shortcut(ctx, ids);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // ---- clipboard ----
+
+    /// The selection, or everything when nothing is selected.
+    fn chosen_part(&self) -> Struct {
+        let e = &self.editor;
+        if e.selection.is_empty() { e.doc.clone() } else { e.doc.copy(&e.selection) }
+    }
+
+    fn copy(&mut self, ctx: &Context, cut: bool) {
+        if self.editor.selection.is_empty() {
+            return;
+        }
+        let part = self.chosen_part();
+        // Other programs know molfiles; KET holds what those cannot.
+        let text = files::write_mol(&part).unwrap_or_else(|| ket::write(&part));
+        ctx.copy_text(text.clone());
+        self.copied = Some((text, part));
+        if cut {
+            self.editor.delete_selection();
+        }
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        // What was copied here comes back whole.
+        let same = |a: &str| a.lines().eq(text.lines());
+        match self.copied.clone().filter(|(t, _)| same(t)) {
+            Some((_, part)) => self.insert(part),
+            None => self.read(text.as_bytes(), Purpose::Insert),
+        }
+    }
+
+    fn insert(&mut self, part: Struct) {
+        if part.is_empty() {
+            return self.say("Paste", "There is no structure in this.");
+        }
+        self.active = "paste".into();
+        self.choose(Tool::Paste(Rc::new(part)));
+        self.editor.hover(&self.pointer);
+    }
+
+    /// Put a picture on the clipboard that knows its size on paper, so that it
+    /// arrives in a document as large as it is drawn.
+    pub fn copy_image(&mut self) {
+        use clipboard_rs::{Clipboard, ClipboardContent, ClipboardContext};
+        let part = self.chosen_part();
+        if part.is_empty() {
+            return self.say("Copy Image", "There is nothing on the canvas.");
+        }
+        let dpi = 300.0;
+        let image = files::picture(&part, &self.editor.options, dpi)
+            .and_then(|(size, pixels)| files::png(size, &pixels, dpi));
+        let Some(image) = image else {
+            return self.say("Copy Image", "The image could not be made.");
+        };
+        if self.clipboard.is_none() {
+            self.clipboard = ClipboardContext::new().ok();
+        }
+        // The names of the PNG format on each system.
+        let name = match std::env::consts::OS {
+            "windows" => "PNG",
+            "macos" => "public.png",
+            _ => "image/png",
+        };
+        let content = vec![ClipboardContent::Other(name.into(), image)];
+        let done = self.clipboard.as_ref().map(|c| c.set(content));
+        match done {
+            Some(Ok(())) => {}
+            Some(Err(e)) => self.say("Copy Image", format!("The clipboard refused it: {e}")),
+            None => self.say("Copy Image", "The clipboard cannot be reached."),
+        }
+    }
+
+    // ---- files ----
+
+    /// Read text or a file; the structure arrives now or when Indigo is done.
+    pub fn read(&mut self, bytes: &[u8], purpose: Purpose) {
+        match files::read(bytes) {
+            Read::Done(s) => self.arrived(*s, &purpose),
+            Read::Failed(e) => self.say("Cannot read this", e),
+            Read::Engine { text, input, layout } => {
+                let set = self.settings.engine();
+                self.worker
+                    .run(purpose, move |e| e.open(&text, input, layout, &set).map(Output::Text));
+            }
+        }
+    }
+
+    fn arrived(&mut self, s: Struct, purpose: &Purpose) {
+        if *purpose == Purpose::Insert {
+            return self.insert(s);
+        }
+        // Undo brings back what was there before.
+        self.editor.edit(|doc| *doc = s.clone());
+        self.editor.selection.clear();
+        self.saved = s;
+        self.center_soon = true;
+    }
+
+    pub fn open_path(&mut self, path: &Path) {
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                self.read(&bytes, Purpose::Open);
+                self.path = Some(path.into());
+            }
+            Err(e) => self.say("Cannot open this file", format!("{}: {e}", path.display())),
+        }
+    }
+
+    pub fn open_file_dialog(&mut self) {
+        let all = [
+            "ket", "mol", "rxn", "sdf", "rdf", "smi", "smiles", "cxsmi", "smarts", "inchi", "cml",
+            "cdxml", "cdx", "txt",
+        ];
+        let picked = rfd::FileDialog::new()
+            .add_filter("Structures", &all)
+            .add_filter("All files", &["*"])
+            .pick_file();
+        if let Some(path) = picked {
+            self.open_path(&path);
+        }
+    }
+
+    /// Returns whether a file was written.
+    pub fn save_file_dialog(
+        &mut self,
+        name: &str,
+        ending: &str,
+        format: usize,
+        text: &str,
+    ) -> bool {
+        let picked = rfd::FileDialog::new()
+            .set_file_name(format!("{name}.{ending}"))
+            .add_filter(files::SAVES[format].0, &[ending])
+            .save_file();
+        let Some(path) = picked else { return false };
+        let how = files::SAVES[format].2;
+        let bytes = match how {
+            Save::Png | Save::Engine(ketcher_indigo::Format::CdxBase64) => files::from_base64(text),
+            _ => Some(text.as_bytes().to_vec()),
+        };
+        let result = bytes.ok_or_else(|| "it could not be encoded".to_string());
+        match result.and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
+            Ok(()) => {
+                if matches!(how, Save::Ket | Save::Mol | Save::Engine(_)) {
+                    self.saved = self.editor.doc.clone();
+                    self.path = Some(path);
+                }
+                true
+            }
+            Err(e) => {
+                self.say("Cannot save this file", format!("{}: {e}", path.display()));
+                false
+            }
+        }
+    }
+
+    /// Make the text for the Save window.
+    pub fn start_preview(&mut self, form: &mut SaveForm) {
+        let doc = &self.editor.doc;
+        form.text = Some(match files::SAVES[form.format].2 {
+            _ if doc.is_empty() => Err("There is nothing on the canvas.".into()),
+            Save::Ket => Ok(ket::write(doc)),
+            Save::Svg => Ok(ketcher_core::svg::export(doc, &self.editor.options, 10.0)),
+            Save::Png => {
+                let dpi = self.settings.image_dpi() as f32;
+                files::picture(doc, &self.editor.options, dpi)
+                    .and_then(|(size, pixels)| files::png(size, &pixels, dpi))
+                    .map(|b| files::to_base64(&b))
+                    .ok_or_else(|| "The image could not be made.".into())
+            }
+            how => {
+                let own = if how == Save::Mol { files::write_mol(doc) } else { None };
+                if let Some(text) = own {
+                    Ok(text)
+                } else {
+                    let format = match how {
+                        Save::Engine(f) => f,
+                        _ => ketcher_indigo::Format::MolV2000,
+                    };
+                    let (ket, set) = (ket::write(doc), self.settings.engine());
+                    self.preview = self.worker.run(Purpose::Preview, move |e| {
+                        let input = ketcher_indigo::Input::Auto;
+                        e.convert(&ket, input, format, &set).map(Output::Text)
+                    });
+                    form.job = Some(self.preview);
+                    form.text = None;
+                    return;
+                }
+            }
+        });
+    }
+
+    fn place_image(&mut self, at: Vec2) {
+        let picked = rfd::FileDialog::new()
+            .add_filter("Images", &["png", "svg", "jpg", "jpeg", "bmp"])
+            .pick_file();
+        let Some(path) = picked else { return };
+        match std::fs::read(&path) {
+            Ok(bytes) => self.add_image(&bytes, at),
+            Err(e) => self.say("Cannot open this file", format!("{}: {e}", path.display())),
+        }
+    }
+
+    pub fn add_image(&mut self, bytes: &[u8], at: Vec2) {
+        let size = image::ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format()
+            .ok()
+            .and_then(|r| Some((r.format()?.to_mime_type().to_string(), r.into_dimensions().ok()?)))
+            .or_else(|| {
+                let drawn = std::cell::Cell::new((0, 0));
+                let small = |w: f32, h: f32| {
+                    drawn.set((w.ceil() as u32, h.ceil() as u32));
+                    16.0 / w.max(h)
+                };
+                files::render_svg(bytes, small)?;
+                Some(("image/svg+xml".into(), drawn.get()))
+            });
+        let Some((format, (w, h))) = size else {
+            return self.say("Add Image", "This is not an image that can be shown.");
+        };
+        let scale = 1.0 / self.settings.bond_length;
+        let (w, h) = (f64::from(w) * scale, f64::from(h) * scale);
+        let rect = ketcher_core::geom::Rect::centered(at, w, h);
+        let data = files::to_base64(bytes);
+        self.editor.edit(|s| s.images.add(Image { format, rect, data }));
+    }
+
+    // ---- Indigo ----
+
+    pub fn transform(&mut self, action: Action) {
+        if self.editor.doc.atoms.is_empty() || self.pending.is_some() {
+            return;
+        }
+        self.editor.cancel();
+        let (ket, set) = (ket::write(&self.editor.doc), self.settings.engine());
+        let purpose = Purpose::Replace { rescale: action == Action::Layout };
+        let job =
+            self.worker.run(purpose, move |e| e.transform(&ket, &action, &set).map(Output::Text));
+        self.pending = Some((job, self.editor.revision));
+    }
+
+    fn finished(&mut self, id: u64, purpose: Purpose, result: Result<Output, String>) {
+        match (purpose, result) {
+            (Purpose::Preview, r) => {
+                if let Some(Dialog::Save(form)) = &mut self.dialog
+                    && form.job == Some(id)
+                {
+                    form.job = None;
+                    form.text = Some(r.map(|o| match o {
+                        Output::Text(t) => t,
+                        Output::Values(_) => String::new(),
+                    }));
+                }
+            }
+            (Purpose::Check, Ok(Output::Text(json))) => {
+                if let Some(Dialog::Check { results, .. }) = &mut self.dialog {
+                    *results = Some(dialogs::check_results(&self.own_checks, &json));
+                }
+            }
+            (Purpose::Values, Ok(Output::Values(v))) => {
+                if let Some(Dialog::Values { values, .. }) = &mut self.dialog {
+                    *values = Some(v);
+                }
+            }
+            (Purpose::Replace { rescale }, result) => {
+                let current = self.pending.take().is_some_and(|p| p == (id, self.editor.revision));
+                match result {
+                    // The drawing went on while Indigo was busy: keep that.
+                    _ if !current => {}
+                    Ok(Output::Text(text)) => match ket::read(&text) {
+                        Ok(mut s) => {
+                            if rescale {
+                                s.rescale();
+                            }
+                            self.editor.edit(|doc| *doc = s);
+                            self.editor.selection.clear();
+                            self.center_soon = rescale;
+                        }
+                        Err(e) => self.say("Indigo", e.to_string()),
+                    },
+                    Ok(_) => {}
+                    Err(e) => self.say("Indigo", e),
+                }
+            }
+            (purpose, Ok(Output::Text(text))) => match ket::read(&text) {
+                Ok(s) => self.arrived(s, &purpose),
+                Err(e) => self.say("Cannot read this", e.to_string()),
+            },
+            (_, Err(e)) => self.say("Indigo", e),
+            _ => {}
+        }
+    }
+
+    pub fn apply_settings(&mut self, s: Settings) {
+        self.editor.options = s.options();
+        self.editor.rotation_step = s.rotation_step;
+        self.settings = s;
+        self.editor.refresh();
+    }
+
+    // ---- the view ----
+
+    fn zoom_to(&mut self, zoom: f32, around: Pos2) {
+        let zoom = zoom.clamp(ZOOMS[0], ZOOMS[ZOOMS.len() - 1]);
+        let from = around - self.canvas.min;
+        self.offset = from - (from - self.offset) * (zoom / self.zoom);
+        self.zoom = zoom;
+    }
+
+    fn step_zoom(&mut self, by: i32) {
+        let next = if by > 0 {
+            ZOOMS.iter().find(|z| **z > self.zoom + 0.01)
+        } else {
+            ZOOMS.iter().rev().find(|z| **z < self.zoom - 0.01)
+        };
+        if let Some(z) = next {
+            self.zoom_to(*z, self.canvas.center());
+        }
+    }
+
+    /// Bring everything into view.
+    fn center(&mut self) {
+        let Some(b) = self.editor.scene.bounds() else {
+            self.offset = self.canvas.size() / 2.0;
+            return;
+        };
+        let into = Rect::from_min_size(Pos2::ZERO, self.canvas.size()).shrink(30.0);
+        let v = View::fit(b, into, self.zoom.max(1.0));
+        (self.zoom, self.offset) = (v.scale.max(ZOOMS[0]), v.origin.to_vec2());
+    }
+
+    fn canvas_ui(&mut self, ui: &mut Ui) {
+        let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "Canvas"));
+        if rect.size() != self.canvas.size() && self.canvas.is_positive() {
+            // Keep the middle in the middle.
+            self.offset += (rect.size() - self.canvas.size()) / 2.0;
+        }
+        self.canvas = rect;
+        if self.center_soon && !self.editor.is_dragging() {
+            self.center();
+            self.center_soon = false;
+        }
+        if self.dialog.is_none() {
+            self.pointer_input(ui, &response);
+        }
+        response.context_menu(|ui| self.context_menu(ui));
+        self.paint(ui, rect);
+    }
+
+    fn pointer_input(&mut self, ui: &Ui, response: &egui::Response) {
+        let (modifiers, scroll, zoom) =
+            ui.input(|i| (i.modifiers, i.smooth_scroll_delta(), i.zoom_delta()));
+        let Some(at) = ui.input(|i| i.pointer.latest_pos()) else {
+            self.editor.leave();
+            return;
+        };
+        let over = response.contains_pointer();
+        if over && zoom != 1.0 {
+            self.zoom_to(self.zoom * zoom, at);
+        } else if over {
+            self.offset += scroll;
+        }
+        let p = Pointer {
+            at: self.to_doc(at),
+            shift: modifiers.shift,
+            ctrl: modifiers.command,
+            alt: modifiers.alt,
+        };
+        self.pointer = p;
+        let (pressed, down, released, middle, moved) = ui.input(|i| {
+            let p = &i.pointer;
+            (
+                p.primary_pressed(),
+                p.primary_down(),
+                p.primary_released(),
+                p.middle_down(),
+                p.delta(),
+            )
+        });
+        let hand = matches!(self.editor.tool, Tool::Hand);
+        if hand && down && response.is_pointer_button_down_on() || middle && over {
+            self.offset += moved;
+            return;
+        }
+        if hand {
+            return;
+        }
+        if response.secondary_clicked() {
+            self.context = self.editor.pick(p.at, &|i| i != Item::Decoration);
+        }
+        if pressed && over {
+            self.editor.press(&p);
+        } else if released {
+            let pasted = matches!(self.editor.tool, Tool::Paste(_)) && over;
+            self.editor.release(&p);
+            if response.double_clicked() {
+                self.editor.double_click(&p);
+            }
+            if pasted && self.settings.reset_to_select < 2
+                || over && self.settings.reset_to_select == 0
+            {
+                let kept = std::mem::take(&mut self.editor.selection);
+                self.run(ui.ctx(), "select-rectangle");
+                self.editor.selection = kept;
+            }
+        } else if down {
+            self.editor.drag(&p, 1.0 / (f64::from(self.zoom) * self.settings.bond_length));
+        } else if over {
+            self.editor.hover(&p);
+        } else {
+            self.editor.leave();
+        }
+        ui.ctx().set_cursor_icon(match self.editor.tool {
+            _ if !over => egui::CursorIcon::Default,
+            Tool::Select(_) if self.editor.hover.is_some() => egui::CursorIcon::PointingHand,
+            Tool::Select(_) => egui::CursorIcon::Default,
+            Tool::Text => egui::CursorIcon::Text,
+            _ => egui::CursorIcon::Crosshair,
+        });
+    }
+
+    fn paint(&mut self, ui: &Ui, rect: Rect) {
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 0.0, Color32::WHITE);
+        let view = self.view();
+        let e = &self.editor;
+        let lights = Highlights { doc: &e.doc, scene: &e.scene, options: &e.options };
+        lights.paint(&painter, &view, &e.selection, canvas::SELECTED, Stroke::NONE);
+        if let Some(item) = e.hover {
+            let on = e.selection.contains(&item);
+            let fill = if on { canvas::HOVERED } else { Color32::TRANSPARENT };
+            let line = Stroke::new(1.2, canvas::HOVER_LINE);
+            lights.paint(&painter, &view, &Selection::from([item]), fill, line);
+        }
+        canvas::paint(&painter, &view, &e.scene, &e.doc, &mut self.pictures, 1.0);
+        // What would be joined on letting go.
+        let targets = e.merge.atoms.values().map(|to| Item::Atom(*to));
+        let targets = targets.chain(e.merge.bonds.values().map(|to| Item::Bond(*to)));
+        let line = Stroke::new(1.5, SNAP_LINE);
+        lights.paint(&painter, &view, &targets.collect(), Color32::TRANSPARENT, line);
+
+        let scale = self.settings.bond_length;
+        let pos = |p: Vec2| view.pos(p * scale);
+        let accent = Stroke::new(1.2, canvas::HOVER_LINE);
+        let single = (e.selection.len() == 1).then(|| e.selection.first().copied()).flatten();
+        for item in [single, e.hover].into_iter().flatten() {
+            for (_, at) in e.handles(item) {
+                painter.circle(pos(at), 4.0, Color32::WHITE, accent);
+            }
+        }
+        if let Some((center, grip)) = e.rotation_handle() {
+            let (c, g) = (pos(center), pos(grip));
+            painter.extend(egui::Shape::dashed_line(
+                &[c, g],
+                Stroke::new(1.0, Color32::GRAY),
+                4.0,
+                4.0,
+            ));
+            painter.line_segment([c - vec2(5.0, 0.0), c + vec2(5.0, 0.0)], accent);
+            painter.line_segment([c - vec2(0.0, 5.0), c + vec2(0.0, 5.0)], accent);
+            painter.circle(g, 8.0, Color32::WHITE, accent);
+            painter.circle_stroke(g, 3.5, accent);
+        }
+        if e.marquee.len() > 1 {
+            let points: Vec<Pos2> = e.marquee.iter().map(|p| pos(*p)).collect();
+            let mut outline = points;
+            outline.push(outline[0]);
+            painter.extend(egui::Shape::dashed_line(
+                &outline,
+                Stroke::new(1.0, Color32::GRAY),
+                4.0,
+                3.0,
+            ));
+        }
+        if let Some([a, b]) = e.link {
+            painter.line_segment([pos(a), pos(b)], line);
+        }
+        if let Some(ghost) = &e.ghost {
+            if self.ghost.as_ref().is_none_or(|(s, _)| s != ghost) {
+                self.ghost = Some((ghost.clone(), Scene::new(ghost, &e.options)));
+            }
+        } else {
+            self.ghost = None;
+        }
+        if let Some((s, scene)) = &self.ghost {
+            canvas::paint(&painter, &view, scene, s, &mut self.pictures, 0.6);
+        }
+        if !e.info.is_empty() {
+            let at = pos(self.pointer.at) + vec2(14.0, -14.0);
+            let font = egui::FontId::proportional(13.0);
+            let galley = painter.layout_no_wrap(e.info.clone(), font, Color32::BLACK);
+            let back = Rect::from_min_size(at, galley.size()).expand(4.0);
+            painter.rect_filled(back, 3.0, Color32::from_white_alpha(230));
+            painter.galley(at, galley, Color32::BLACK);
+        }
+        if e.doc.is_empty() && e.ghost.is_none() && self.dialog.is_none() {
+            let text = "Choose a tool on the left, or open or paste a structure";
+            let font = egui::FontId::proportional(15.0);
+            painter.text(rect.center(), egui::Align2::CENTER_CENTER, text, font, Color32::GRAY);
+        }
+    }
+
+    fn context_menu(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let mut ask: Option<Request> = None;
+        // On something selected the menu is for the whole selection.
+        let item = self.context;
+        let part_of_selection = item.is_some_and(|i| self.editor.selection.contains(&i));
+        let chosen: Selection = if part_of_selection {
+            self.editor.selection.clone()
+        } else {
+            item.into_iter().collect()
+        };
+        let atoms: Vec<Id> = chosen
+            .iter()
+            .filter_map(|i| if let Item::Atom(a) = i { Some(*a) } else { None })
+            .collect();
+        let bonds: Vec<Id> = chosen
+            .iter()
+            .filter_map(|i| if let Item::Bond(b) = i { Some(*b) } else { None })
+            .collect();
+        if !atoms.is_empty() && ui.button("Edit Atom...").clicked() {
+            ask = Some(Request::Atoms(atoms.clone()));
+        }
+        if !bonds.is_empty() {
+            if ui.button("Edit Bond...").clicked() {
+                ask = Some(Request::Bonds(bonds.clone()));
+            }
+            ui.menu_button("Bond Type", |ui| {
+                for (name, kind, stereo) in dialogs::BONDS {
+                    if ui.button(name).clicked() {
+                        let before = std::mem::replace(
+                            &mut self.editor.selection,
+                            bonds.iter().map(|b| Item::Bond(*b)).collect(),
+                        );
+                        self.editor.choose(Tool::Bond { kind, stereo });
+                        self.editor.selection = before;
+                    }
+                }
+            });
+        }
+        if let [a] = atoms[..] {
+            if ui.button("Attachment Points...").clicked() {
+                ask = Some(Request::AttachmentPoints(a));
+            }
+            if ui.button("R-Group Fragment...").clicked() {
+                ask = Some(Request::RGroupFragment(a));
+            }
+        }
+        let some = self.editor.doc.atoms_of(&chosen);
+        if !some.is_empty() && !matches!(item, Some(Item::SGroup(_) | Item::SGroupData(_))) {
+            if ui.button("Create S-Group...").clicked() {
+                ask = Some(Request::SGroup { id: None, atoms: some });
+            }
+            let stereo = self.editor.doc.atoms.iter();
+            let stereo = stereo.filter(|(id, a)| atoms.contains(id) && a.stereo_label.is_some());
+            if stereo.count() > 0 && ui.button("Enhanced Stereochemistry...").clicked() {
+                self.editor.selection = chosen.clone();
+                self.run(&ctx, "enhanced-stereo");
+            }
+        }
+        if let Some(Item::SGroup(g) | Item::SGroupData(g)) = item {
+            self.group_menu(ui, g, &mut ask);
+        }
+        match item {
+            Some(Item::RGroup(n)) if ui.button("R-Group Logic...").clicked() => {
+                ask = Some(Request::RGroupLogic(n));
+            }
+            Some(Item::Text(t)) if ui.button("Edit Text...").clicked() => {
+                ask = Some(Request::Text { id: Some(t), at: self.pointer.at });
+            }
+            Some(Item::Multitail(m)) if ui.button("Add New Tail").clicked() => {
+                let added = self
+                    .editor
+                    .edit(|s| s.multitail_arrows.get_mut(m).is_some_and(|m| m.add_tail()));
+                if !added {
+                    self.say("Multi-Tailed Arrow", "There is no room for another tail.");
+                }
+            }
+            _ => {}
+        }
+        if !chosen.is_empty() {
+            if ui.button("Delete").clicked() {
+                self.editor.edit(|s| s.delete(&chosen));
+            }
+        } else {
+            for (id, name) in
+                [("paste", "Paste"), ("select-all", "Select All"), ("copy-image", "Copy Image")]
+            {
+                if ui.button(name).clicked() {
+                    self.run(&ctx, id);
+                }
+            }
+            if ui.button("Show Everything").clicked() {
+                self.center_soon = true;
+            }
+        }
+        if let Some(request) = ask {
+            self.dialog = Dialog::from_request(self, request);
+        }
+    }
+
+    fn group_menu(&mut self, ui: &mut Ui, id: Id, ask: &mut Option<Request>) {
+        let Some(g) = self.editor.doc.sgroups.get(id) else { return };
+        let (contracted, sup) = (SGroup::is_contracted(g), g.kind == "SUP");
+        let atoms = g.atoms.iter().copied().collect();
+        if sup {
+            let name = if contracted { "Expand Abbreviation" } else { "Contract Abbreviation" };
+            if ui.button(name).clicked() {
+                self.editor.edit(|s| s.set_expanded(id, contracted));
+            }
+        } else if ui.button("Edit S-Group...").clicked() {
+            *ask = Some(Request::SGroup { id: Some(id), atoms });
+        }
+        let name = if sup { "Remove Abbreviation" } else { "Remove S-Group" };
+        if ui.button(name).clicked() {
+            self.editor.edit(|s| s.sgroups.remove(id));
+        }
+    }
+
+    // ---- toolbars ----
+
+    fn top_bar(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+            for group in TOP {
+                for (id, name, keys) in *group {
+                    let on = match *id {
+                        "undo" => self.editor.can_undo(),
+                        "redo" => self.editor.can_redo(),
+                        "copy" | "cut" => !self.editor.selection.is_empty(),
+                        _ => true,
+                    };
+                    let tip = tip(name, keys);
+                    let r = ui.add_enabled_ui(on, |ui| icon_button(ui, id, &tip, false, 28.0));
+                    if r.inner.clicked() {
+                        self.run(&ctx, id);
+                    }
+                }
+                ui.separator();
+            }
+            if icon_button(ui, "zoom-out", "Zoom Out (Ctrl+-)", false, 28.0).clicked() {
+                self.step_zoom(-1);
+            }
+            egui::ComboBox::from_id_salt("zoom")
+                .width(62.0)
+                .selected_text(format!("{:.0}%", self.zoom * 100.0))
+                .show_ui(ui, |ui| {
+                    for z in ZOOMS {
+                        if ui.selectable_label(false, format!("{:.0}%", z * 100.0)).clicked() {
+                            self.zoom_to(z, self.canvas.center());
+                        }
+                    }
+                    if ui.selectable_label(false, "Fit").clicked() {
+                        self.center_soon = true;
+                    }
+                });
+            if icon_button(ui, "zoom-in", "Zoom In (Ctrl+=)", false, 28.0).clicked() {
+                self.step_zoom(1);
+            }
+            if self.worker.is_busy() {
+                ui.spinner();
+            }
+            if self.worker.is_missing() {
+                ui.colored_label(Color32::from_rgb(170, 80, 0), "Indigo not found").on_hover_text(
+                    "Layout, SMILES, InChI, checks and calculated values need the Indigo library. \
+                     Run scripts/fetch-engine.py to get it.",
+                );
+            }
+        });
+    }
+
+    fn left_bar(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+        let mut at = 0;
+        for (n, group) in LEFT.iter().enumerate() {
+            if n > 0 {
+                ui.separator();
+            }
+            for button in *group {
+                let shown = button.iter().find(|b| b.0 == self.last_used[at]).unwrap_or(&button[0]);
+                at += 1;
+                let on = self.active == shown.0;
+                let r = icon_button(ui, shown.0, &tip(shown.1, shown.2), on, 32.0);
+                if r.clicked() {
+                    self.run(&ctx, shown.0);
+                }
+                if button.len() < 2 {
+                    continue;
+                }
+                // A corner to say there is more; the menu opens on a second or right click.
+                let c = r.rect.right_bottom() - vec2(2.0, 2.0);
+                let corner = vec![c, c - vec2(5.0, 0.0), c - vec2(0.0, 5.0)];
+                let gray = Color32::from_gray(110);
+                ui.painter().add(egui::Shape::convex_polygon(corner, gray, Stroke::NONE));
+                let toggled = r.clicked() && on || r.secondary_clicked() || r.long_touched();
+                egui::Popup::from_response(&r)
+                    .open_memory(toggled.then_some(egui::SetOpenCommand::Toggle))
+                    .align(egui::RectAlign::RIGHT_START)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+                    .show(|ui| {
+                        egui::Grid::new(button[0].0).spacing([2.0, 2.0]).show(ui, |ui| {
+                            for (i, (id, name, keys)) in button.iter().enumerate() {
+                                let on = self.active == *id;
+                                if icon_button(ui, id, &tip(name, keys), on, 32.0).clicked() {
+                                    self.run(&ctx, id);
+                                }
+                                if i % 5 == 4 {
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                    });
+            }
+        }
+    }
+
+    fn right_bar(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+        let mut picked = None;
+        let recent = self.recent.clone();
+        for (n, label) in ATOMS.iter().chain(&recent).enumerate() {
+            if n == ATOMS.len() {
+                ui.separator();
+            }
+            let e = element(label).expect("a known element");
+            let ink = canvas::color(e.color);
+            let text = egui::RichText::new(*label).size(16.0).strong().color(ink);
+            let on = self.active == format!("atom-{label}");
+            let b = egui::Button::new(text)
+                .selected(on)
+                .min_size(vec2(32.0, 32.0))
+                .frame_when_inactive(on);
+            if ui.add(b).on_hover_text(e.title).clicked() {
+                picked = Some(*label);
+            }
+        }
+        if let Some(label) = picked {
+            self.run(&ctx, &format!("atom-{label}"));
+        }
+        ui.separator();
+        for (id, name) in [("period-table", "Periodic Table"), ("extended-table", "Extended Table")]
+        {
+            if icon_button(ui, id, name, false, 32.0).clicked() {
+                self.run(&ctx, id);
+            }
+        }
+        if icon_button(ui, "any-atom", "Any atom (A)", self.active == "atom-A", 32.0).clicked() {
+            self.run(&ctx, "atom-A");
+        }
+    }
+
+    fn bottom_bar(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+            for (id, name, keys) in RINGS {
+                if icon_button(ui, id, &tip(name, keys), self.active == id, 32.0).clicked() {
+                    self.run(&ctx, id);
+                }
+            }
+        });
+    }
+
+    fn has_changes(&self) -> bool {
+        self.editor.doc != self.saved
+    }
+
+    fn closing(&mut self, ctx: &Context) {
+        if ctx.input(|i| i.viewport().close_requested()) && self.has_changes() && !self.leaving {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.leaving = true;
+        }
+        if !self.leaving {
+            return;
+        }
+        let modal = egui::Modal::new("leaving".into()).show(ctx, |ui| {
+            ui.heading("Close without saving?");
+            ui.label("The drawing has changes that are not in a file.");
+            ui.horizontal(|ui| {
+                if ui.button("Save As...").clicked() {
+                    self.leaving = false;
+                    self.dialog = Some(Dialog::save());
+                }
+                if ui.button("Close without Saving").clicked() {
+                    self.saved = self.editor.doc.clone();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                if ui.button("Cancel").clicked() {
+                    self.leaving = false;
+                }
+            });
+        });
+        if modal.should_close() {
+            self.leaving = false;
+        }
+    }
+
+    /// One frame of the whole window.
+    pub fn frame(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        while let Some((id, purpose, result)) = self.worker.poll() {
+            self.finished(id, purpose, result);
+        }
+        self.keys(&ctx);
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        if let Some(path) = dropped.first().and_then(|f| f.path.clone()) {
+            self.open_path(&path);
+        }
+
+        let bar = |ui: &Ui| {
+            egui::Frame::new().fill(ui.visuals().panel_fill).inner_margin(egui::Margin::same(5))
+        };
+        egui::Panel::top("top").frame(bar(ui)).show(ui, |ui| self.top_bar(ui));
+        egui::Panel::bottom("bottom").frame(bar(ui)).show(ui, |ui| self.bottom_bar(ui));
+        for (left, id) in [(true, "left"), (false, "right")] {
+            let panel = if left { egui::Panel::left(id) } else { egui::Panel::right(id) };
+            panel.frame(bar(ui)).resizable(false).exact_size(44.0).show(ui, |ui| {
+                let scroll = egui::ScrollArea::vertical().id_salt(id);
+                let hidden = egui::scroll_area::ScrollBarVisibility::AlwaysHidden;
+                scroll
+                    .scroll_bar_visibility(hidden)
+                    .show(ui, |ui| if left { self.left_bar(ui) } else { self.right_bar(ui) });
+            });
+        }
+        egui::CentralPanel::no_frame().show(ui, |ui| self.canvas_ui(ui));
+
+        for request in std::mem::take(&mut self.editor.requests) {
+            match request {
+                Request::Image(at) => self.place_image(at),
+                other => self.dialog = Dialog::from_request(self, other),
+            }
+        }
+        dialogs::show(self, &ctx);
+        self.closing(&ctx);
+    }
+
+    fn title(&self) -> String {
+        let name = self.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy());
+        let mark = if self.has_changes() { "*" } else { "" };
+        name.map_or("Ketcher".into(), |n| format!("{mark}{n} - Ketcher"))
+    }
+}
+
+impl eframe::App for Ketcher {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.frame(ui);
+        let title = self.title();
+        let id = egui::Id::new("title");
+        if ui.data(|d| d.get_temp::<String>(id)).as_ref() != Some(&title) {
+            ui.data_mut(|d| d.insert_temp(id, title.clone()));
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title));
+        }
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, "settings", &self.settings);
+    }
+}
+
+fn tip(name: &str, keys: &str) -> String {
+    let keys = if cfg!(target_os = "macos") { keys.replace("Ctrl", "Cmd") } else { keys.into() };
+    if keys.is_empty() { name.into() } else { format!("{name} ({keys})") }
+}
+
+pub fn icon_button(ui: &mut Ui, id: &str, name: &str, on: bool, size: f32) -> egui::Response {
+    let pad = if size > 30.0 { 5.0 } else { 3.0 };
+    let (rect, r) = ui.allocate_exact_size(vec2(size, size), Sense::click());
+    let enabled = ui.is_enabled();
+    r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, on, name));
+    if ui.is_rect_visible(rect) {
+        let look = ui.style().interact_selectable(&r, on);
+        if on || r.hovered() || r.has_focus() {
+            ui.painter().rect_filled(rect, 4.0, look.weak_bg_fill);
+        }
+        if let Some(source) = icon(id) {
+            let image = egui::Image::new(source).fit_to_exact_size(rect.shrink(pad).size());
+            let ink = if enabled { Color32::WHITE } else { Color32::from_white_alpha(80) };
+            image.tint(ink).paint_at(ui, rect.shrink(pad));
+        }
+    }
+    r.on_hover_text(name)
+}
+
+/// Ids of all buttons with icons.
+pub fn buttons() -> Vec<&'static str> {
+    let top = TOP.iter().copied().flatten();
+    let left = LEFT.iter().copied().flatten().copied().flatten();
+    top.chain(left).chain(&RINGS).map(|b| b.0).collect()
+}
+
+/// Everything a button or shortcut can do.
+pub fn commands() -> Vec<&'static str> {
+    let keys = KEYS.iter().map(|k| k.2).chain(CHARACTERS.iter().map(|c| c.1));
+    let mut out = buttons();
+    out.extend(keys.flatten().copied());
+    out.extend(["period-table", "extended-table"]);
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// Where an atom is on the screen, for tests.
+pub fn screen_of_atom(app: &Ketcher, id: Id) -> Pos2 {
+    app.to_screen(app.editor.doc.atoms.get(id).map_or(v2(0.0, 0.0), |a| a.pos))
+}

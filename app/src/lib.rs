@@ -1,0 +1,10 @@
+//! The window around [`ketcher_core::editor::Editor`].
+
+pub mod app;
+pub mod canvas;
+pub mod dialogs;
+pub mod files;
+pub mod icons;
+pub mod rich;
+pub mod settings;
+pub mod worker;

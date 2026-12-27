@@ -922,6 +922,49 @@ impl Struct {
         self.sgroups.add(group)
     }
 
+    /// Add an S-group for a selection. Data groups with a context become one
+    /// group for each atom, bond or molecule; a query component always covers
+    /// whole molecules.
+    pub fn add_sgroups(&mut self, sel: &Selection, like: &SGroup) -> Vec<Id> {
+        let atoms = self.atoms_of(sel);
+        let context = like.context.as_deref().filter(|_| like.kind == "DAT");
+        let parts = || self.components().into_iter().filter(|p| !p.is_disjoint(&atoms));
+        let sets: Vec<BTreeSet<Id>> = match context {
+            _ if like.kind == "queryComponent" => vec![parts().flatten().collect()],
+            Some("Atom") => atoms.iter().map(|a| BTreeSet::from([*a])).collect(),
+            Some("Bond") => {
+                let chosen = |id: Id, b: &Bond| {
+                    sel.contains(&Item::Bond(id))
+                        || atoms.contains(&b.begin) && atoms.contains(&b.end)
+                };
+                let bonds = self.bonds.iter().filter(|(id, b)| chosen(*id, b));
+                bonds.map(|(_, b)| BTreeSet::from([b.begin, b.end])).collect()
+            }
+            Some("Fragment") => parts().collect(),
+            Some("Group") => parts().map(|p| p.intersection(&atoms).copied().collect()).collect(),
+            _ => vec![atoms],
+        };
+        let group = |set: BTreeSet<Id>| SGroup { atoms: set.into_iter().collect(), ..like.clone() };
+        let groups = sets.into_iter().filter(|s| !s.is_empty()).map(group).collect::<Vec<_>>();
+        groups.into_iter().map(|g| self.sgroups.add(g)).collect()
+    }
+
+    /// The context a data group of this selection most likely has.
+    pub fn context_of(&self, sel: &Selection) -> &'static str {
+        let atoms = self.atoms_of(sel);
+        let parts: Vec<_> =
+            self.components().into_iter().filter(|p| !p.is_disjoint(&atoms)).collect();
+        let bonds =
+            self.bonds.values().filter(|b| atoms.contains(&b.begin) && atoms.contains(&b.end));
+        match (atoms.len(), parts.len(), bonds.count()) {
+            (0 | 1, ..) => "Atom",
+            (_, 2.., _) => "Multifragment",
+            (n, _, _) if parts[0].len() == n => "Fragment",
+            (_, _, 1) => "Bond",
+            _ => "Group",
+        }
+    }
+
     /// Whether a new S-group of these atoms would partly overlap another.
     pub fn sgroup_overlaps(&self, atoms: &BTreeSet<Id>, kind: &str) -> bool {
         kind != "DAT"

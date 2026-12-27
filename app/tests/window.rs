@@ -1,0 +1,279 @@
+//! The real window, driven with clicks and keys but without a screen.
+
+use std::time::{Duration, Instant};
+
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use ketcher::app::{Ketcher, screen_of_atom};
+use ketcher::dialogs::Dialog;
+use ketcher::worker::Purpose;
+use ketcher_core::editor::Tool;
+use ketcher_core::model::{Id, bond_type};
+
+type Window = Harness<'static, Ketcher>;
+
+fn window() -> Window {
+    let mut h = Harness::builder()
+        .with_size(vec2(1200.0, 800.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_eframe(|cc| Ketcher::new(&cc.egui_ctx, None));
+    h.run_steps(3);
+    h
+}
+
+fn button(h: &mut Window, at: Pos2, pressed: bool) {
+    let modifiers = Modifiers::NONE;
+    h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers });
+    h.step();
+}
+
+fn point(h: &mut Window, at: Pos2) {
+    h.event(Event::PointerMoved(at));
+    h.step();
+}
+
+fn click(h: &mut Window, at: Pos2) {
+    point(h, at);
+    button(h, at, true);
+    button(h, at, false);
+    h.step();
+    // Far enough apart not to be a double click.
+    h.run_steps(30);
+}
+
+fn drag(h: &mut Window, from: Pos2, to: Pos2) {
+    point(h, from);
+    button(h, from, true);
+    for i in 1..=5 {
+        point(h, from + (to - from) * (i as f32 / 5.0));
+    }
+    button(h, to, false);
+    h.step();
+}
+
+fn type_key(h: &mut Window, text: &str) {
+    h.event(Event::Text(text.into()));
+    h.step();
+}
+
+fn press_button(h: &mut Window, label: &str) {
+    h.get_by_label(label).click();
+    h.run_steps(3);
+}
+
+fn run(h: &mut Window, id: &str) {
+    let ctx = h.ctx.clone();
+    h.state_mut().run(&ctx, id);
+    h.run_steps(3);
+}
+
+/// Wait for Indigo.
+fn wait(h: &mut Window) {
+    let start = Instant::now();
+    h.step();
+    while h.state().worker.is_busy() || h.state().worker.status.is_none() {
+        assert!(start.elapsed() < Duration::from_secs(60), "Indigo takes too long");
+        std::thread::sleep(Duration::from_millis(5));
+        h.step();
+    }
+    h.run_steps(3);
+}
+
+fn atoms(h: &Window) -> Vec<Id> {
+    h.state().editor.doc.atoms.ids().collect()
+}
+fn at(h: &Window, atom: Id) -> Pos2 {
+    screen_of_atom(h.state(), atom)
+}
+fn middle() -> Pos2 {
+    Pos2::new(600.0, 400.0)
+}
+
+#[test]
+fn menus_hold_the_other_tools() {
+    let mut h = window();
+    press_button(&mut h, "Single Bond (1)");
+    assert!(h.query_by_label("Double Bond (2)").is_none());
+    // Pressing the button of the tool in hand opens its menu.
+    press_button(&mut h, "Single Bond (1)");
+    press_button(&mut h, "Double Bond (2)");
+    assert_eq!(h.state().active, "bond-double");
+    click(&mut h, middle());
+    let kinds: Vec<u8> = h.state().editor.doc.bonds.values().map(|b| b.kind).collect();
+    assert_eq!(kinds, [bond_type::DOUBLE]);
+}
+
+#[test]
+fn bonds_atoms_undo_and_redo() {
+    let mut h = window();
+    press_button(&mut h, "Single Bond (1)");
+    click(&mut h, middle());
+    assert_eq!(atoms(&h).len(), 2);
+    let end = at(&h, atoms(&h)[1]);
+    click(&mut h, end);
+    assert_eq!(atoms(&h).len(), 3);
+    // A letter over an atom changes that atom and leaves the tool.
+    point(&mut h, end);
+    type_key(&mut h, "n");
+    let doc = &h.state().editor.doc;
+    assert_eq!(doc.atoms.values().filter(|a| a.label == "N").count(), 1);
+    assert!(matches!(h.state().editor.tool, Tool::Bond { .. }));
+    // Anywhere else it takes up the tool.
+    point(&mut h, middle() + vec2(250.0, 200.0));
+    type_key(&mut h, "o");
+    assert_eq!(h.state().active, "atom-O");
+    for _ in 0..3 {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        h.step();
+    }
+    assert_eq!(atoms(&h).len(), 0);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    h.step();
+    assert_eq!(atoms(&h).len(), 2);
+}
+
+#[test]
+fn keys_go_through_bonds_in_turn() {
+    let mut h = window();
+    press_button(&mut h, "Single Bond (1)");
+    click(&mut h, middle());
+    let ids = atoms(&h);
+    let bond = at(&h, ids[0]) + (at(&h, ids[1]) - at(&h, ids[0])) * 0.5;
+    point(&mut h, bond);
+    let kind = |h: &Window| h.state().editor.doc.bonds.values().next().unwrap().kind;
+    type_key(&mut h, "2");
+    assert_eq!(kind(&h), bond_type::DOUBLE);
+    point(&mut h, bond);
+    type_key(&mut h, "3");
+    assert_eq!(kind(&h), bond_type::TRIPLE);
+}
+
+#[test]
+fn moves_and_erases_a_selection() {
+    let mut h = window();
+    press_button(&mut h, "Cyclohexane (T)");
+    click(&mut h, middle());
+    let first = atoms(&h)[0];
+    let before = h.state().editor.doc.pos(first);
+    press_button(&mut h, "Rectangle Selection (Esc)");
+    drag(&mut h, middle() - vec2(150.0, 150.0), middle() + vec2(150.0, 150.0));
+    assert_eq!(h.state().editor.selection.len(), 12);
+    let from = at(&h, first);
+    drag(&mut h, from, from + vec2(80.0, 0.0));
+    let moved = h.state().editor.doc.pos(first) - before;
+    assert!((moved.x - 2.0).abs() < 1e-3 && moved.y.abs() < 1e-3, "{moved:?}");
+    h.key_press(Key::Delete);
+    h.step();
+    assert!(h.state().editor.doc.is_empty());
+}
+
+#[test]
+fn copies_and_pastes() {
+    let mut h = window();
+    run(&mut h, "template-3");
+    click(&mut h, middle());
+    run(&mut h, "select-all");
+    h.event(Event::Copy);
+    h.step();
+    let copied = h.output().platform_output.commands.iter().find_map(|c| match c {
+        egui::OutputCommand::CopyText(t) => Some(t.clone()),
+        _ => None,
+    });
+    let text = copied.expect("text on the clipboard");
+    assert!(text.contains("V2000"));
+    h.event(Event::Paste(text));
+    h.step();
+    click(&mut h, middle() + vec2(200.0, 100.0));
+    assert_eq!(atoms(&h).len(), 10);
+    assert!(matches!(h.state().editor.tool, Tool::Select(_)), "back to selecting after a paste");
+}
+
+#[test]
+fn double_click_edits_an_atom() {
+    let mut h = window();
+    run(&mut h, "atom-C");
+    click(&mut h, middle());
+    run(&mut h, "select-rectangle");
+    let p = at(&h, atoms(&h)[0]);
+    point(&mut h, p);
+    for pressed in [true, false, true, false] {
+        button(&mut h, p, pressed);
+    }
+    h.run_steps(2);
+    assert!(matches!(h.state().dialog, Some(Dialog::Atom(_))));
+    h.get_by_label("Charge").click();
+    h.run_steps(2);
+    type_key(&mut h, "2+");
+    h.run_steps(2);
+    press_button(&mut h, "Apply");
+    assert!(h.state().dialog.is_none());
+    assert_eq!(h.state().editor.doc.atoms.values().next().unwrap().charge, 2);
+}
+
+#[test]
+fn every_button_has_an_icon() {
+    for id in ketcher::app::buttons() {
+        assert!(ketcher::icons::icon(id).is_some(), "no icon for {id}");
+    }
+}
+
+/// Every command, and every window that opens, on an empty and a full canvas.
+#[test]
+fn every_command_runs() {
+    let ids = ketcher::app::commands();
+    assert!(ids.len() > 80);
+    for drawn in [false, true] {
+        let mut h = window();
+        for id in &ids {
+            // These open a window of the system.
+            if *id == "copy-image" {
+                continue;
+            }
+            if drawn && h.state().editor.doc.is_empty() {
+                h.state_mut().dialog = None;
+                run(&mut h, "template-0");
+                click(&mut h, middle());
+            }
+            run(&mut h, id);
+            h.run_steps(3);
+            h.state_mut().dialog = None;
+            h.step();
+        }
+        wait(&mut h);
+    }
+}
+
+#[test]
+fn opens_smiles_and_calculates() {
+    let mut h = window();
+    wait(&mut h);
+    if h.state().worker.is_missing() {
+        assert!(std::env::var_os("CI").is_none(), "Indigo must be there in CI");
+        return;
+    }
+    h.state_mut().read(b"N[C@@H](C)C(=O)O", Purpose::Open);
+    wait(&mut h);
+    assert_eq!(atoms(&h).len(), 6);
+    run(&mut h, "analyse");
+    wait(&mut h);
+    match &h.state().dialog {
+        Some(Dialog::Values { values: Some(v), .. }) => assert_eq!(v.formula, "C3 H7 N O2"),
+        _ => panic!("no values"),
+    }
+    h.state_mut().dialog = None;
+    run(&mut h, "cip");
+    wait(&mut h);
+    let cip: Vec<_> = h.state().editor.doc.atoms.values().filter_map(|a| a.cip.clone()).collect();
+    assert_eq!(cip, ["S"]);
+    run(&mut h, "check");
+    wait(&mut h);
+    assert!(matches!(&h.state().dialog, Some(Dialog::Check { results: Some(_), .. })));
+    h.state_mut().dialog = None;
+    run(&mut h, "save");
+    wait(&mut h);
+    match &h.state().dialog {
+        Some(Dialog::Save(f)) => assert!(matches!(&f.text, Some(Ok(t)) if t.contains("V2000"))),
+        _ => panic!("no save window"),
+    }
+}
