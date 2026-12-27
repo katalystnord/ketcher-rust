@@ -88,6 +88,8 @@ icons! {
     "help"
     "hand"
     "layout"
+    "macromolecules-mode"
+    "molecules-mode"
     "open"
     "paste"
     "period-table"

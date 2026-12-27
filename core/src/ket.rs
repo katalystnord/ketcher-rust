@@ -1,8 +1,9 @@
 //! KET, the native file format of Ketcher.
 //!
-//! Molecules, reactions, text, shapes and images become part of the [`Struct`].
-//! Everything else in a file (monomers, their templates and connections) is kept
-//! as it was read and written back, so opening and saving a file loses nothing.
+//! Molecules, reactions, text, shapes, images and monomers become part of the
+//! [`Struct`]. Everything else in a file (templates of monomers, connections of
+//! molecules) is kept as it was read and written back, so opening and saving a
+//! file loses nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -12,6 +13,7 @@ use serde_json::{Map, Value, json};
 use crate::elements::element;
 use crate::geom::{Rect, Vec2, v2};
 use crate::model::*;
+use crate::monomers::{Link, LinkEnd, Monomer};
 
 #[derive(Debug)]
 pub struct KetError(String);
@@ -45,6 +47,8 @@ pub fn read(text: &str) -> Result<Struct, KetError> {
     let mut places: BTreeMap<String, Vec<Option<Id>>> = BTreeMap::new();
     // Attachment groups of haptic bonds, by molecule key and group.
     let mut groups: Groups = BTreeMap::new();
+    // Monomer ids by their keys.
+    let mut monomers: BTreeMap<String, Id> = BTreeMap::new();
     let mut used = BTreeSet::from(["root", "header", "ket_version"]);
     for node in nodes {
         let key = node.get("$ref").and_then(Value::as_str);
@@ -90,6 +94,9 @@ pub fn read(text: &str) -> Result<Struct, KetError> {
             Some("multi-tailed-arrow") => read_multitail(def).map(|a| {
                 s.multitail_arrows.add(a);
             }),
+            Some("monomer" | "ambiguousMonomer") => read_monomer(def).map(|m| {
+                monomers.insert(key.unwrap_or_default().into(), s.monomers.add(m));
+            }),
             _ => None,
         };
         if known.is_some() {
@@ -103,14 +110,28 @@ pub fn read(text: &str) -> Result<Struct, KetError> {
             ("nodes", _) => {}
             ("templates", Value::Array(a)) => s.unknown.templates = a.clone(),
             ("connections", Value::Array(a)) => {
-                s.unknown.connections = a
-                    .iter()
-                    .map(|c| Connection {
-                        value: c.clone(),
-                        ends: ["endpoint1", "endpoint2"]
-                            .map(|e| endpoint_atoms(c.get(e), &places, &groups)),
-                    })
-                    .collect();
+                for c in a {
+                    let ends = ["endpoint1", "endpoint2"].map(|e| c.get(e));
+                    let atoms = ends.map(|e| endpoint_atoms(e, &places, &groups));
+                    let monomer = ends.map(|e| {
+                        let e = e?;
+                        let id = *monomers.get(e.get("monomerId")?.as_str()?)?;
+                        Some(LinkEnd::Monomer(
+                            id,
+                            string(e.get("attachmentPointId")).unwrap_or_default(),
+                        ))
+                    });
+                    let value = c.clone();
+                    if monomer.iter().all(Option::is_none) {
+                        s.unknown.connections.push(Connection { value, ends: atoms });
+                        continue;
+                    }
+                    let [a, b] = atoms.map(|a| (!a.is_empty()).then_some(LinkEnd::Atoms(a)));
+                    let [m, n] = monomer;
+                    if let (Some(a), Some(b)) = (m.or(a), n.or(b)) {
+                        s.links.add(Link { ends: [a, b], value });
+                    }
+                }
             }
             _ => s.unknown.root.push((k.clone(), v.clone())),
         }
@@ -123,6 +144,14 @@ pub fn read(text: &str) -> Result<Struct, KetError> {
             .collect();
     }
     Ok(s)
+}
+
+fn read_monomer(v: &Value) -> Option<Monomer> {
+    let mut value = v.as_object()?.clone();
+    let text = |key: &str| string(v.get(key)).unwrap_or_default();
+    let (template, alias, pos) = (text("templateId"), text("alias"), point(v.get("position"))?);
+    ["id", "templateId", "alias", "position"].iter().for_each(|k| drop(value.remove(*k)));
+    Some(Monomer { template, alias, pos, value })
 }
 
 type Groups = BTreeMap<(String, String), Vec<Id>>;
@@ -606,17 +635,45 @@ pub fn write(s: &Struct) -> String {
             "zOrder": 0,
         }}));
     }
+    let mut keys: BTreeMap<Id, String> = BTreeMap::new();
+    let mut number = 0;
+    for (id, m) in s.monomers.iter() {
+        while taken.contains(format!("monomer{number}").as_str()) {
+            number += 1;
+        }
+        let key = format!("monomer{number}");
+        let mut value = m.value.clone();
+        value.insert("id".into(), number.to_string().into());
+        value.insert("templateId".into(), m.template.as_str().into());
+        value.insert("alias".into(), m.alias.as_str().into());
+        value.insert("position".into(), xy(m.pos));
+        number += 1;
+        nodes.push(json!({"$ref": key}));
+        defs.push((key.clone(), Value::Object(value)));
+        keys.insert(id, key);
+    }
     nodes.extend(s.unknown.nodes.iter().cloned());
 
     let mut root = Obj::default();
     root.set("nodes", nodes);
-    if !s.unknown.connections.is_empty() {
-        let list: Vec<Value> = s
-            .unknown
-            .connections
-            .iter()
-            .filter_map(|c| connection(c, &places, &mut defs))
-            .collect();
+    if !s.unknown.connections.is_empty() || !s.links.is_empty() {
+        let own = s.unknown.connections.iter();
+        let mut list: Vec<Value> = own.filter_map(|c| connection(c, &places, &mut defs)).collect();
+        for l in s.links.values() {
+            let atoms = l.ends.each_ref().map(|e| match e {
+                LinkEnd::Monomer(..) => Vec::new(),
+                LinkEnd::Atoms(a) => a.clone(),
+            });
+            let mut value = l.value.clone();
+            for (key, end) in ["endpoint1", "endpoint2"].iter().zip(&l.ends) {
+                let LinkEnd::Monomer(id, point) = end else { continue };
+                value[key]["monomerId"] = keys.get(id).map_or("", String::as_str).into();
+                if !point.is_empty() {
+                    value[key]["attachmentPointId"] = point.as_str().into();
+                }
+            }
+            list.extend(connection(&Connection { value, ends: atoms }, &places, &mut defs));
+        }
         root.set("connections", list);
     }
     if !s.unknown.templates.is_empty() {

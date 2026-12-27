@@ -9,7 +9,8 @@ This product is a port of Ketcher (https://github.com/epam/ketcher).
   Licensed under the Apache License, Version 2.0.
 
 The template libraries in core/data (library.sdf, fg.sdf,
-salts-and-solvents.sdf) are copied from Ketcher. rings.sdf and
+salts-and-solvents.sdf) and the monomer library (monomers.ket) are copied from
+Ketcher. rings.sdf and
 core/src/elements.rs are generated from Ketcher's sources by
 tools/gen_tables.py, and core/src/generics.rs is taken from its generics.ts.
 The icons in app/assets/icons are Ketcher's.

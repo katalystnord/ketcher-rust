@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use crate::elements::{by_number, element};
 use crate::geom::{Rect, Vec2, v2};
+use crate::monomers::{Link, LinkEnd, Monomer, REACH};
 
 pub type Id = u32;
 
@@ -415,8 +416,8 @@ pub struct Image {
     pub data: String,
 }
 
-/// Something read from a KET file that this program does not edit (monomers,
-/// monomer templates, connections). It is written back unchanged.
+/// Something read from a KET file that this program does not edit (templates of
+/// monomers, connections of molecules). It is written back unchanged.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Unknown {
     /// Root nodes, either inline or a `$ref` into `defs`.
@@ -456,6 +457,9 @@ pub struct Struct {
     pub shapes: Pool<Shape>,
     pub texts: Pool<Text>,
     pub images: Pool<Image>,
+    pub monomers: Pool<Monomer>,
+    /// Bonds of monomers.
+    pub links: Pool<Link>,
     pub notes: Vec<MoleculeNote>,
     pub unknown: Unknown,
 }
@@ -469,6 +473,7 @@ impl Struct {
             && self.shapes.is_empty()
             && self.texts.is_empty()
             && self.images.is_empty()
+            && self.monomers.is_empty()
             && self.unknown.nodes.is_empty()
     }
 
@@ -585,6 +590,8 @@ impl Struct {
             points.extend(m.spine);
             points.extend(&m.tails);
         }
+        let r = v2(REACH, REACH);
+        points.extend(self.monomers.values().flat_map(|m| [m.pos - r, m.pos + r]));
         Rect::of_points(points)
     }
 
@@ -607,6 +614,7 @@ impl Struct {
         self.pluses.values_mut().for_each(|p| *p = f(*p));
         self.shapes.values_mut().for_each(|s| s.pos = s.pos.map(&f));
         self.texts.values_mut().for_each(|t| t.pos = f(t.pos));
+        self.monomers.values_mut().for_each(|m| m.pos = f(m.pos));
         self.images.values_mut().for_each(|i| i.rect = Rect::new(f(i.rect.min), f(i.rect.max)));
         for m in self.multitail_arrows.values_mut() {
             m.head = f(m.head);
@@ -671,6 +679,22 @@ impl Struct {
         self.shapes.extend_from(&other.shapes);
         self.texts.extend_from(&other.texts);
         self.images.extend_from(&other.images);
+        let monomers: BTreeMap<Id, Id> =
+            other.monomers.iter().map(|(id, m)| (id, self.monomers.add(m.clone()))).collect();
+        for l in other.links.values() {
+            let end = |e: &LinkEnd| match e {
+                LinkEnd::Monomer(id, p) => {
+                    monomers.get(id).map(|id| LinkEnd::Monomer(*id, p.clone()))
+                }
+                LinkEnd::Atoms(a) => {
+                    let new: Vec<Id> = a.iter().filter_map(to).collect();
+                    (new.len() == a.len()).then_some(LinkEnd::Atoms(new))
+                }
+            };
+            if let (Some(a), Some(b)) = (end(&l.ends[0]), end(&l.ends[1])) {
+                self.links.add(Link { ends: [a, b], value: l.value.clone() });
+            }
+        }
         let u = &other.unknown;
         self.unknown.nodes.extend(u.nodes.iter().cloned());
         self.unknown.root.extend(u.root.iter().cloned());

@@ -17,6 +17,7 @@ use ketcher_indigo::{Action, Format, Input};
 use crate::canvas::{self, Highlights, Pictures, View};
 use crate::dialogs::{self, Answer, Dialog, Libraries, SaveForm, TemplateForm};
 use crate::files::{self, Read, Save};
+use crate::macromolecules::Panel;
 use crate::settings::{self, Settings};
 use crate::theme::{self, icon_button};
 use crate::worker::{Output, Purpose, Worker};
@@ -195,6 +196,12 @@ const LEFT: &[&[&[Button]]] = &[
     ],
 ];
 
+/// The same for macromolecules mode.
+const LEFT_MACRO: &[&[&[Button]]] =
+    &[LEFT[0], &[&[("bond-single", "Single Bond", "1"), ("bond-hydrogen", "Hydrogen Bond", "")]]];
+/// Group of the top bar that is only for small molecules.
+const CHEMISTRY: usize = 3;
+
 const ATOMS: [&str; 10] = ["H", "C", "N", "O", "S", "P", "F", "Cl", "Br", "I"];
 const RINGS: [Button; 9] = [
     ("template-0", "Benzene", "T"),
@@ -314,6 +321,8 @@ pub struct Ketcher {
     canvas: Rect,
     /// Tool last used from each button with several.
     last_used: Vec<&'static str>,
+    pub is_macro: bool,
+    pub panel: Panel,
     recent: Vec<&'static str>,
     rings: Vec<Rc<ketcher_core::edit::Template>>,
     /// Transformation being calculated, and the document it is for.
@@ -321,7 +330,7 @@ pub struct Ketcher {
     preview: u64,
     pointer: Pointer,
     context: Option<Item>,
-    center_soon: bool,
+    pub(crate) center_soon: bool,
     path: Option<PathBuf>,
     saved: Struct,
     pub leaving: bool,
@@ -351,6 +360,14 @@ fn picture_format(vector: bool) -> &'static str {
     }
 }
 
+/// Whether a shortcut's command makes sense for monomers.
+fn in_macro_mode(id: &str) -> bool {
+    let known = LEFT_MACRO.iter().flat_map(|g| g.iter()).flat_map(|b| b.iter());
+    let top = TOP.iter().enumerate().filter(|(i, _)| *i != CHEMISTRY).flat_map(|(_, g)| *g);
+    let other = ["delete", "select-all", "deselect", "zoom-in", "zoom-out", "zoom-reset"];
+    known.chain(top).chain(&COPIES).any(|b| b.0 == id) || other.contains(&id)
+}
+
 impl Ketcher {
     pub fn new(ctx: &Context, storage: Option<&dyn eframe::Storage>) -> Ketcher {
         canvas::install_fonts(ctx);
@@ -375,7 +392,14 @@ impl Ketcher {
             zoom: 1.0,
             offset: vec2(0.0, 0.0),
             canvas: Rect::NOTHING,
-            last_used: LEFT.iter().flat_map(|g| g.iter()).map(|b| b[0].0).collect(),
+            last_used: LEFT
+                .iter()
+                .chain(LEFT_MACRO)
+                .flat_map(|g| g.iter())
+                .map(|b| b[0].0)
+                .collect(),
+            is_macro: false,
+            panel: Panel::default(),
             recent: Vec::new(),
             rings: library::read(library::RINGS),
             pending: None,
@@ -429,6 +453,11 @@ impl Ketcher {
     fn tool(&self, id: &str) -> Option<Tool> {
         use bond_type as b;
         let bond = |kind, stereo| Some(Tool::Bond { kind, stereo });
+        match id {
+            "bond-single" if self.is_macro => return Some(Tool::Link { hydrogen: false }),
+            "bond-hydrogen" if self.is_macro => return Some(Tool::Link { hydrogen: true }),
+            _ => {}
+        }
         if let Some(label) = id.strip_prefix("atom-") {
             return Some(Tool::Atom(Box::new(Atom::new(label, Vec2::default()))));
         }
@@ -487,7 +516,7 @@ impl Ketcher {
             if !keeps {
                 self.active = id.into();
             }
-            for (at, button) in LEFT.iter().flat_map(|g| g.iter()).enumerate() {
+            for (at, button) in LEFT.iter().chain(LEFT_MACRO).flat_map(|g| g.iter()).enumerate() {
                 if let Some(b) = button.iter().find(|b| b.0 == id) {
                     self.last_used[at] = b.0;
                 }
@@ -499,7 +528,7 @@ impl Ketcher {
                 self.editor.edit(|s| *s = Struct::default());
                 self.path = None;
             }
-            "open" => self.dialog = Some(Dialog::Open { text: String::new() }),
+            "open" => self.dialog = Some(Dialog::Open { text: String::new(), kind: 0 }),
             "save" => self.dialog = Some(Dialog::save()),
             "copy" => self.copy(ctx, false),
             "cut" => self.copy(ctx, true),
@@ -584,6 +613,9 @@ impl Ketcher {
     /// A shortcut acts on what is under the pointer if it can, and otherwise
     /// takes up the tool; pressed again it goes to the next in turn.
     fn shortcut(&mut self, ctx: &Context, ids: &[&str]) {
+        if self.is_macro && !ids.iter().any(|id| in_macro_mode(id)) {
+            return;
+        }
         let at = ids.iter().position(|i| *i == self.active).map_or(0, |i| (i + 1) % ids.len());
         let selected = !self.editor.selection.is_empty();
         if !selected
@@ -767,6 +799,12 @@ impl Ketcher {
         }
     }
 
+    /// Read text whose format cannot be told from what it looks like.
+    pub fn read_as(&mut self, text: String, input: Input, purpose: Purpose) {
+        let set = self.settings.engine();
+        self.worker.run(purpose, move |e| e.open(&text, input, false, &set).map(Output::Text));
+    }
+
     fn arrived(&mut self, s: Struct, purpose: &Purpose) {
         if *purpose == Purpose::Insert {
             return self.insert(s);
@@ -791,7 +829,7 @@ impl Ketcher {
     pub fn open_file_dialog(&mut self) {
         let all = [
             "ket", "mol", "rxn", "sdf", "rdf", "smi", "smiles", "cxsmi", "smarts", "inchi", "cml",
-            "cdxml", "cdx", "txt",
+            "cdxml", "cdx", "fasta", "fas", "fa", "helm", "idt", "seq", "biln", "txt",
         ];
         let picked = rfd::FileDialog::new()
             .add_filter("Structures", &all)
@@ -1382,6 +1420,9 @@ impl Ketcher {
         let (right, left) = TOP.split_last().expect("groups");
         ui.horizontal(|ui| {
             for (i, group) in left.iter().enumerate() {
+                if self.is_macro && i == CHEMISTRY {
+                    continue;
+                }
                 if i > 0 {
                     divide(ui);
                 }
@@ -1398,6 +1439,7 @@ impl Ketcher {
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| self.top_group(ui, right),
                 );
+                self.mode_menu(ui);
                 if self.worker.is_missing() {
                     let orange = Color32::from_rgb(170, 80, 0);
                     ui.colored_label(orange, "No Indigo").on_hover_text(
@@ -1492,8 +1534,12 @@ impl Ketcher {
 
     fn left_bar(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing = vec2(4.0, 6.0);
-        let mut at = 0;
-        for group in LEFT {
+        let (groups, mut at) = if self.is_macro {
+            (LEFT_MACRO, LEFT.iter().map(|g| g.len()).sum())
+        } else {
+            (LEFT, 0)
+        };
+        for group in groups {
             theme::group(egui::Margin::same(4)).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 for button in *group {
@@ -1588,14 +1634,16 @@ impl Ketcher {
     fn bottom_bar(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
-            theme::group(egui::Margin::same(4)).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                for (id, name, keys) in RINGS {
-                    if icon_button(ui, id, &tip(name, keys), self.active == id).clicked() {
-                        self.run(&ctx, id);
+            if !self.is_macro {
+                theme::group(egui::Margin::same(4)).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    for (id, name, keys) in RINGS {
+                        if icon_button(ui, id, &tip(name, keys), self.active == id).clicked() {
+                            self.run(&ctx, id);
+                        }
                     }
-                }
-            });
+                });
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(8.0);
                 self.copy_format(ui);
@@ -1659,7 +1707,16 @@ impl Ketcher {
         });
         let bottom = egui::Panel::bottom("bottom").show_separator_line(false);
         bottom.frame(bar(6, 6, 0, 6)).show(ui, |ui| self.bottom_bar(ui));
+        if self.is_macro {
+            self.chosen_monomer_is_stale();
+            let panel = egui::Panel::right("library").show_separator_line(false);
+            let panel = panel.resizable(false).exact_size(self.library_width() + 12.0);
+            panel.frame(bar(0, 12, 6, 0)).show(ui, |ui| self.library_panel(ui));
+        }
         for (left, id) in [(true, "left"), (false, "right")] {
+            if self.is_macro && !left {
+                continue;
+            }
             let panel = if left { egui::Panel::left(id) } else { egui::Panel::right(id) };
             let panel = panel.show_separator_line(false).resizable(false).exact_size(58.0);
             panel.frame(bar(0, 0, 0, 0)).show(ui, |ui| {

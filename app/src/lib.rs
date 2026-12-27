@@ -5,6 +5,7 @@ pub mod canvas;
 pub mod dialogs;
 pub mod files;
 pub mod icons;
+pub mod macromolecules;
 pub mod rich;
 pub mod settings;
 pub mod theme;

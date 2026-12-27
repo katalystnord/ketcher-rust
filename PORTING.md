@@ -21,7 +21,10 @@ Compared with Ketcher 3.23.0-rc.1.
 | Settings, ACS preset | done; saving settings to a file is missing |
 | Fragment selection | missing |
 | Haptic bonds | missing; kept in KET files, not shown |
-| Macromolecules mode, Create Monomer | missing; monomers in KET files are kept, not shown |
+| Macromolecules: monomer library, drawing, placing, bonds, selecting, moving, copying | done |
+| HELM, sequences, FASTA, IDT, AxoLabs, BILN | through Indigo |
+| Macromolecules: snake and sequence layouts, typing sequences, RNA builder, antisense strands, properties | missing |
+| Create Monomer, expanding monomers to atoms | missing |
 | 3D viewer | works: turn, zoom, lines, balls and sticks, licorice; Apply keeps the new shape |
 | Structure recognition from images | missing |
 | Languages other than English | missing |

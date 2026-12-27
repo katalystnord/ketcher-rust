@@ -353,6 +353,20 @@ impl Highlights<'_> {
                     }
                 }
                 Item::Decoration => {}
+                Item::Monomer(id) => {
+                    if let Some(m) = self.doc.monomers.get(id) {
+                        let r = 21.0 / 40.0 * self.options.scale as f32 * view.scale;
+                        painter.circle(view.pos(m.pos * self.options.scale), r, fill, line);
+                    }
+                }
+                Item::Link(id) => {
+                    let mark = self.scene.marks.iter().find(|m| m.item == Item::Link(id));
+                    if let Some(Form::Path(segs, _)) = mark.map(|m| &m.form)
+                        && let [Seg::Move(a), Seg::Line(b)] = segs[..]
+                    {
+                        plate(view.pos(a), view.pos(b), 0.3 * r);
+                    }
+                }
                 other => {
                     let Some(b) = self.doc.selection_bounds(&Selection::from([other])) else {
                         continue;

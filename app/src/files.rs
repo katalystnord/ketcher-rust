@@ -60,6 +60,29 @@ pub fn read(bytes: &[u8]) -> Read {
             Err(_) => engine(false),
         };
     }
+    let helm = ["PEPTIDE", "RNA", "CHEM", "BLOB"].iter().any(|p| {
+        let rest =
+            trimmed.strip_prefix(p).map(|r| r.trim_start_matches(|c: char| c.is_ascii_digit()));
+        rest.is_some_and(|r| r.starts_with('{'))
+    });
+    if helm {
+        return Read::Engine { text: trimmed.into(), input: Input::Helm, layout: false };
+    }
+    if trimmed.starts_with('>') {
+        // Nearly only the letters of plain bases means it is not a peptide.
+        let lines = trimmed.lines().filter(|l| !l.starts_with('>'));
+        let text: String = lines.flat_map(str::chars).filter(char::is_ascii_alphabetic).collect();
+        let text = text.to_ascii_uppercase();
+        let bases = text.chars().filter(|c| "ACGTUN".contains(*c)).count();
+        let kind = if bases * 10 < text.len() * 9 {
+            "PEPTIDE"
+        } else if text.contains('U') {
+            "RNA"
+        } else {
+            "DNA"
+        };
+        return Read::Engine { text: trimmed.into(), input: Input::Fasta(kind), layout: false };
+    }
     if trimmed.starts_with('<') || trimmed.starts_with("VmpDRDAxMDA") {
         return engine(false);
     }
@@ -95,6 +118,23 @@ pub enum Save {
     Png,
 }
 
+/// Formats to choose from when opening text.
+pub const OPENS: [(&str, Option<Input>); 13] = [
+    ("Detect automatically", None),
+    ("HELM", Some(Input::Helm)),
+    ("Peptide, 1-letter codes", Some(Input::Sequence("PEPTIDE"))),
+    ("Peptide, 3-letter codes", Some(Input::Sequence("PEPTIDE-3-LETTER"))),
+    ("RNA sequence", Some(Input::Sequence("RNA"))),
+    ("DNA sequence", Some(Input::Sequence("DNA"))),
+    ("FASTA of peptides", Some(Input::Fasta("PEPTIDE"))),
+    ("FASTA of RNA", Some(Input::Fasta("RNA"))),
+    ("FASTA of DNA", Some(Input::Fasta("DNA"))),
+    ("IDT", Some(Input::Idt)),
+    ("AxoLabs", Some(Input::AxoLabs)),
+    ("BILN", Some(Input::Biln)),
+    ("SMARTS", Some(Input::Smarts)),
+];
+
 /// Name, file ending and how, in the order of the Save dialog.
 pub const SAVES: &[(&str, &str, Save)] = &[
     ("Ket Format", "ket", Save::Ket),
@@ -114,6 +154,13 @@ pub const SAVES: &[(&str, &str, Save)] = &[
     ("InChIKey", "inchikey", Save::Engine(Format::InChIKey)),
     ("CDXML", "cdxml", Save::Engine(Format::Cdxml)),
     ("CDX", "cdx", Save::Engine(Format::CdxBase64)),
+    ("HELM", "helm", Save::Engine(Format::Helm)),
+    ("Sequence (1-letter code)", "seq", Save::Engine(Format::Sequence)),
+    ("Sequence (3-letter code)", "seq", Save::Engine(Format::Sequence3Letter)),
+    ("FASTA", "fasta", Save::Engine(Format::Fasta)),
+    ("IDT", "idt", Save::Engine(Format::Idt)),
+    ("AxoLabs", "axolabs", Save::Engine(Format::AxoLabs)),
+    ("BILN", "biln", Save::Engine(Format::Biln)),
     ("SVG Document", "svg", Save::Svg),
     ("PNG Image", "png", Save::Png),
 ];
@@ -129,6 +176,9 @@ pub fn ending(index: usize, reaction: bool) -> &'static str {
 
 /// Write a molfile, or a reaction if there is an arrow. `None` when it takes Indigo.
 pub fn write_mol(s: &Struct) -> Option<String> {
+    if !s.monomers.is_empty() {
+        return None;
+    }
     if s.is_reaction() { mol::write_rxn(s) } else { mol::write(s) }.ok()
 }
 

@@ -5,8 +5,9 @@ editor by EPAM Systems, to Rust and [egui](https://github.com/emilk/egui). It
 is one native program: no browser, no server.
 
 **This is early work.** Drawing and editing small molecules and reactions
-works, with Ketcher's tools, shortcuts, dialogs and templates. Large molecules
-(peptides, RNA, DNA) does not exist yet.
+works, with Ketcher's tools, shortcuts, dialogs and templates. Peptides, RNA
+and DNA can be built from Ketcher's monomer library in the Macromolecules mode,
+which is still missing a good part of its tools.
 [PORTING.md](PORTING.md) lists what is there and what is missing.
 
 ## Running it

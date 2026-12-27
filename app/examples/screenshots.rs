@@ -31,8 +31,16 @@ fn main() {
         "zoom",
         "3d",
         "copy",
+        "macro",
+        "macro-rna",
+        "macro-chem",
     ];
+    // Only some of them, if asked.
+    let only = std::env::var("VIEWS").unwrap_or_default();
     for view in views {
+        if !only.is_empty() && !only.split(',').any(|v| v == view) {
+            continue;
+        }
         let mut h = Harness::builder()
             .with_size(vec2(1200.0, 800.0))
             .with_step_dt(1.0 / 60.0)
@@ -91,7 +99,7 @@ fn main() {
             }
             "open" => {
                 let text = "CCO".into();
-                h.state_mut().dialog = Some(ketcher::dialogs::Dialog::Open { text });
+                h.state_mut().dialog = Some(ketcher::dialogs::Dialog::Open { text, kind: 0 });
             }
             "menu" => {
                 h.get_by_label("Single Bond (1)").click();
@@ -119,6 +127,20 @@ fn main() {
             }
             "copy" => h.get_by_label("Ways to copy").click(),
             "zoom" => h.get_by_label("Zoom").click(),
+            "macro" | "macro-rna" | "macro-chem" => {
+                h.state_mut().run(&ctx, "clear");
+                let text = b"PEPTIDE1{A.C.D.E.F.G.[dA].K}$$$$V2.0";
+                h.state_mut().read(text, ketcher::worker::Purpose::Open);
+                h.state_mut().set_macro(&ctx, true);
+                h.state_mut().panel.tab = ["macro", "macro-rna", "macro-chem"]
+                    .iter()
+                    .position(|v| *v == view)
+                    .map_or(1, |i| i + 1);
+                settle(&mut h);
+                if view == "macro" {
+                    h.state_mut().run(&ctx, "select-all");
+                }
+            }
             "leaving" => h.state_mut().leaving = true,
             "template-lib" => {
                 h.state_mut().run(&ctx, view);

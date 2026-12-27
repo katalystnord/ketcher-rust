@@ -6,6 +6,7 @@ use std::f64::consts::{PI, TAU};
 
 use crate::geom::{Rect, Vec2, v2};
 use crate::model::*;
+use crate::monomers::{Link, LinkEnd};
 use crate::scene::Item;
 use crate::topology::{Topology, ValenceMode};
 
@@ -665,6 +666,8 @@ impl Struct {
         out.extend(self.shapes.ids().map(Item::Shape));
         out.extend(self.texts.ids().map(Item::Text));
         out.extend(self.images.ids().map(Item::Image));
+        out.extend(self.monomers.ids().map(Item::Monomer));
+        out.extend(self.links.ids().map(Item::Link));
         out
     }
 
@@ -735,6 +738,8 @@ impl Struct {
                 Item::Shape(i) => drop(self.shapes.remove(*i)),
                 Item::Text(i) => drop(self.texts.remove(*i)),
                 Item::Image(i) => drop(self.images.remove(*i)),
+                Item::Monomer(i) => drop(self.monomers.remove(*i)),
+                Item::Link(i) => drop(self.links.remove(*i)),
                 Item::Atom(_) | Item::Decoration => {}
             }
         }
@@ -746,6 +751,13 @@ impl Struct {
             keep
         });
         atoms.iter().for_each(|a| drop(self.atoms.remove(*a)));
+        let monomers = &self.monomers;
+        self.links.retain(|_, l| {
+            l.ends.iter().all(|e| match e {
+                LinkEnd::Monomer(m, _) => monomers.contains(*m),
+                LinkEnd::Atoms(a) => !a.iter().any(|a| atoms.contains(a)),
+            })
+        });
         self.sgroups.retain(|_, g| {
             g.atoms.retain(|a| !atoms.contains(a));
             g.attachment_points.retain(|p| !atoms.contains(&p.atom));
@@ -781,6 +793,11 @@ impl Struct {
                 Item::Shape(i) => {
                     if let Some(s) = self.shapes.get_mut(*i) {
                         s.pos = s.pos.map(f);
+                    }
+                }
+                Item::Monomer(i) => {
+                    if let Some(m) = self.monomers.get_mut(*i) {
+                        m.pos = f(m.pos);
                     }
                 }
                 Item::Text(i) => {
@@ -883,7 +900,30 @@ impl Struct {
                 _ => {}
             }
         }
+        self.copy_monomers(sel, &map, &mut out);
         out
+    }
+
+    fn copy_monomers(&self, sel: &Selection, atoms: &BTreeMap<Id, Id>, out: &mut Struct) {
+        let mut map = BTreeMap::new();
+        let mut templates = BTreeSet::new();
+        for (id, m) in self.monomers.iter().filter(|(id, _)| sel.contains(&Item::Monomer(*id))) {
+            map.insert(id, out.monomers.add(m.clone()));
+            templates.insert(m.template.as_str());
+        }
+        out.adopt_templates(self, &templates);
+        for l in self.links.values() {
+            let end = |e: &LinkEnd| match e {
+                LinkEnd::Monomer(id, p) => Some(LinkEnd::Monomer(*map.get(id)?, p.clone())),
+                LinkEnd::Atoms(a) => {
+                    let new: Option<Vec<Id>> = a.iter().map(|a| atoms.get(a).copied()).collect();
+                    new.map(LinkEnd::Atoms)
+                }
+            };
+            if let (Some(a), Some(b)) = (end(&l.ends[0]), end(&l.ends[1])) {
+                out.links.add(Link { ends: [a, b], value: l.value.clone() });
+            }
+        }
     }
 
     /// Add another structure and return a selection of what was added.

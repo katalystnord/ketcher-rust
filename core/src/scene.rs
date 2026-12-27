@@ -11,6 +11,9 @@ use crate::geom::{Rect, Vec2, v2};
 use crate::model::*;
 use crate::topology::{Topology, ValenceMode};
 
+mod monomers;
+pub use monomers::{monomer_colors, monomer_outline};
+
 pub type Color = [u8; 3];
 pub const BLACK: Color = [0, 0, 0];
 const WHITE: Color = [255, 255, 255];
@@ -32,6 +35,9 @@ pub enum Item {
     Shape(Id),
     Text(Id),
     Image(Id),
+    Monomer(Id),
+    /// A bond of a monomer.
+    Link(Id),
     /// An aromatic ring's circle, or a stereo flag.
     Decoration,
 }
@@ -237,6 +243,7 @@ impl Scene {
         for (id, text) in s.texts.iter() {
             b.text_block(id, text);
         }
+        b.monomers();
         let mut scene = b.scene;
         scene.marks.sort_by_key(|m| m.layer);
         scene

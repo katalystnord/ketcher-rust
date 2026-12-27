@@ -9,6 +9,7 @@ use crate::edit::{End, History, Merge, REACH, Selection, Template};
 use crate::font;
 use crate::geom::{Rect, Vec2, dist_to_segment, in_polygon, snap_angle, v2};
 use crate::model::*;
+use crate::monomers::{Joint, Link, LinkEnd, REACH as REACH_OF_MONOMER};
 use crate::scene::{Form, Item, Options, Scene};
 use crate::topology::Topology;
 
@@ -58,6 +59,12 @@ pub enum Tool {
     Text,
     Image,
     Paste(Rc<Struct>),
+    /// A piece of the monomer library.
+    Monomer(Rc<Struct>),
+    /// Bonds between monomers.
+    Link {
+        hydrogen: bool,
+    },
 }
 
 /// Something only a dialog can finish.
@@ -82,6 +89,10 @@ pub enum Request {
         at: Vec2,
     },
     Image(Vec2),
+    /// Choose the attachment points of a bond between two monomers.
+    Joint(Id, Id),
+    /// Something cannot be done, and why.
+    Refuse(&'static str),
     /// The structure to change is part of an abbreviation, which would have to go.
     RemoveAbbreviation(Id),
 }
@@ -507,6 +518,22 @@ impl Editor {
                 }
             }
         }
+        if wanted(Item::Monomer(0)) {
+            for (id, m) in s.monomers.iter() {
+                let d = m.pos.dist(p);
+                if d < REACH_OF_MONOMER {
+                    // They are large, and cover what is under them.
+                    offer(0.1 * d, REACH, Item::Monomer(id));
+                }
+            }
+        }
+        if wanted(Item::Link(0)) {
+            for (id, l) in s.links.iter() {
+                if let Some([a, b]) = self.link_ends(l) {
+                    offer(dist_to_segment(p, a, b), 0.15, Item::Link(id));
+                }
+            }
+        }
         if best.is_none() && wanted(Item::Image(0)) {
             for (id, m) in s.images.iter() {
                 if m.rect.expand(0.1, 0.1).contains(p) {
@@ -515,6 +542,26 @@ impl Editor {
             }
         }
         best.map(|b| b.1)
+    }
+
+    /// Where a monomer's bond is drawn.
+    pub fn link_ends(&self, l: &Link) -> Option<[Vec2; 2]> {
+        let end = |e: &LinkEnd| match e {
+            LinkEnd::Monomer(m, _) => self.doc.monomers.get(*m).map(|m| m.pos),
+            LinkEnd::Atoms(a) => a.first().map(|a| self.drawn_pos(*a)),
+        };
+        Some([end(&l.ends[0])?, end(&l.ends[1])?])
+    }
+
+    /// Bond two monomers, or ask for what is needed to do so.
+    fn join(&mut self, a: Id, b: Id, hydrogen: bool) {
+        match self.doc.joint(a, b, hydrogen) {
+            Joint::Points(p, q) => {
+                self.doc.add_link((a, &p), (b, &q), hydrogen);
+            }
+            Joint::Unclear => self.requests.push(Request::Joint(a, b)),
+            Joint::Impossible(why) => self.requests.push(Request::Refuse(why)),
+        }
     }
 
     /// Where a bond to this atom is drawn to.
@@ -620,7 +667,8 @@ impl Editor {
     fn wants(&self, item: Item) -> bool {
         use Item::*;
         match &self.tool {
-            Tool::Hand | Tool::Image | Tool::Paste(_) => false,
+            Tool::Hand | Tool::Image | Tool::Paste(_) | Tool::Monomer(_) => false,
+            Tool::Link { .. } => matches!(item, Monomer(_) | Link(_)),
             Tool::Select(_) | Tool::Erase => item != Decoration,
             Tool::Atom(_) | Tool::Template(_) if matches!(item, SGroup(_)) => true,
             Tool::Atom(_) | Tool::Charge(_) | Tool::RGroupLabel => matches!(item, Atom(_)),
@@ -667,6 +715,11 @@ impl Editor {
     pub fn hover(&mut self, p: &Pointer) {
         self.hover = self.find(p.at);
         self.ghost = match &self.tool {
+            Tool::Monomer(s) => {
+                let mut s = (**s).clone();
+                s.translate(p.at);
+                Some(s)
+            }
             Tool::Paste(s) => s.bounds().map(|r| {
                 let mut s = (**s).clone();
                 s.translate(p.at - r.center());
@@ -756,6 +809,7 @@ impl Editor {
                 doc.selection_of(&doc.component_of(a))
             }
             Item::SGroup(_) => doc.selection_of(&doc.atoms_of(&Selection::from([item]))),
+            Item::Monomer(m) if whole => doc.select_monomers(&doc.polymer_of(m)),
             Item::RGroup(n) => {
                 let atoms = doc.atoms.iter().filter(|(_, a)| a.rgroup == Some(n));
                 doc.selection_of(&atoms.map(|(id, _)| id).collect())
@@ -862,6 +916,22 @@ impl Editor {
         out.extend(s.arrows.iter().filter(|(_, a)| all(&a.pos)).map(|(i, _)| Item::Arrow(i)));
         out.extend(s.pluses.iter().filter(|(_, p)| inside(**p)).map(|(i, _)| Item::Plus(i)));
         out.extend(s.shapes.iter().filter(|(_, x)| all(&x.pos)).map(|(i, _)| Item::Shape(i)));
+        let mut monomers: BTreeSet<Id> =
+            s.monomers.iter().filter(|(_, m)| inside(m.pos)).map(|(i, _)| i).collect();
+        if whole || matches!(self.tool, Tool::Select(SelectMode::Structure)) {
+            let mut left = monomers.clone();
+            while let Some(m) = left.pop_first() {
+                let all = s.polymer_of(m);
+                left.retain(|m| !all.contains(m));
+                monomers.extend(all);
+            }
+        }
+        out.extend(s.select_monomers(&monomers));
+        for (id, l) in s.links.iter() {
+            if self.link_ends(l).is_some_and(|[a, b]| inside(a.lerp(b, 0.5))) {
+                out.insert(Item::Link(id));
+            }
+        }
         let texts = s.texts.iter().filter(|(_, t)| all(&[t.pos, t.pos + t.size]));
         out.extend(texts.map(|(i, _)| Item::Text(i)));
         let images = s.images.iter().filter(|(_, m)| all(&m.rect.corners()));
@@ -940,6 +1010,18 @@ impl Editor {
                     self.hover = over.map(Item::Atom);
                 }
             }
+            Tool::Link { .. } => {
+                if let Some(Item::Monomer(a)) = g.item
+                    && let Some(from) = self.doc.monomers.get(a).map(|m| m.pos)
+                {
+                    self.hover = self.pick(p.at, &|i| matches!(i, Item::Monomer(_)));
+                    let end = match self.hover {
+                        Some(Item::Monomer(m)) => self.doc.monomers.get(m).map(|m| m.pos),
+                        _ => None,
+                    };
+                    self.link = Some([from, end.unwrap_or(p.at)]);
+                }
+            }
             _ => {}
         }
     }
@@ -995,6 +1077,14 @@ impl Editor {
                 }
                 _ => {}
             },
+            (Drag::Tool, true) if matches!(self.tool, Tool::Link { .. }) => {
+                let over = self.pick(p.at, &|i| matches!(i, Item::Monomer(_)));
+                if let (Tool::Link { hydrogen }, Some(Item::Monomer(a)), Some(Item::Monomer(b))) =
+                    (&self.tool, g.item, over)
+                {
+                    self.join(a, b, *hydrogen);
+                }
+            }
             (Drag::Tool, true) if matches!(self.tool, Tool::Map) => {
                 let over = self.pick(p.at, &|i| matches!(i, Item::Atom(_)));
                 if let (Some(a), Some(b)) = (self.atom_of(g.item), self.atom_of(over)) {
@@ -1171,6 +1261,26 @@ impl Editor {
                 self.requests.push(Request::Text { id, at: p.at });
             }
             Tool::Image => self.requests.push(Request::Image(p.at)),
+            Tool::Monomer(s) => {
+                let mut s = (*s).clone();
+                s.translate(p.at);
+                self.doc.paste(&s);
+            }
+            Tool::Link { hydrogen } => {
+                // On a bond it changes hydrogen bonds into others and back.
+                if let Some(Item::Link(l)) = item
+                    && let Some(old) = self.doc.links.get(l).cloned()
+                    && old.is_hydrogen() != hydrogen
+                    && let [Some(a), Some(b)] = [old.ends[0].monomer(), old.ends[1].monomer()]
+                {
+                    let links = self.doc.links.clone();
+                    self.doc.links.remove(l);
+                    self.join(a, b, hydrogen);
+                    if self.doc.links.len() < links.len() {
+                        self.doc.links = links;
+                    }
+                }
+            }
             Tool::Paste(s) => {
                 if let Some(r) = s.bounds() {
                     let mut s = (*s).clone();

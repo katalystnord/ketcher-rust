@@ -11,6 +11,7 @@ pub mod ket;
 pub mod library;
 pub mod model;
 pub mod mol;
+pub mod monomers;
 pub mod scene;
 pub mod svg;
 pub mod topology;

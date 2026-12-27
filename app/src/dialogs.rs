@@ -11,6 +11,7 @@ use ketcher_core::generics::GENERICS;
 use ketcher_core::geom::{Rect, Vec2, v2};
 use ketcher_core::library;
 use ketcher_core::model::*;
+use ketcher_core::monomers::Kinds;
 use ketcher_core::scene::{Options, Scene, text_size};
 use ketcher_indigo::{Action, Properties};
 
@@ -26,27 +27,82 @@ use crate::worker::{Output, Purpose};
 
 pub enum Dialog {
     Atom(Box<AtomForm>),
-    Bond { ids: Vec<Id>, kind: usize, topology: usize, center: usize, query: Option<String> },
+    Bond {
+        ids: Vec<Id>,
+        kind: usize,
+        topology: usize,
+        center: usize,
+        query: Option<String>,
+    },
     SGroup(Box<GroupForm>),
-    RGroupLabel { atom: Option<Id>, at: Vec2, mask: u32 },
-    RGroupFragment { atom: Id, number: Option<u32> },
-    Logic { number: u32, group: RGroup },
-    Attachment { atom: Id, primary: bool, secondary: bool },
-    Text { id: Option<Id>, at: Vec2, rich: Rich },
+    RGroupLabel {
+        atom: Option<Id>,
+        at: Vec2,
+        mask: u32,
+    },
+    RGroupFragment {
+        atom: Id,
+        number: Option<u32>,
+    },
+    Logic {
+        number: u32,
+        group: RGroup,
+    },
+    Attachment {
+        atom: Id,
+        primary: bool,
+        secondary: bool,
+    },
+    Text {
+        id: Option<Id>,
+        at: Vec2,
+        rich: Rich,
+    },
     Abbreviation(Id),
-    Periodic { kind: usize, chosen: Vec<&'static str> },
+    Periodic {
+        kind: usize,
+        chosen: Vec<&'static str>,
+    },
     Extended,
     Templates(Box<TemplateForm>),
-    Stereo { atoms: Vec<Id>, label: String },
-    Automap { mode: usize },
-    Check { on: [bool; 12], results: Option<Vec<(String, String)>> },
-    Values { values: Option<Box<Properties>>, decimals: [usize; 3] },
-    Settings { form: Box<Settings>, tab: usize },
+    Stereo {
+        atoms: Vec<Id>,
+        label: String,
+    },
+    Automap {
+        mode: usize,
+    },
+    Check {
+        on: [bool; 12],
+        results: Option<Vec<(String, String)>>,
+    },
+    Values {
+        values: Option<Box<Properties>>,
+        decimals: [usize; 3],
+    },
+    Settings {
+        form: Box<Settings>,
+        tab: usize,
+    },
     View3d(Box<View3d>),
-    Open { text: String },
+    Open {
+        text: String,
+        /// Place in the list of formats; the first is to find out.
+        kind: usize,
+    },
+    /// Choose the attachment points of a bond between two monomers.
+    Joint {
+        ids: [Id; 2],
+        names: [String; 2],
+        points: [Vec<String>; 2],
+        chosen: [usize; 2],
+    },
     Save(SaveForm),
     About,
-    Message { title: String, text: String },
+    Message {
+        title: String,
+        text: String,
+    },
 }
 
 pub struct AtomForm {
@@ -252,9 +308,21 @@ impl Dialog {
                 Dialog::Text { id, at, rich }
             }
             Request::RemoveAbbreviation(g) => Dialog::Abbreviation(g),
+            Request::Joint(a, b) => Dialog::joint(s, a, b)?,
+            Request::Refuse(why) => Dialog::message("Error message", why),
             // Handled by the window itself, with a file dialog.
             Request::Image(_) => return None,
         })
+    }
+
+    /// Which of the free attachment points of two monomers to bond.
+    fn joint(s: &Struct, a: Id, b: Id) -> Option<Dialog> {
+        let kinds = Kinds::of(s);
+        let names = [a, b].map(|m| s.monomers.get(m).map(|m| m.alias.clone()));
+        let [Some(first), Some(second)] = names else { return None };
+        let points = [s.free_points(a, &kinds), s.free_points(b, &kinds)];
+        let (ids, names) = ([a, b], [first, second]);
+        Some(Dialog::Joint { ids, names, points, chosen: [0, 0] })
     }
 
     /// For the enhanced stereo button. `None` without stereocenters.
@@ -562,6 +630,35 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
             }
             answer == Answer::Stay
         }
+        Dialog::Joint { ids, names, points, chosen } => {
+            let answer = window(
+                ctx,
+                "Select Attachment Points",
+                340.0,
+                &["Connect", "Cancel"],
+                true,
+                |ui| {
+                    ui.columns(2, |ui| {
+                        for (i, ui) in ui.iter_mut().enumerate() {
+                            ui.label(theme::bold(&names[i]));
+                            for (n, p) in points[i].iter().enumerate() {
+                                if theme::radio(ui, chosen[i] == n, p).clicked() {
+                                    chosen[i] = n;
+                                }
+                            }
+                        }
+                    });
+                    Answer::Stay
+                },
+            );
+            if answer == Answer::Apply {
+                let end = |i: usize| (ids[i], points[i][chosen[i]].as_str());
+                app.editor.edit(|s| {
+                    s.add_link(end(0), end(1), false);
+                });
+            }
+            answer == Answer::Stay
+        }
         Dialog::Text { id, at, rich } => text_editor(app, ctx, *id, *at, rich),
         Dialog::Abbreviation(group) => {
             let buttons = &["Remove Abbreviation", "Cancel"];
@@ -724,13 +821,14 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
             }
             answer == Answer::Stay
         }
-        Dialog::Open { text } => {
+        Dialog::Open { text, kind } => {
             let mut from_file = false;
             let buttons = &["Add to Canvas", "Cancel", "<Open as New Project"];
             let answer =
                 window(ctx, "Open Structure", 520.0, buttons, !text.trim().is_empty(), |ui| {
                     from_file = theme::button(ui, "Open from File...", false, true).clicked();
-                    ui.label("or paste text: SMILES, InChI, Molfile, KET and others");
+                    ui.label("or paste text: SMILES, InChI, Molfile, KET, HELM and others");
+                    combo(ui, "Format", kind, &files::OPENS.map(|o| o.0));
                     egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
                         let edit = egui::TextEdit::multiline(text).code_editor();
                         ui.add(edit.desired_width(496.0).desired_rows(12));
@@ -743,7 +841,11 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
                 return;
             }
             if new || answer == Answer::Apply {
-                app.read(text.as_bytes(), if new { Purpose::Open } else { Purpose::Insert });
+                let purpose = if new { Purpose::Open } else { Purpose::Insert };
+                match files::OPENS[*kind].1 {
+                    None => app.read(text.as_bytes(), purpose),
+                    Some(input) => app.read_as(text.trim().into(), input, purpose),
+                }
             }
             // Reading may have put up a message.
             if app.dialog.is_some() {

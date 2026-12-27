@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use egui::{Event, Key, Modifiers, PointerButton, Pos2, vec2};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use ketcher::app::{Ketcher, screen_of_atom};
@@ -381,4 +381,111 @@ fn buttons_above_the_selection_leave_the_canvas_alone() {
     let button = h.get_by_label("Delete selection").rect().center();
     click(&mut h, button);
     assert!(atoms(&h).is_empty());
+}
+
+#[test]
+fn monomers_are_picked_placed_and_joined() {
+    let mut h = window();
+    press_button(&mut h, "Mode");
+    press_button(&mut h, "Macromolecules mode");
+    assert!(h.state().is_macro);
+    // Letters are for atoms, which are not drawn here.
+    type_key(&mut h, "n");
+    assert!(matches!(h.state().editor.tool, Tool::Select(_)));
+
+    let places = [pos2(300.0, 300.0), pos2(400.0, 300.0)];
+    for (name, at) in ["1Nal", "Cya"].iter().zip(places) {
+        press_button(&mut h, name);
+        assert!(matches!(h.state().editor.tool, Tool::Monomer(_)));
+        click(&mut h, at);
+    }
+    let count =
+        |h: &Window| (h.state().editor.doc.monomers.len(), h.state().editor.doc.links.len());
+    assert_eq!(count(&h), (2, 0));
+    run(&mut h, "bond-single");
+    drag(&mut h, places[0], places[1]);
+    assert_eq!(count(&h), (2, 1));
+
+    // One more at the end of the chain, by a double click.
+    let card = h.get_by_label("Abu").rect().center();
+    point(&mut h, card);
+    for pressed in [true, false, true, false] {
+        button(&mut h, card, pressed);
+    }
+    h.run_steps(3);
+    assert_eq!(count(&h), (3, 2));
+
+    // Two that already are bonded.
+    run(&mut h, "bond-single");
+    drag(&mut h, places[1], places[0]);
+    h.run_steps(3);
+    assert!(matches!(h.state().dialog, Some(Dialog::Message { .. })));
+    h.state_mut().dialog = None;
+    run(&mut h, "undo");
+    assert_eq!(count(&h), (2, 1));
+}
+
+#[test]
+fn unclear_bonds_are_asked_about() {
+    let mut h = window();
+    let ctx = h.ctx.clone();
+    h.state_mut().set_macro(&ctx, true);
+    h.run_steps(3);
+    press_button(&mut h, "1Nal");
+    click(&mut h, pos2(300.0, 300.0));
+    h.state_mut().panel.tab = 2;
+    h.run_steps(3);
+    press_button(&mut h, "Sugars (202)");
+    press_button(&mut h, "R");
+    click(&mut h, pos2(400.0, 300.0));
+    run(&mut h, "bond-single");
+    drag(&mut h, pos2(300.0, 300.0), pos2(400.0, 300.0));
+    h.run_steps(3);
+    assert!(matches!(h.state().dialog, Some(Dialog::Joint { .. })));
+    press_button(&mut h, "Connect");
+    assert_eq!(h.state().editor.doc.links.len(), 1);
+}
+
+/// Every format of polymers goes in and out through the real library.
+#[test]
+fn sequences_are_read_and_written() {
+    use ketcher::files::{OPENS, SAVES};
+    let mut h = window();
+    let cases = [
+        ("Detect automatically", "PEPTIDE1{A.C.[dA]}$$$$V2.0", "HELM", 3),
+        ("Detect automatically", ">one\nMKV\n", "FASTA", 3),
+        ("Peptide, 1-letter codes", "ACDE", "Sequence (1-letter code)", 4),
+        ("Peptide, 3-letter codes", "AlaCysAsp", "Sequence (3-letter code)", 3),
+        ("RNA sequence", "ACGU", "Sequence (1-letter code)", 11),
+        ("DNA sequence", "ACGT", "IDT", 11),
+        ("IDT", "ACGT", "IDT", 11),
+        ("BILN", "A-C-D", "BILN", 3),
+    ];
+    for (from, text, to, monomers) in cases {
+        h.state_mut().editor.edit(|s| *s = Default::default());
+        match OPENS.iter().find(|o| o.0 == from).unwrap().1 {
+            None => h.state_mut().read(text.as_bytes(), Purpose::Open),
+            Some(input) => h.state_mut().read_as(text.into(), input, Purpose::Open),
+        }
+        wait(&mut h);
+        if h.state().worker.is_missing() {
+            eprintln!("SKIPPED: Indigo is not there");
+            return;
+        }
+        if let Some(Dialog::Message { text, .. }) = &h.state().dialog {
+            panic!("{from}: {text}");
+        }
+        assert_eq!(h.state().editor.doc.monomers.len(), monomers, "{from}");
+        let Some(Dialog::Save(mut form)) = Some(Dialog::save()) else { unreachable!() };
+        form.format = SAVES.iter().position(|s| s.0 == to).unwrap();
+        h.state_mut().dialog = Some(Dialog::Save(form));
+        h.run_steps(3);
+        wait(&mut h);
+        let Some(Dialog::Save(form)) = &h.state().dialog else { panic!("no dialog") };
+        let out = form.text.clone().unwrap().unwrap();
+        println!("{from} {text:?} -> {to} {out:?}");
+        let letters = |t: &str| t.replace(">one", "").replace([' ', '\n'], "");
+        assert!(letters(&out).contains(&letters(text)), "{to}: {out}");
+        h.state_mut().dialog = None;
+    }
 }

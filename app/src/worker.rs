@@ -48,7 +48,10 @@ impl Worker {
         let (tell, version) = channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let engine = Engine::find();
+            let engine = Engine::find().map(|mut e| {
+                e.set_monomers(ketcher_core::monomers::LIBRARY);
+                e
+            });
             let _ = tell.send(engine.as_ref().map(Engine::version).map_err(Clone::clone));
             ctx.request_repaint();
             for (id, purpose, work) in inbox {
