@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::geom::v2;
 use crate::model::{Id, Struct};
-use crate::monomers::{Class, Joint, Kind, Kinds, Library, STEP};
+use crate::monomers::{Class, Joint, Kind, Kinds, Library, LinkEnd, STEP};
 
 /// Which letters typing puts on the canvas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -366,7 +366,57 @@ impl Struct {
             };
             out.push(Group([take(0), take(1)]));
         }
-        out
+        self.in_reading_order(out)
+    }
+
+    /// Ketcher's order for chains: where each one sits, counting y far more
+    /// than x, except that a chain a side connection leads to is read right
+    /// after the chain it leaves.
+    fn in_reading_order(&self, groups: Vec<Group>) -> Vec<Group> {
+        fn ids(g: &Group) -> impl Iterator<Item = Id> + '_ {
+            g.0.iter().flatten().flatten().flat_map(|n| n.monomers.iter().copied())
+        }
+        let mut owner: HashMap<Id, usize> = HashMap::new();
+        for (i, g) in groups.iter().enumerate() {
+            owner.extend(ids(g).map(|m| (m, i)));
+        }
+        let weight = |g: &Group| {
+            let first = ids(g).next();
+            let at = first.and_then(|m| self.monomers.get(m)).map_or(v2(0.0, 0.0), |m| m.pos);
+            (at.y + 0.01 * at.x, first.unwrap_or_default())
+        };
+        let mut order: Vec<usize> = (0..groups.len()).collect();
+        order.sort_by(|a, b| {
+            let (x, y) = (weight(&groups[*a]), weight(&groups[*b]));
+            x.0.total_cmp(&y.0).then(x.1.cmp(&y.1))
+        });
+        // Which groups a side connection leads to, in the order they are met.
+        let sides = |g: &Group| {
+            let mut out: Vec<usize> = Vec::new();
+            for m in ids(g) {
+                let here = owner.get(&m).copied();
+                let links = self.links.values().filter(|l| !l.is_hydrogen());
+                for l in links.filter(|l| l.ends.iter().any(|e| e.monomer() == Some(m))) {
+                    let other = l.ends.iter().filter_map(LinkEnd::monomer).find(|o| *o != m);
+                    let to = other.and_then(|o| owner.get(&o).copied());
+                    if let Some(to) = to.filter(|t| Some(*t) != here && !out.contains(t)) {
+                        out.push(to);
+                    }
+                }
+            }
+            out
+        };
+        let mut taken = vec![false; groups.len()];
+        let mut read: Vec<usize> = Vec::new();
+        for at in order {
+            for next in std::iter::once(at).chain(sides(&groups[at])) {
+                if !std::mem::replace(&mut taken[next], true) {
+                    read.push(next);
+                }
+            }
+        }
+        let mut left: Vec<Option<Group>> = groups.into_iter().map(Some).collect();
+        read.into_iter().filter_map(|i| left[i].take()).collect()
     }
 
     /// Pairs between two rows, from left to right.

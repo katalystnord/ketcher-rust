@@ -209,3 +209,29 @@ fn typing_letters_builds_a_chain() {
     assert_eq!(node.letter, "A");
     assert_eq!(s.monomers.len(), 1);
 }
+
+#[test]
+fn a_chain_is_read_after_the_one_a_side_connection_leaves() {
+    // Three chains, drawn in an order of their own.
+    let mut s = peptide("ACDEFG");
+    let all = s.chains()[0].clone();
+    s.part(all[1], all[2]);
+    s.part(all[3], all[4]);
+    let chains = [&all[0..2], &all[2..4], &all[4..6]];
+    for (at, y) in [(0, 0.0), (1, 30.0), (2, 10.0)] {
+        for m in chains[at] {
+            let pos = s.monomers.get(*m).unwrap().pos;
+            s.monomers.get_mut(*m).unwrap().pos = ketcher_core::geom::v2(pos.x, y);
+        }
+    }
+    // The chain at the foot hangs off the first one.
+    s.add_link((all[0], "R3"), (all[2], "R3"), false);
+
+    s.arrange_in_rows(10);
+    let row = |m: Id| s.monomers.get(m).unwrap().pos.y;
+    assert_eq!(row(all[0]), row(all[1]), "a chain stays on its row");
+    // The chain the side connection leads to is read right after the one it
+    // leaves, ahead of a chain that was drawn between them.
+    assert!(row(all[0]) < row(all[2]), "the chain it leads to follows it");
+    assert!(row(all[2]) < row(all[4]), "ahead of the one drawn in between");
+}

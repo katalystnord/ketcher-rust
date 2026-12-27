@@ -41,6 +41,7 @@ fn main() {
         "macro-builder",
         "macro-properties",
         "macro-properties-rna",
+        "macro-side",
         "create",
     ];
     // Only some of them, if asked.
@@ -166,6 +167,15 @@ fn main() {
                         form.draft.toggle(id);
                     }
                 }
+            }
+            "macro-side" => {
+                h.state_mut().run(&ctx, "clear");
+                let text = b"PEPTIDE1{A.C.D.E.F.G}|CHEM1{[A6OH]}$PEPTIDE1,CHEM1,2:R3-1:R1$$$V2.0";
+                h.state_mut().read(text, ketcher::worker::Purpose::Open);
+                h.state_mut().set_macro(&ctx, true);
+                settle(&mut h);
+                h.get_by_label("Snake layout").click();
+                h.run_steps(3);
             }
             "macro-properties" | "macro-properties-rna" => {
                 h.state_mut().run(&ctx, "clear");
