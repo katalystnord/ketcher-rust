@@ -334,3 +334,31 @@ fn writes_formatted_text() {
     assert_eq!(runs, [("H", false), ("2", true), ("O", false)]);
     assert!(text.size.x > 0.3);
 }
+
+#[test]
+fn the_extended_table_shows_every_generic_atom() {
+    let mut h = window();
+    run(&mut h, "extended-table");
+    for (label, _) in ketcher_core::generics::GENERICS.iter().flat_map(|g| g.items) {
+        assert!(h.query_all_by_label(label).count() > 0, "{label} is missing");
+    }
+    press_button(&mut h, "ACY");
+    click(&mut h, middle());
+    assert_eq!(h.state().editor.doc.atoms.values().next().unwrap().label, "ACY");
+}
+
+#[test]
+fn buttons_above_the_selection_leave_the_canvas_alone() {
+    let mut h = window();
+    run(&mut h, "template-0");
+    click(&mut h, middle());
+    run(&mut h, "select-all");
+    let before = at(&h, atoms(&h)[0]);
+    let button = h.get_by_label("Flip vertically").rect().center();
+    click(&mut h, button);
+    assert_eq!(h.state().editor.selection.len(), 12, "still selected");
+    assert!((at(&h, atoms(&h)[0]) - before).length() > 5.0, "flipped");
+    let button = h.get_by_label("Delete selection").rect().center();
+    click(&mut h, button);
+    assert!(atoms(&h).is_empty());
+}

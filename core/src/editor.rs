@@ -578,7 +578,7 @@ impl Editor {
             return None;
         }
         let r = self.doc.selection_bounds(sel)?;
-        Some((self.turning_point(sel)?, v2(r.center().x, r.min.y - 0.9)))
+        Some((self.turning_point(sel)?, v2(r.center().x, r.min.y - 1.2)))
     }
 
     /// A selection hanging on the rest by one atom turns around that atom,

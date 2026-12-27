@@ -103,7 +103,8 @@ impl Rich {
         };
         let out = egui::TextEdit::multiline(&mut self.text)
             .desired_width(f32::INFINITY)
-            .desired_rows(5)
+            .desired_rows(10)
+            .margin(egui::vec2(7.0, 6.0))
             .layouter(&mut layouter)
             .show(ui);
         let before = std::mem::take(&mut shadow.text);

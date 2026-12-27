@@ -1,18 +1,44 @@
 //! Ketcher's icons, built into the program.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use egui::ImageSource;
+use egui::load::Bytes;
 
 macro_rules! icons {
     ($($name:literal)*) => {
-        pub fn icon(name: &str) -> Option<ImageSource<'static>> {
+        fn svg(name: &str) -> Option<(&'static str, &'static str)> {
             match name {
-                $($name => {
-                    Some(egui::include_image!(concat!("../assets/icons/", $name, ".svg")))
-                })*
+                $($name => Some((
+                    concat!("bytes://ketcher/", $name, ".svg"),
+                    include_str!(concat!("../assets/icons/", $name, ".svg")),
+                )),)*
                 _ => None,
             }
         }
     };
+}
+
+thread_local! {
+    static WHITE: RefCell<HashMap<&'static str, Arc<[u8]>>> = RefCell::default();
+}
+
+/// An icon in white, to be tinted.
+pub fn icon(name: &str) -> Option<ImageSource<'static>> {
+    let (uri, svg) = svg(name)?;
+    let bytes = WHITE.with_borrow_mut(|all| {
+        let white = || {
+            let mut svg = svg.to_string();
+            for ink in ["currentColor", "currentcolor", "#333333", "#231F20"] {
+                svg = svg.replace(ink, "white");
+            }
+            svg.into_bytes().into()
+        };
+        all.entry(uri).or_insert_with(white).clone()
+    });
+    Some(ImageSource::Bytes { uri: uri.into(), bytes: Bytes::Shared(bytes) })
 }
 
 #[rustfmt::skip]
@@ -37,12 +63,14 @@ icons! {
     "bond-up"
     "bond-updown"
     "chain"
+    "chevron"
     "charge-minus"
     "charge-plus"
     "check"
     "cip"
     "clean"
     "clear"
+    "close"
     "copy"
     "copy-image"
     "copy-ket"
@@ -55,6 +83,7 @@ icons! {
     "erase"
     "explicit-hydrogens"
     "extended-table"
+    "fullscreen-enter"
     "hand"
     "layout"
     "open"
@@ -88,6 +117,7 @@ icons! {
     "rgroup-fragment"
     "rgroup-label"
     "save"
+    "search"
     "select-lasso"
     "select-rectangle"
     "select-structure"

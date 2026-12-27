@@ -15,10 +15,10 @@ use ketcher_core::scene::{Item, Scene};
 use ketcher_indigo::Action;
 
 use crate::canvas::{self, Highlights, Pictures, View};
-use crate::dialogs::{self, Dialog, Libraries, SaveForm, TemplateForm};
+use crate::dialogs::{self, Answer, Dialog, Libraries, SaveForm, TemplateForm};
 use crate::files::{self, Read, Save};
-use crate::icons::icon;
 use crate::settings::Settings;
+use crate::theme::{self, icon_button};
 use crate::worker::{Output, Purpose, Worker};
 
 const ZOOMS: [f32; 21] = [
@@ -44,10 +44,10 @@ const TOP: &[&[Button]] = &[
     ],
     &[("undo", "Undo", "Ctrl+Z"), ("redo", "Redo", "Ctrl+Shift+Z")],
     &[
-        ("layout", "Layout", "Ctrl+L"),
-        ("clean", "Clean Up", "Ctrl+Shift+L"),
         ("arom", "Aromatize", "Alt+A"),
         ("dearom", "Dearomatize", "Ctrl+Alt+A"),
+        ("layout", "Layout", "Ctrl+L"),
+        ("clean", "Clean Up", "Ctrl+Shift+L"),
         ("cip", "Calculate CIP", "Ctrl+P"),
         ("check", "Check Structure", "Alt+S"),
         ("analyse", "Calculated Values", "Alt+C"),
@@ -57,7 +57,12 @@ const TOP: &[&[Button]] = &[
         ("transform-flip-h", "Horizontal Flip", "Alt+H"),
         ("transform-flip-v", "Vertical Flip", "Alt+V"),
     ],
-    &[("settings", "Settings", ""), ("about", "About", "")],
+    // The last group is on the right.
+    &[
+        ("settings", "Settings", ""),
+        ("about", "About", ""),
+        ("fullscreen-enter", "Fullscreen mode", ""),
+    ],
 ];
 
 /// Buttons with several tools behind them show the one used last.
@@ -313,7 +318,7 @@ pub struct Ketcher {
     center_soon: bool,
     path: Option<PathBuf>,
     saved: Struct,
-    leaving: bool,
+    pub leaving: bool,
     copied: Option<(String, Struct)>,
     ghost: Option<(Struct, Scene)>,
     clipboard: Option<clipboard_rs::ClipboardContext>,
@@ -325,9 +330,7 @@ impl Ketcher {
         egui_extras::install_image_loaders(ctx);
         // Like Ketcher, whose canvas and icons are made for a light background.
         ctx.set_theme(egui::Theme::Light);
-        for theme in [egui::Theme::Light, egui::Theme::Dark] {
-            ctx.set_visuals_of(theme, egui::Visuals::light());
-        }
+        theme::install(ctx);
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let settings: Settings =
             storage.and_then(|s| eframe::get_value(s, "settings")).unwrap_or_default();
@@ -516,6 +519,11 @@ impl Ketcher {
             "settings" => {
                 self.dialog =
                     Some(Dialog::Settings { form: Box::new(self.settings.clone()), tab: 0 });
+            }
+            "delete" => self.editor.delete_selection(),
+            "fullscreen-enter" => {
+                let on = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!on));
             }
             "about" => self.dialog = Some(Dialog::About),
             "period-table" => self.dialog = Some(Dialog::Periodic { kind: 0, chosen: Vec::new() }),
@@ -943,6 +951,33 @@ impl Ketcher {
         }
         response.context_menu(|ui| self.context_menu(ui));
         self.paint(ui, rect);
+        self.selection_tools(ui.ctx(), rect);
+    }
+
+    /// Small buttons above what is selected.
+    fn selection_tools(&mut self, ctx: &Context, canvas: Rect) {
+        if self.dialog.is_some() || self.leaving || self.editor.is_dragging() {
+            return;
+        }
+        let Some((_, grip)) = self.editor.rotation_handle() else { return };
+        let at = self.to_screen(grip) - vec2(50.0, 54.0);
+        let room = Rect::from_min_max(canvas.min, canvas.max - vec2(100.0, 28.0));
+        let area = egui::Area::new("selection-tools".into()).order(egui::Order::Middle);
+        area.fixed_pos(room.clamp(at)).constrain(false).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                for (id, name) in [
+                    ("transform-flip-h", "Flip horizontally"),
+                    ("transform-flip-v", "Flip vertically"),
+                    ("delete", "Delete selection"),
+                ] {
+                    let frame = theme::group(egui::Margin::ZERO);
+                    if frame.show(ui, |ui| icon_button(ui, id, name, false)).inner.clicked() {
+                        self.run(ctx, id);
+                    }
+                }
+            });
+        });
     }
 
     fn pointer_input(&mut self, ui: &Ui, response: &egui::Response) {
@@ -1023,7 +1058,7 @@ impl Ketcher {
 
     fn paint(&mut self, ui: &Ui, rect: Rect) {
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, Color32::WHITE);
+        painter.rect_filled(rect, 0.0, theme::CANVAS);
         let view = self.view();
         let e = &self.editor;
         let lights = Highlights { doc: &e.doc, scene: &e.scene, options: &e.options };
@@ -1050,18 +1085,33 @@ impl Ketcher {
                 painter.circle(pos(at), 4.0, Color32::WHITE, accent);
             }
         }
-        if let Some((center, grip)) = e.rotation_handle() {
+        if let Some((center, grip)) = e.rotation_handle()
+            && let Some(bounds) = e.doc.selection_bounds(&e.selection)
+        {
             let (c, g) = (pos(center), pos(grip));
-            painter.extend(egui::Shape::dashed_line(
-                &[c, g],
-                Stroke::new(1.0, Color32::GRAY),
-                4.0,
-                4.0,
-            ));
-            painter.line_segment([c - vec2(5.0, 0.0), c + vec2(5.0, 0.0)], accent);
-            painter.line_segment([c - vec2(0.0, 5.0), c + vec2(0.0, 5.0)], accent);
-            painter.circle(g, 8.0, Color32::WHITE, accent);
-            painter.circle_stroke(g, 3.5, accent);
+            let line = Stroke::new(1.0, theme::FRAME);
+            let frame = Rect::from_min_max(pos(bounds.min), pos(bounds.max));
+            let frame = frame.expand(0.575 * scale as f32 * self.zoom);
+            let mut outline = Vec::new();
+            egui::epaint::tessellator::path::rounded_rectangle(&mut outline, frame, 20.0.into());
+            outline.push(outline[0]);
+            painter.extend(egui::Shape::dashed_line(&outline, line, 3.0, 1.5));
+            let link = [g, Pos2::new(g.x, frame.top())];
+            painter.extend(egui::Shape::dashed_line(&link, line, 3.0, 1.5));
+            painter.line_segment([c - vec2(5.0, 0.0), c + vec2(5.0, 0.0)], line);
+            painter.line_segment([c - vec2(0.0, 5.0), c + vec2(0.0, 5.0)], line);
+            let over = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| p.distance(g) < 11.0);
+            let fill = if over { SNAP_LINE } else { theme::FRAME };
+            painter.circle_filled(g, 10.0, fill);
+            // Two arrows that go around.
+            let white = Stroke::new(1.4, Color32::WHITE);
+            for turn in [0.0, std::f32::consts::PI] {
+                let at = |a: f32, r: f32| g + egui::Vec2::angled(turn + a) * r;
+                let arc = (0..=8).map(|i| at(0.3 + i as f32 * 0.25, 5.2)).collect();
+                painter.line(arc, white);
+                let head = vec![at(2.95, 5.4), at(2.2, 7.6), at(2.2, 2.8)];
+                painter.add(egui::Shape::convex_polygon(head, Color32::WHITE, Stroke::NONE));
+            }
         }
         if e.marquee.len() > 1 {
             let points: Vec<Pos2> = e.marquee.iter().map(|p| pos(*p)).collect();
@@ -1222,145 +1272,198 @@ impl Ketcher {
 
     // ---- toolbars ----
 
-    fn top_bar(&mut self, ui: &mut Ui) {
+    fn top_group(&mut self, ui: &mut Ui, group: &[Button]) {
         let ctx = ui.ctx().clone();
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
-            for group in TOP {
-                for (id, name, keys) in *group {
-                    let on = match *id {
-                        "undo" => self.editor.can_undo(),
-                        "redo" => self.editor.can_redo(),
-                        "copy" | "cut" => !self.editor.selection.is_empty(),
-                        _ => true,
-                    };
-                    let tip = tip(name, keys);
-                    let r = ui.add_enabled_ui(on, |ui| icon_button(ui, id, &tip, false, 28.0));
-                    if r.inner.clicked() {
-                        self.run(&ctx, id);
-                    }
+        for (id, name, keys) in group {
+            let on = match *id {
+                "undo" => self.editor.can_undo(),
+                "redo" => self.editor.can_redo(),
+                "copy" | "cut" => !self.editor.selection.is_empty(),
+                _ => true,
+            };
+            let tip = tip(name, keys);
+            if ui.add_enabled_ui(on, |ui| icon_button(ui, id, &tip, false)).inner.clicked() {
+                self.run(&ctx, id);
+            }
+        }
+    }
+
+    fn top_bar(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let divide = |ui: &mut Ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(9.0, 28.0), Sense::hover());
+            let y = egui::Rangef::new(r.center().y - 8.5, r.center().y + 8.5);
+            ui.painter().vline(r.center().x, y, Stroke::new(1.0, theme::FAINT));
+        };
+        let (right, left) = TOP.split_last().expect("groups");
+        ui.horizontal(|ui| {
+            for (i, group) in left.iter().enumerate() {
+                if i > 0 {
+                    divide(ui);
                 }
-                ui.separator();
-            }
-            if icon_button(ui, "zoom-out", "Zoom Out (Ctrl+-)", false, 28.0).clicked() {
-                self.step_zoom(-1);
-            }
-            egui::ComboBox::from_id_salt("zoom")
-                .width(62.0)
-                .selected_text(format!("{:.0}%", self.zoom * 100.0))
-                .show_ui(ui, |ui| {
-                    for z in ZOOMS {
-                        if ui.selectable_label(false, format!("{:.0}%", z * 100.0)).clicked() {
-                            self.zoom_to(z, self.canvas.center());
-                        }
-                    }
-                    if ui.selectable_label(false, "Fit").clicked() {
-                        self.center_soon = true;
-                    }
-                });
-            if icon_button(ui, "zoom-in", "Zoom In (Ctrl+=)", false, 28.0).clicked() {
-                self.step_zoom(1);
+                self.top_group(ui, group);
             }
             if self.worker.is_busy() {
-                ui.spinner();
+                ui.add(egui::Spinner::new().size(16.0).color(theme::PRIMARY));
             }
-            if self.worker.is_missing() {
-                ui.colored_label(Color32::from_rgb(170, 80, 0), "Indigo not found").on_hover_text(
-                    "Layout, SMILES, InChI, checks and calculated values need the Indigo library. \
-                     Run scripts/fetch-engine.py to get it.",
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.zoom_menu(ui);
+                divide(ui);
+                ui.allocate_ui_with_layout(
+                    vec2(right.len() as f32 * 32.0 - 4.0, 28.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| self.top_group(ui, right),
                 );
+                if self.worker.is_missing() {
+                    let orange = Color32::from_rgb(170, 80, 0);
+                    ui.colored_label(orange, "No Indigo").on_hover_text(
+                        "Layout, SMILES, InChI, checks and calculated values need the Indigo \
+                         library. Run scripts/fetch-engine.py to get it.",
+                    );
+                }
+            });
+        });
+    }
+
+    fn zoom_menu(&mut self, ui: &mut Ui) {
+        let (rect, r) = ui.allocate_exact_size(vec2(60.0, 28.0), Sense::click());
+        let percent = format!("{:.0}%", self.zoom * 100.0);
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Zoom"));
+        let ink = if r.hovered() { theme::PRIMARY_HOVER } else { theme::TEXT };
+        let font = egui::FontId::new(14.0, egui::FontFamily::Name("canvas-bold".into()));
+        let left = egui::Align2::LEFT_CENTER;
+        ui.painter().text(rect.left_center() + vec2(4.0, 0.0), left, percent, font, ink);
+        chevron(ui, rect.right_center() - vec2(9.0, 0.0), false, ink);
+        egui::Popup::menu(&r).show(|ui| {
+            ui.set_width(130.0);
+            let mut line = |name: &str, keys: &str| {
+                let b = egui::Button::new(name).shortcut_text(tip_keys(keys)).frame(true);
+                let b = b.stroke(Stroke::NONE).min_size(vec2(130.0, 24.0));
+                ui.add(b).clicked()
+            };
+            if line("Zoom In", "Ctrl+=") {
+                self.step_zoom(1);
+            }
+            if line("Zoom Out", "Ctrl+-") {
+                self.step_zoom(-1);
+            }
+            if line("Fit", "") {
+                self.center_soon = true;
+            }
+            for z in [0.5, 0.7, 1.0, 1.5, 2.0, 3.0, 4.0] {
+                if line(&format!("{:.0}%", z * 100.0), "") {
+                    self.zoom_to(z, self.canvas.center());
+                }
             }
         });
     }
 
     fn left_bar(&mut self, ui: &mut Ui) {
-        let ctx = ui.ctx().clone();
-        ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+        ui.spacing_mut().item_spacing = vec2(4.0, 6.0);
         let mut at = 0;
-        for (n, group) in LEFT.iter().enumerate() {
-            if n > 0 {
-                ui.separator();
-            }
-            for button in *group {
-                let shown = button.iter().find(|b| b.0 == self.last_used[at]).unwrap_or(&button[0]);
-                at += 1;
-                let on = self.active == shown.0;
-                let r = icon_button(ui, shown.0, &tip(shown.1, shown.2), on, 32.0);
-                if r.clicked() {
-                    self.run(&ctx, shown.0);
+        for group in LEFT {
+            theme::group(egui::Margin::same(4)).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                for button in *group {
+                    self.left_button(ui, button, at);
+                    at += 1;
                 }
-                if button.len() < 2 {
-                    continue;
-                }
-                // A corner to say there is more; the menu opens on a second or right click.
-                let c = r.rect.right_bottom() - vec2(2.0, 2.0);
-                let corner = vec![c, c - vec2(5.0, 0.0), c - vec2(0.0, 5.0)];
-                let gray = Color32::from_gray(110);
-                ui.painter().add(egui::Shape::convex_polygon(corner, gray, Stroke::NONE));
-                let toggled = r.clicked() && on || r.secondary_clicked() || r.long_touched();
-                egui::Popup::from_response(&r)
-                    .open_memory(toggled.then_some(egui::SetOpenCommand::Toggle))
-                    .align(egui::RectAlign::RIGHT_START)
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
-                    .show(|ui| {
-                        egui::Grid::new(button[0].0).spacing([2.0, 2.0]).show(ui, |ui| {
-                            for (i, (id, name, keys)) in button.iter().enumerate() {
-                                let on = self.active == *id;
-                                if icon_button(ui, id, &tip(name, keys), on, 32.0).clicked() {
-                                    self.run(&ctx, id);
-                                }
-                                if i % 5 == 4 {
-                                    ui.end_row();
-                                }
-                            }
-                        });
-                    });
-            }
+            });
         }
+    }
+
+    fn left_button(&mut self, ui: &mut Ui, button: &[Button], at: usize) {
+        let ctx = ui.ctx().clone();
+        let shown = button.iter().find(|b| b.0 == self.last_used[at]).unwrap_or(&button[0]);
+        let on = self.active == shown.0;
+        let r = icon_button(ui, shown.0, &tip(shown.1, shown.2), on);
+        if r.clicked() {
+            self.run(&ctx, shown.0);
+        }
+        if button.len() < 2 {
+            return;
+        }
+        // A corner to say there is more; the menu opens on a second or right click.
+        let c = r.rect.right_bottom() - vec2(1.0, 1.0);
+        let corner = vec![c, c - vec2(6.0, 0.0), c - vec2(0.0, 6.0)];
+        let ink = if on { Color32::WHITE } else { Color32::BLACK };
+        ui.painter().add(egui::Shape::convex_polygon(corner, ink, Stroke::NONE));
+        let toggled = r.clicked() && on || r.secondary_clicked() || r.long_touched();
+        egui::Popup::from_response(&r)
+            .open_memory(toggled.then_some(egui::SetOpenCommand::Toggle))
+            .align(egui::RectAlign::RIGHT_START)
+            .gap(6.0)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+            .show(|ui| {
+                egui::Grid::new(button[0].0).spacing([4.0, 4.0]).show(ui, |ui| {
+                    for (i, (id, name, keys)) in button.iter().enumerate() {
+                        let on = self.active == *id;
+                        if icon_button(ui, id, &tip(name, keys), on).clicked() {
+                            self.run(&ctx, id);
+                        }
+                        if i % 15 == 14 {
+                            ui.end_row();
+                        }
+                    }
+                });
+            });
     }
 
     fn right_bar(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
-        let mut picked = None;
+        ui.spacing_mut().item_spacing = vec2(4.0, 6.0);
+        let mut picked: Option<String> = None;
         let recent = self.recent.clone();
-        for (n, label) in ATOMS.iter().chain(&recent).enumerate() {
-            if n == ATOMS.len() {
-                ui.separator();
+        theme::group(egui::Margin::symmetric(6, 4)).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            for (n, label) in ATOMS.iter().chain(&recent).enumerate() {
+                if n == 5 || n == ATOMS.len() {
+                    let (r, _) = ui.allocate_exact_size(vec2(28.0, 6.0), Sense::hover());
+                    let line = Stroke::new(1.5, theme::LINE);
+                    ui.painter().hline(r.x_range(), r.center().y, line);
+                }
+                let e = element(label).expect("a known element");
+                let on = self.active == format!("atom-{label}");
+                let (rect, r) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+                let kind = egui::WidgetType::Button;
+                r.widget_info(|| egui::WidgetInfo::selected(kind, true, on, *label));
+                let ink = theme::tool_background(ui, &r, on, canvas::color(e.color));
+                let font = egui::FontId::new(14.0, egui::FontFamily::Name("canvas-bold".into()));
+                let middle = egui::Align2::CENTER_CENTER;
+                ui.painter().text(rect.center(), middle, *label, font, ink);
+                if r.on_hover_text(e.title).clicked() {
+                    picked = Some(format!("atom-{label}"));
+                }
             }
-            let e = element(label).expect("a known element");
-            let ink = canvas::color(e.color);
-            let text = egui::RichText::new(*label).size(16.0).strong().color(ink);
-            let on = self.active == format!("atom-{label}");
-            let b = egui::Button::new(text).selected(on).frame_when_inactive(on);
-            if ui.add_sized([32.0, 32.0], b).on_hover_text(e.title).clicked() {
-                picked = Some(*label);
+            if icon_button(ui, "period-table", "Periodic Table", false).clicked() {
+                picked = Some("period-table".into());
             }
-        }
-        if let Some(label) = picked {
-            self.run(&ctx, &format!("atom-{label}"));
-        }
-        ui.separator();
-        for (id, name) in [("period-table", "Periodic Table"), ("extended-table", "Extended Table")]
-        {
-            if icon_button(ui, id, name, false, 32.0).clicked() {
-                self.run(&ctx, id);
+        });
+        theme::group(egui::Margin::symmetric(6, 4)).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            if icon_button(ui, "any-atom", "Any atom (A)", self.active == "atom-A").clicked() {
+                picked = Some("atom-A".into());
             }
-        }
-        if icon_button(ui, "any-atom", "Any atom (A)", self.active == "atom-A", 32.0).clicked() {
-            self.run(&ctx, "atom-A");
+            if icon_button(ui, "extended-table", "Extended Table", false).clicked() {
+                picked = Some("extended-table".into());
+            }
+        });
+        if let Some(id) = picked {
+            self.run(&ctx, &id);
         }
     }
 
     fn bottom_bar(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
-            for (id, name, keys) in RINGS {
-                if icon_button(ui, id, &tip(name, keys), self.active == id, 32.0).clicked() {
-                    self.run(&ctx, id);
+        theme::group(egui::Margin::same(4)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                for (id, name, keys) in RINGS {
+                    if icon_button(ui, id, &tip(name, keys), self.active == id).clicked() {
+                        self.run(&ctx, id);
+                    }
                 }
-            }
+            });
         });
     }
 
@@ -1376,26 +1479,21 @@ impl Ketcher {
         if !self.leaving {
             return;
         }
-        let modal = egui::Modal::new("leaving".into()).show(ctx, |ui| {
-            ui.heading("Close without saving?");
+        let buttons = &["Save As...", "Cancel", "<Close without Saving"];
+        let answer = dialogs::window(ctx, "Close without saving?", 380.0, buttons, true, |ui| {
             ui.label("The drawing has changes that are not in a file.");
-            ui.horizontal(|ui| {
-                if ui.button("Save As...").clicked() {
-                    self.leaving = false;
-                    self.dialog = Some(Dialog::save());
-                }
-                if ui.button("Close without Saving").clicked() {
-                    self.saved = self.editor.doc.clone();
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-                if ui.button("Cancel").clicked() {
-                    self.leaving = false;
-                }
-            });
+            Answer::Stay
         });
-        if modal.should_close() {
-            self.leaving = false;
+        match answer {
+            Answer::Stay => return,
+            Answer::Apply => self.dialog = Some(Dialog::save()),
+            Answer::Cancel => {}
+            Answer::Other => {
+                self.saved = self.editor.doc.clone();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
         }
+        self.leaving = false;
     }
 
     /// One frame of the whole window.
@@ -1410,19 +1508,31 @@ impl Ketcher {
             self.open_path(&path);
         }
 
-        let bar = |ui: &Ui| {
-            egui::Frame::new().fill(ui.visuals().panel_fill).inner_margin(egui::Margin::same(5))
+        // The tools lie on the canvas, without lines around them.
+        let bar = |left, right, top, bottom| {
+            let margin = egui::Margin { left, right, top, bottom };
+            egui::Frame::new().fill(theme::CANVAS).inner_margin(margin)
         };
-        egui::Panel::top("top").frame(bar(ui)).show(ui, |ui| self.top_bar(ui));
-        egui::Panel::bottom("bottom").frame(bar(ui)).show(ui, |ui| self.bottom_bar(ui));
+        let top = egui::Panel::top("top").show_separator_line(false).frame(bar(12, 12, 12, 0));
+        top.show(ui, |ui| {
+            theme::group(egui::Margin { left: 2, right: 2, top: 4, bottom: 4 })
+                .show(ui, |ui| self.top_bar(ui));
+        });
+        let bottom = egui::Panel::bottom("bottom").show_separator_line(false);
+        bottom.frame(bar(6, 6, 0, 6)).show(ui, |ui| self.bottom_bar(ui));
         for (left, id) in [(true, "left"), (false, "right")] {
             let panel = if left { egui::Panel::left(id) } else { egui::Panel::right(id) };
-            panel.frame(bar(ui)).resizable(false).exact_size(44.0).show(ui, |ui| {
+            let panel = panel.show_separator_line(false).resizable(false).exact_size(58.0);
+            panel.frame(bar(0, 0, 0, 0)).show(ui, |ui| {
                 let scroll = egui::ScrollArea::vertical().id_salt(id);
                 let hidden = egui::scroll_area::ScrollBarVisibility::AlwaysHidden;
-                scroll
-                    .scroll_bar_visibility(hidden)
-                    .show(ui, |ui| if left { self.left_bar(ui) } else { self.right_bar(ui) });
+                scroll.scroll_bar_visibility(hidden).show(ui, |ui| {
+                    let edge = if left { 12 } else { 7 };
+                    let margin = egui::Margin { left: edge, right: 0, top: 6, bottom: 6 };
+                    egui::Frame::new()
+                        .inner_margin(margin)
+                        .show(ui, |ui| if left { self.left_bar(ui) } else { self.right_bar(ui) });
+                });
             });
         }
         egui::CentralPanel::no_frame().show(ui, |ui| self.canvas_ui(ui));
@@ -1460,28 +1570,20 @@ impl eframe::App for Ketcher {
     }
 }
 
-fn tip(name: &str, keys: &str) -> String {
-    let keys = if cfg!(target_os = "macos") { keys.replace("Ctrl", "Cmd") } else { keys.into() };
-    if keys.is_empty() { name.into() } else { format!("{name} ({keys})") }
+/// A small arrow that points down, or up.
+pub fn chevron(ui: &Ui, at: Pos2, up: bool, ink: Color32) {
+    let y = if up { -2.0 } else { 2.0 };
+    let points = vec![at + vec2(-4.0, -y), at + vec2(0.0, y), at + vec2(4.0, -y)];
+    ui.painter().line(points, Stroke::new(1.4, ink));
 }
 
-pub fn icon_button(ui: &mut Ui, id: &str, name: &str, on: bool, size: f32) -> egui::Response {
-    let pad = if size > 30.0 { 5.0 } else { 3.0 };
-    let (rect, r) = ui.allocate_exact_size(vec2(size, size), Sense::click());
-    let enabled = ui.is_enabled();
-    r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, on, name));
-    if ui.is_rect_visible(rect) {
-        let look = ui.style().interact_selectable(&r, on);
-        if on || r.hovered() || r.has_focus() {
-            ui.painter().rect_filled(rect, 4.0, look.weak_bg_fill);
-        }
-        if let Some(source) = icon(id) {
-            let image = egui::Image::new(source).fit_to_exact_size(rect.shrink(pad).size());
-            let ink = if enabled { Color32::WHITE } else { Color32::from_white_alpha(80) };
-            image.tint(ink).paint_at(ui, rect.shrink(pad));
-        }
-    }
-    r.on_hover_text(name)
+fn tip_keys(keys: &str) -> String {
+    if cfg!(target_os = "macos") { keys.replace("Ctrl", "Cmd") } else { keys.into() }
+}
+
+fn tip(name: &str, keys: &str) -> String {
+    let keys = tip_keys(keys);
+    if keys.is_empty() { name.into() } else { format!("{name} ({keys})") }
 }
 
 /// Ids of all buttons with icons.

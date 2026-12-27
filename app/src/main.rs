@@ -6,7 +6,7 @@ fn main() -> eframe::Result {
         .with_title("Ketcher")
         .with_app_id("ketcher-rust")
         .with_inner_size([1200.0, 800.0])
-        .with_min_inner_size([640.0, 420.0]);
+        .with_min_inner_size([860.0, 420.0]);
     if let Ok(icon) = icon {
         viewport = viewport.with_icon(icon);
     }

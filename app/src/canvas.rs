@@ -63,6 +63,7 @@ pub fn install_fonts(ctx: &egui::Context) {
         family.extend(fallback.clone());
         fonts.families.insert(FontFamily::Name(name.into()), family);
     }
+    fonts.families.get_mut(&FontFamily::Proportional).unwrap().insert(0, "canvas".into());
     ctx.set_fonts(fonts);
 }
 

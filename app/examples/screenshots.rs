@@ -23,6 +23,12 @@ fn main() {
         "atom",
         "sgroup",
         "text",
+        "bond",
+        "open",
+        "menu",
+        "leaving",
+        "context",
+        "zoom",
     ];
     for view in views {
         let mut h = Harness::builder()
@@ -76,10 +82,37 @@ fn main() {
                     h.event(Event::PointerButton { pos: p, button, pressed, modifiers });
                 }
             }
+            "bond" => {
+                let ids = h.state().editor.doc.bonds.ids().take(1).collect();
+                let request = ketcher_core::editor::Request::Bonds(ids);
+                h.state_mut().editor.requests.push(request);
+            }
+            "open" => {
+                let text = "CCO".into();
+                h.state_mut().dialog = Some(ketcher::dialogs::Dialog::Open { text });
+            }
+            "menu" => {
+                h.get_by_label("Single Bond (1)").click();
+                h.run_steps(3);
+                h.get_by_label("Single Bond (1)").click();
+            }
+            "context" => {
+                let id = h.state().editor.doc.atoms.ids().next().unwrap();
+                let p = ketcher::app::screen_of_atom(h.state(), id);
+                h.event(Event::PointerMoved(p));
+                h.step();
+                for pressed in [true, false] {
+                    let (button, modifiers) = (PointerButton::Secondary, Modifiers::NONE);
+                    h.event(Event::PointerButton { pos: p, button, pressed, modifiers });
+                    h.step();
+                }
+            }
+            "zoom" => h.get_by_label("Zoom").click(),
+            "leaving" => h.state_mut().leaving = true,
             "template-lib" => {
                 h.state_mut().run(&ctx, view);
                 h.run_steps(3);
-                h.get_by_label("L-Amino Acids").click();
+                h.get_by_label("L-Amino Acids (20)").click();
             }
             id => h.state_mut().run(&ctx, id),
         }

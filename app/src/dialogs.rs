@@ -15,10 +15,12 @@ use ketcher_core::scene::{Options, Scene, text_size};
 use ketcher_indigo::{Action, Properties};
 
 use crate::app::Ketcher;
+use crate::app::chevron;
 use crate::canvas::{self, View};
 use crate::files;
 use crate::rich::Rich;
 use crate::settings::{self, Settings};
+use crate::theme;
 use crate::worker::{Output, Purpose};
 
 pub enum Dialog {
@@ -274,36 +276,76 @@ impl Dialog {
 }
 
 #[derive(PartialEq, Clone, Copy)]
-enum Answer {
+pub enum Answer {
     Stay,
     Cancel,
     Apply,
+    /// The button on the left.
+    Other,
 }
 
-/// A window in the middle, with everything behind it out of reach.
-fn window(
+/// A window in the middle, with everything behind it out of reach. The first
+/// button is the main one; one that starts with `<` goes to the left.
+pub fn window(
     ctx: &Context,
     title: &str,
+    width: f32,
     buttons: &[&str],
     ready: bool,
     content: impl FnOnce(&mut Ui) -> Answer,
 ) -> Answer {
-    let modal = egui::Modal::new(egui::Id::new(("dialog", title))).show(ctx, |ui| {
-        ui.heading(title);
-        ui.separator();
-        let mut answer = content(ui);
-        ui.separator();
-        let line = vec2(ui.available_width(), 28.0);
-        ui.allocate_ui_with_layout(line, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            for (i, b) in buttons.iter().enumerate() {
-                let applies = i == 0 && *b != "Close";
-                let button = egui::Button::new(*b).min_size(vec2(72.0, 26.0));
-                if ui.add_enabled(ready || !applies, button).clicked() {
-                    answer = if applies { Answer::Apply } else { Answer::Cancel };
-                }
-            }
+    let modal = egui::Modal::new(egui::Id::new(("dialog", title)))
+        .backdrop_color(Color32::from_black_alpha(36))
+        .frame(egui::Frame::new().fill(Color32::WHITE).corner_radius(8.0));
+    let modal = modal.show(ctx, |ui| {
+        ui.set_width(width);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let (head, _) = ui.allocate_exact_size(vec2(width, 36.0), egui::Sense::hover());
+        let font = egui::FontId::proportional(14.0);
+        let at = head.left_center() + vec2(12.0, 0.0);
+        ui.painter().text(at, egui::Align2::LEFT_CENTER, title, font, theme::TEXT);
+        let line = egui::Stroke::new(1.0, theme::DISABLED);
+        ui.painter().hline(head.x_range(), head.bottom(), line);
+        let cross = head.right_center() - vec2(20.0, 0.0);
+        let cross = egui::Rect::from_center_size(cross, vec2(24.0, 24.0));
+        let close = ui.interact(cross, ui.id().with("close"), egui::Sense::click());
+        close.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Close window")
         });
-        answer
+        if close.hovered() {
+            ui.painter().rect_filled(cross, 4.0, theme::LIGHT);
+        }
+        theme::paint_icon(ui, "close", cross.shrink(2.0), Color32::BLACK);
+
+        let body = egui::Frame::new().inner_margin(egui::Margin::same(12));
+        let mut answer = body
+            .show(ui, |ui| {
+                ui.set_width(width - 24.0);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.spacing_mut().text_edit_width = f32::INFINITY;
+                content(ui)
+            })
+            .inner;
+        let foot = egui::Margin { left: 12, right: 12, top: 4, bottom: 12 };
+        egui::Frame::new().inner_margin(foot).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.set_width(width - 24.0);
+                for name in buttons.iter().filter_map(|b| b.strip_prefix('<')) {
+                    if theme::button(ui, name, false, ready).clicked() {
+                        answer = Answer::Other;
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    for (i, b) in buttons.iter().filter(|b| !b.starts_with('<')).enumerate() {
+                        let applies = i == 0 && *b != "Close";
+                        if theme::button(ui, b, i == 0, ready || !applies).clicked() {
+                            answer = if applies { Answer::Apply } else { Answer::Cancel };
+                        }
+                    }
+                });
+            });
+        });
+        if close.clicked() { Answer::Cancel } else { answer }
     });
     let typed = ctx.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.any());
     let several_lines = matches!(title, "Text Editor" | "Open Structure" | "Save Structure");
@@ -314,6 +356,12 @@ fn window(
     } else {
         modal.inner
     }
+}
+
+/// Width for a field: a column of a grid, or the whole line below its label.
+fn wide(ui: &Ui) -> f32 {
+    let width = ui.spacing().text_edit_width;
+    if width.is_finite() { width } else { ui.available_width() }
 }
 
 const APPLY: &[&str] = &["Apply", "Cancel"];
@@ -328,16 +376,33 @@ fn row<T>(ui: &mut Ui, label: &str, content: impl FnOnce(&mut Ui) -> T) -> T {
 
 fn field(ui: &mut Ui, label: &str, text: &mut String, valid: bool) {
     let l = ui.label(label);
-    let color = if valid { ui.visuals().text_color() } else { Color32::RED };
-    ui.add(egui::TextEdit::singleline(text).desired_width(170.0).text_color(color))
-        .labelled_by(l.id);
+    outlined(ui, valid, |ui| {
+        let width = wide(ui);
+        ui.add(theme::line(text).desired_width(width)).labelled_by(l.id);
+    });
     ui.end_row();
+}
+
+/// Show fields with a wrong value in red.
+fn outlined(ui: &mut Ui, valid: bool, content: impl FnOnce(&mut Ui)) {
+    ui.scope(|ui| {
+        if !valid {
+            let w = &mut ui.visuals_mut().widgets;
+            for look in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+                look.bg_stroke.color = theme::ERROR;
+            }
+            ui.visuals_mut().selection.stroke.color = theme::ERROR;
+        }
+        content(ui);
+    });
 }
 
 fn combo<T: AsRef<str>>(ui: &mut Ui, label: &str, value: &mut usize, names: &[T]) {
     let l = ui.label(label);
+    let width = wide(ui);
     egui::ComboBox::from_id_salt(label)
-        .width(170.0)
+        .width(width)
+        .icon(|ui, rect, look, open| chevron(ui, rect.center(), open, look.fg_stroke.color))
         .show_index(ui, value, names.len(), |i| names[i].as_ref().to_string())
         .labelled_by(l.id);
     ui.end_row();
@@ -355,20 +420,26 @@ fn number<T: Copy + PartialEq>(ui: &mut Ui, label: &str, value: &mut T, all: &[(
 }
 
 fn grid<T>(ui: &mut Ui, id: &str, content: impl FnOnce(&mut Ui) -> T) -> T {
-    egui::Grid::new(id).num_columns(2).spacing([12.0, 7.0]).show(ui, content).inner
+    let rows = egui::Grid::new(id).num_columns(2).spacing([12.0, 7.0]);
+    rows.show(ui, |ui| {
+        ui.spacing_mut().text_edit_width = 170.0;
+        content(ui)
+    })
+    .inner
 }
 
 fn query_field(ui: &mut Ui, query: &mut Option<String>, start: impl FnOnce() -> String) -> bool {
     let mut on = query.is_some();
-    if ui.checkbox(&mut on, "Custom Query").changed() {
+    if theme::check(ui, &mut on, "Custom Query").changed() {
         *query = on.then(start);
     }
     let Some(q) = query else { return true };
-    ui.add(egui::TextEdit::singleline(q).desired_width(260.0));
+    let width = ui.available_width();
+    ui.add(theme::line(q).desired_width(width));
     let fine = !q.trim().is_empty() && !q.contains(' ') && q.len() <= QUERY_LENGTH;
     if !fine {
         let text = format!("1 to {QUERY_LENGTH} characters, without spaces");
-        ui.colored_label(Color32::RED, text);
+        ui.colored_label(theme::ERROR, text);
     }
     fine
 }
@@ -380,13 +451,11 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
         Dialog::Atom(form) => form.show(app, ctx),
         Dialog::Bond { ids, kind, topology, center, query } => {
             let mut fine = true;
-            let answer = window(ctx, "Bond Properties", APPLY, true, |ui| {
+            let answer = window(ctx, "Bond Properties", 260.0, APPLY, true, |ui| {
                 ui.add_enabled_ui(query.is_none(), |ui| {
-                    grid(ui, "bond", |ui| {
-                        combo(ui, "Type", kind, &BONDS.map(|b| b.0));
-                        combo(ui, "Topology", topology, &["Either", "Ring", "Chain"]);
-                        combo(ui, "Reacting Center", center, &CENTERS.map(|c| c.1));
-                    });
+                    combo(ui, "Type", kind, &BONDS.map(|b| b.0));
+                    combo(ui, "Topology", topology, &["Either", "Ring", "Chain"]);
+                    combo(ui, "Reacting Center", center, &CENTERS.map(|c| c.1));
                 });
                 fine = query_field(ui, query, || bond_smarts(BONDS[*kind].1, *topology).into());
                 Answer::Stay
@@ -419,7 +488,7 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
         }
         Dialog::SGroup(form) => form.show(app, ctx),
         Dialog::RGroupLabel { atom, at, mask } => {
-            let answer = window(ctx, "R-Group", APPLY, true, |ui| {
+            let answer = window(ctx, "R-Group", 408.0, APPLY, true, |ui| {
                 let old = *mask;
                 rgroup_buttons(ui, |n| old >> (n - 1) & 1 == 1, |n| *mask ^= 1 << (n - 1));
                 Answer::Stay
@@ -437,7 +506,7 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
             answer == Answer::Stay
         }
         Dialog::RGroupFragment { atom, number } => {
-            let answer = window(ctx, "R-Group", APPLY, true, |ui| {
+            let answer = window(ctx, "R-Group", 408.0, APPLY, true, |ui| {
                 let mut chosen = *number;
                 rgroup_buttons(
                     ui,
@@ -458,10 +527,10 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
             let fine = range_is_valid(&group.range);
             let others: Vec<u32> =
                 app.editor.doc.rgroups.keys().copied().filter(|n| n != number).collect();
-            let answer = window(ctx, "R-Group Logic Condition", APPLY, fine, |ui| {
+            let answer = window(ctx, "R-Group Logic Condition", 330.0, APPLY, fine, |ui| {
                 grid(ui, "logic", |ui| {
                     field(ui, "Occurrence", &mut group.range, fine);
-                    row(ui, "RestH", |ui| ui.checkbox(&mut group.resth, ""));
+                    row(ui, "RestH", |ui| theme::check(ui, &mut group.resth, ""));
                     let texts: Vec<String> =
                         others.iter().map(|o| format!("IF R{number} THEN R{o}")).collect();
                     let mut all = vec![(0, "Always")];
@@ -476,9 +545,9 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
             answer == Answer::Stay
         }
         Dialog::Attachment { atom, primary, secondary } => {
-            let answer = window(ctx, "Attachment Points", APPLY, true, |ui| {
-                ui.checkbox(primary, "Primary attachment point");
-                ui.checkbox(secondary, "Secondary attachment point");
+            let answer = window(ctx, "Attachment Points", 260.0, APPLY, true, |ui| {
+                theme::check(ui, primary, "Primary attachment point");
+                theme::check(ui, secondary, "Secondary attachment point");
                 Answer::Stay
             });
             if answer == Answer::Apply {
@@ -494,8 +563,7 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
         Dialog::Text { id, at, rich } => text_editor(app, ctx, *id, *at, rich),
         Dialog::Abbreviation(group) => {
             let buttons = &["Remove Abbreviation", "Cancel"];
-            let answer = window(ctx, "Edit Abbreviation", buttons, true, |ui| {
-                ui.set_max_width(360.0);
+            let answer = window(ctx, "Edit Abbreviation", 360.0, buttons, true, |ui| {
                 ui.label(
                     "This is part of an abbreviation. Do you want to remove the abbreviation \
                      and go on with separate atoms and bonds?",
@@ -510,19 +578,8 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
         Dialog::Periodic { kind, chosen } => periodic(app, ctx, kind, chosen),
         Dialog::Extended => {
             let mut picked = None;
-            let answer = window(ctx, "Extended Table", &["Close"], true, |ui| {
-                for g in GENERICS {
-                    ui.horizontal(|ui| {
-                        ui.add_space(f32::from(g.depth) * 16.0);
-                        ui.label(RichText::new(g.title).strong());
-                        for (label, about) in g.items {
-                            let b = egui::Button::new(*label).min_size(vec2(38.0, 26.0));
-                            if ui.add(b).on_hover_text(*about).clicked() {
-                                picked = Some(*label);
-                            }
-                        }
-                    });
-                }
+            let answer = window(ctx, "Extended Table", 390.0, &["Close"], true, |ui| {
+                picked = generics_table(ui);
                 Answer::Stay
             });
             if let Some(label) = picked {
@@ -537,27 +594,33 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
                 all.filter_map(|l| l.strip_prefix(kind)?.parse::<u32>().ok()).max().unwrap_or(0)
             };
             let groups = [("&", "AND", highest("&")), ("or", "OR", highest("or"))];
-            let answer = window(ctx, "Enhanced Stereochemistry", APPLY, !label.is_empty(), |ui| {
-                ui.radio_value(label, "abs".into(), "ABS");
-                for (kind, name, max) in groups.iter().filter(|g| g.2 > 0) {
-                    ui.horizontal(|ui| {
-                        let old = label.strip_prefix(kind).and_then(|n| n.parse().ok());
-                        let mut n = old.filter(|n| n <= max).unwrap_or(1);
-                        let on = old.is_some_and(|n: u32| n <= *max);
-                        let picked = ui.radio(on, format!("Add to {name}")).clicked();
-                        let drag = egui::DragValue::new(&mut n).range(1..=*max);
-                        if ui.add(drag).changed() || picked {
-                            *label = format!("{kind}{n}");
+            let answer =
+                window(ctx, "Enhanced Stereochemistry", 300.0, APPLY, !label.is_empty(), |ui| {
+                    if theme::radio(ui, label == "abs", "ABS").clicked() {
+                        *label = "abs".into();
+                    }
+                    for (kind, name, max) in groups.iter().filter(|g| g.2 > 0) {
+                        ui.horizontal(|ui| {
+                            let old = label.strip_prefix(kind).and_then(|n| n.parse().ok());
+                            let mut n = old.filter(|n| n <= max).unwrap_or(1);
+                            let on = old.is_some_and(|n: u32| n <= *max);
+                            let picked = theme::radio(ui, on, &format!("Add to {name}")).clicked();
+                            let drag = egui::DragValue::new(&mut n).range(1..=*max);
+                            if ui.add(drag).changed() || picked {
+                                *label = format!("{kind}{n}");
+                            }
+                            ui.label("Group");
+                        });
+                    }
+                    for (kind, name, max) in groups {
+                        let new = format!("{kind}{}", max + 1);
+                        let text = format!("Create new {name} Group");
+                        if theme::radio(ui, *label == new, &text).clicked() {
+                            *label = new;
                         }
-                        ui.label("Group");
-                    });
-                }
-                for (kind, name, max) in groups {
-                    let new = format!("{kind}{}", max + 1);
-                    ui.radio_value(label, new, format!("Create new {name} Group"));
-                }
-                Answer::Stay
-            });
+                    }
+                    Answer::Stay
+                });
             if answer == Answer::Apply {
                 app.editor.edit(|s| {
                     for a in atoms.iter() {
@@ -570,7 +633,7 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
             answer == Answer::Stay
         }
         Dialog::Automap { mode } => {
-            let answer = window(ctx, "Reaction Auto-Mapping", APPLY, true, |ui| {
+            let answer = window(ctx, "Reaction Auto-Mapping", 300.0, APPLY, true, |ui| {
                 grid(ui, "automap", |ui| combo(ui, "Mode", mode, &AUTOMAP));
                 Answer::Stay
             });
@@ -581,66 +644,76 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
         }
         Dialog::Check { on, results } => {
             let mut again = results.is_none() && !app.worker.is_busy();
-            let answer = window(ctx, "Structure Check", &["Close"], true, |ui| {
-                let columns = egui::Grid::new("checks").num_columns(2).spacing([24.0, 0.0]);
-                columns.show(ui, |ui| {
+            let buttons = &["Close", "<Check"];
+            let answer = window(ctx, "Structure Check", 444.0, buttons, true, |ui| {
+                ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
+                        ui.set_width(138.0);
+                        ui.label(theme::bold("Settings"));
                         for (on, (_, name)) in on.iter_mut().zip(CHECKS) {
-                            ui.checkbox(on, name);
+                            theme::check(ui, on, name);
                         }
                     });
-                    ui.vertical(|ui| {
-                        ui.set_width(340.0);
-                        match results {
-                            None => drop(ui.spinner()),
-                            Some(r) if r.is_empty() => drop(ui.label("No errors detected")),
-                            Some(r) => {
-                                for (what, text) in r {
-                                    ui.label(RichText::new(format!("{what} warning:")).strong());
-                                    ui.label(text.as_str());
+                    let gray = egui::Frame::new().fill(theme::DISABLED).inner_margin(12.0);
+                    gray.corner_radius(4.0).show(ui, |ui| {
+                        ui.set_width(250.0);
+                        ui.set_height(300.0);
+                        let scroll = egui::ScrollArea::vertical();
+                        scroll.show(ui, |ui| {
+                            ui.vertical(|ui| match results {
+                                None => drop(ui.spinner()),
+                                Some(r) if r.is_empty() => drop(ui.label("No errors detected")),
+                                Some(r) => {
+                                    for (what, text) in r {
+                                        ui.label(theme::bold(format!("{what} warning:")));
+                                        ui.label(text.as_str());
+                                    }
                                 }
-                            }
-                        }
+                            })
+                        });
                     });
                 });
-                again |= ui.button("Check").clicked();
                 Answer::Stay
             });
+            again |= answer == Answer::Other;
             if again {
                 *results = None;
                 run_check(app, *on);
             }
-            answer == Answer::Stay
+            answer != Answer::Cancel
         }
         Dialog::Values { values, decimals } => {
-            let answer = window(ctx, "Calculated Values", &["Close"], true, |ui| {
+            let answer = window(ctx, "Calculated Values", 260.0, &["Close"], true, |ui| {
                 let Some(v) = values else {
                     ui.spinner();
                     return Answer::Stay;
                 };
-                grid(ui, "values", |ui| {
-                    let mut line = |label: &str, text: &str, places: Option<usize>| {
-                        ui.label(label);
+                let mut line = |label: &str, text: &str, places: Option<usize>, rows: usize| {
+                    ui.label(format!("{label}:"));
+                    ui.horizontal(|ui| {
                         let mut shown =
                             places.map_or(text.to_string(), |i| round(text, decimals[i]));
-                        ui.add(egui::TextEdit::multiline(&mut shown).desired_rows(1));
-                        if let Some(i) = places {
-                            ui.add(egui::DragValue::new(&mut decimals[i]).range(0..=7))
-                                .on_hover_text("Decimal places");
+                        let whole = places.is_none() || rows > 1;
+                        let width = if whole { 236.0 } else { 170.0 };
+                        let edit = egui::TextEdit::multiline(&mut shown).desired_rows(rows);
+                        let edit = edit.background_color(theme::DISABLED).margin(vec2(7.0, 4.0));
+                        ui.add(edit.desired_width(width));
+                        if let Some(i) = places.filter(|_| !whole) {
+                            let places = egui::DragValue::new(&mut decimals[i]).range(0..=7);
+                            ui.add_sized([58.0, 24.0], places).on_hover_text("Decimal places");
                         }
-                        ui.end_row();
-                    };
-                    line("Chemical Formula", &v.formula, None);
-                    line("Molecular Weight", &v.weight, Some(0));
-                    line("Exact Mass", &v.monoisotopic_mass, Some(1));
-                    line("Elemental Analysis", &v.composition, Some(2));
-                });
+                    });
+                };
+                line("Chemical Formula", &v.formula, None, 1);
+                line("Molecular Weight", &v.weight, Some(0), 1);
+                line("Exact Mass", &v.monoisotopic_mass, Some(1), 1);
+                line("Elemental Analysis", &v.composition, Some(2), 4);
                 Answer::Stay
             });
             answer == Answer::Stay
         }
         Dialog::Settings { form, tab } => {
-            let answer = window(ctx, "Settings", APPLY, true, |ui| {
+            let answer = window(ctx, "Settings", 520.0, APPLY, true, |ui| {
                 settings_form(ui, form, tab);
                 Answer::Stay
             });
@@ -651,19 +724,18 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
         }
         Dialog::Open { text } => {
             let mut from_file = false;
-            let buttons = &["Add to Canvas", "Cancel"];
-            let mut new = false;
-            let answer = window(ctx, "Open Structure", buttons, !text.trim().is_empty(), |ui| {
-                from_file = ui.button("Open from File...").clicked();
-                ui.label("or paste text: SMILES, InChI, Molfile, KET and others");
-                egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
-                    let edit = egui::TextEdit::multiline(text).code_editor();
-                    ui.add(edit.desired_width(480.0).desired_rows(12));
+            let buttons = &["Add to Canvas", "Cancel", "<Open as New Project"];
+            let answer =
+                window(ctx, "Open Structure", 520.0, buttons, !text.trim().is_empty(), |ui| {
+                    from_file = theme::button(ui, "Open from File...", false, true).clicked();
+                    ui.label("or paste text: SMILES, InChI, Molfile, KET and others");
+                    egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
+                        let edit = egui::TextEdit::multiline(text).code_editor();
+                        ui.add(edit.desired_width(496.0).desired_rows(12));
+                    });
+                    Answer::Stay
                 });
-                let ready = !text.trim().is_empty();
-                new = ui.add_enabled(ready, egui::Button::new("Open as New Project")).clicked();
-                Answer::Stay
-            });
+            let new = answer == Answer::Other;
             if from_file {
                 app.open_file_dialog();
                 return;
@@ -679,8 +751,8 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
         }
         Dialog::Save(form) => save(app, ctx, form),
         Dialog::About => {
-            let answer = window(ctx, "About", &["Close"], true, |ui| {
-                ui.label(RichText::new("Ketcher in Rust").size(20.0).strong());
+            let answer = window(ctx, "About", 320.0, &["Close"], true, |ui| {
+                ui.label(theme::bold("Ketcher in Rust").size(18.0));
                 ui.label(concat!("Version ", env!("CARGO_PKG_VERSION")));
                 match &app.worker.status {
                     Some(Ok(v)) => ui.label(format!("Indigo {v}")),
@@ -693,8 +765,7 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
             answer == Answer::Stay
         }
         Dialog::Message { title, text } => {
-            let answer = window(ctx, title, &["Close"], true, |ui| {
-                ui.set_max_width(460.0);
+            let answer = window(ctx, title, 420.0, &["Close"], true, |ui| {
                 egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| ui.label(&*text));
                 Answer::Stay
             });
@@ -856,7 +927,7 @@ impl AtomForm {
     fn show(&mut self, app: &mut Ketcher, ctx: &Context) -> bool {
         let valid = self.result().is_some();
         let mut fine = true;
-        let answer = window(ctx, "Atom Properties", APPLY, valid, |ui| {
+        let answer = window(ctx, "Atom Properties", 340.0, APPLY, valid, |ui| {
             egui::ScrollArea::vertical().max_height(520.0).show(ui, |ui| {
                 ui.add_enabled_ui(self.custom.is_none(), |ui| self.fields(ui));
                 fine = query_field(ui, &mut self.custom, || self.atom.label.clone());
@@ -898,13 +969,12 @@ impl AtomForm {
         let counts =
             |from: i32, shift: i32| (from..10).map(move |n| (n + shift, COUNTS[n as usize]));
         let a = &mut self.atom;
-        ui.strong("General");
         grid(ui, "atom", |ui| {
             combo(ui, "Atom Type", &mut self.kind, &["Single", "List", "Special"]);
             match self.kind {
                 1 => {
                     field(ui, "List", &mut self.list, valid);
-                    row(ui, "Not list", |ui| ui.checkbox(&mut self.not_list, ""));
+                    row(ui, "Not list", |ui| theme::check(ui, &mut self.not_list, ""));
                 }
                 0 => {
                     field(ui, "Label", &mut a.label, valid);
@@ -941,7 +1011,7 @@ impl AtomForm {
                 let mut others = vec![(0, ""), (-2, "As drawn"), (-1, "0")];
                 others.extend(counts(1, 0));
                 number(ui, "Substitution count", &mut a.substitution_count, &others);
-                row(ui, "Unsaturated", |ui| ui.checkbox(&mut a.unsaturated, ""));
+                row(ui, "Unsaturated", |ui| theme::check(ui, &mut a.unsaturated, ""));
                 let choice = |ui: &mut Ui, label: &str, v: &mut Option<String>, all: [&str; 2]| {
                     let mut at = v.as_deref().and_then(|v| all.iter().position(|a| *a == v));
                     let mut i = at.map_or(0, |i| i + 1);
@@ -963,7 +1033,7 @@ impl AtomForm {
         ui.collapsing("Reaction flags", |ui| {
             grid(ui, "reaction", |ui| {
                 number(ui, "Inversion", &mut a.inv_ret, &[(0, ""), (1, "Inverts"), (2, "Retains")]);
-                row(ui, "Exact change", |ui| ui.checkbox(&mut a.exact_change, ""));
+                row(ui, "Exact change", |ui| theme::check(ui, &mut a.exact_change, ""));
             });
         });
     }
@@ -981,25 +1051,23 @@ impl GroupForm {
             _ => true,
         };
         let problem = &self.problem;
-        let answer = window(ctx, "S-Group Properties", APPLY, ready, |ui| {
-            grid(ui, "sgroup", |ui| {
-                let mut kind = GROUP_KINDS.iter().position(|k| k.0 == g.kind).unwrap_or(0);
-                let before = kind;
-                combo(ui, "Type", &mut kind, &GROUP_KINDS.map(|k| k.1));
-                if kind != before {
-                    let fresh = SGroup::new(GROUP_KINDS[kind].0, g.atoms.clone());
-                    *g = SGroup { context: g.context.take(), absolute: g.absolute, ..fresh };
-                    match g.kind.as_str() {
-                        "MUL" => g.mul = Some(1),
-                        "SUP" => g.expanded = Some(true),
-                        "nucleotideComponent" => g.class = Some("SUGAR".into()),
-                        _ => {}
-                    }
+        let answer = window(ctx, "S-Group Properties", 300.0, APPLY, ready, |ui| {
+            let mut kind = GROUP_KINDS.iter().position(|k| k.0 == g.kind).unwrap_or(0);
+            let before = kind;
+            combo(ui, "Type", &mut kind, &GROUP_KINDS.map(|k| k.1));
+            if kind != before {
+                let fresh = SGroup::new(GROUP_KINDS[kind].0, g.atoms.clone());
+                *g = SGroup { context: g.context.take(), absolute: g.absolute, ..fresh };
+                match g.kind.as_str() {
+                    "MUL" => g.mul = Some(1),
+                    "SUP" => g.expanded = Some(true),
+                    "nucleotideComponent" => g.class = Some("SUGAR".into()),
+                    _ => {}
                 }
-                Self::fields(ui, g);
-            });
+            }
+            Self::fields(ui, g);
             if !problem.is_empty() {
-                ui.colored_label(Color32::RED, problem);
+                ui.colored_label(theme::ERROR, problem);
             }
             Answer::Stay
         });
@@ -1043,7 +1111,13 @@ impl GroupForm {
                     (_, Some(false)) => 1,
                     _ => 0,
                 };
-                combo(ui, "Placement", &mut at, &["Absolute", "Relative", "Attached"]);
+                ui.horizontal(|ui| {
+                    for (i, name) in ["Absolute", "Relative", "Attached"].iter().enumerate() {
+                        if theme::radio(ui, at == i, name).clicked() {
+                            at = i;
+                        }
+                    }
+                });
                 (g.absolute, g.attached) = (Some(at == 0), Some(at == 2));
             }
             "MUL" => {
@@ -1090,18 +1164,24 @@ impl GroupForm {
 fn suggest(ui: &mut Ui, label: &str, text: &mut String, all: &[&str]) {
     let l = ui.label(label);
     ui.horizontal(|ui| {
-        ui.add(egui::TextEdit::singleline(text).desired_width(250.0)).labelled_by(l.id);
+        let width = ui.available_width() - if all.is_empty() { 0.0 } else { 36.0 };
+        outlined(ui, !text.is_empty(), |ui| {
+            ui.add(theme::line(text).desired_width(width)).labelled_by(l.id);
+        });
         if !all.is_empty() {
-            ui.menu_button("\u{23f7}", |ui| {
-                for v in all {
-                    if ui.button(*v).clicked() {
-                        *text = v.to_string();
+            let r = ui.add(egui::Button::new("").min_size(vec2(28.0, 24.0)));
+            chevron(ui, r.rect.center(), false, theme::TEXT);
+            egui::Popup::menu(&r).show(|ui| {
+                egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                    for v in all {
+                        if ui.selectable_label(text == v, *v).clicked() {
+                            *text = v.to_string();
+                        }
                     }
-                }
+                });
             });
         }
     });
-    ui.end_row();
 }
 
 // ---- text ----
@@ -1118,12 +1198,11 @@ fn text_editor(
     rich: &mut Rich,
 ) -> bool {
     let size = app.settings.font_size as f32;
-    let answer = window(ctx, "Text Editor", APPLY, true, |ui| {
-        ui.set_width(440.0);
+    let answer = window(ctx, "Text Editor", 420.0, APPLY, true, |ui| {
         ui.horizontal(|ui| {
             let next = rich.next.clone();
             let button = |ui: &mut Ui, icon: &str, name: &str, on: bool| {
-                crate::app::icon_button(ui, icon, name, on, 24.0).clicked()
+                theme::icon_button(ui, icon, name, on).clicked()
             };
             if button(ui, "text-bold", "Bold", next.bold) {
                 rich.apply(|r| r.bold = !next.bold);
@@ -1182,6 +1261,93 @@ fn text_editor(
 
 // ---- tables ----
 
+/// Titles of the extended table, with their places in the window.
+const TITLES: [(&str, f32, f32); 9] = [
+    ("Atom Generics", 0.0, 7.0),
+    ("Special Nodes", 193.0, 7.0),
+    ("Group Generics", 0.0, 121.0),
+    ("Acyclic", 0.0, 179.0),
+    ("Cyclic", 193.0, 179.0),
+    ("Acyclic Carbo", 6.0, 233.0),
+    ("Cyclic Carbo", 199.0, 233.0),
+    ("Acyclic Hetero", 6.0, 333.0),
+    ("Cyclic Hetero", 199.0, 333.0),
+];
+/// Its buttons: place, note, whether that is above, and labels.
+type Generics = (f32, f32, &'static str, bool, &'static [&'static str]);
+const BUTTONS: [Generics; 22] = [
+    (0.0, 18.0, "any atom", false, &["A", "AH"]),
+    (78.0, 18.0, "except C or H", false, &["Q", "QH"]),
+    (0.0, 64.0, "any metal", false, &["M", "MH"]),
+    (78.0, 64.0, "any halogen", false, &["X", "XH"]),
+    (193.0, 18.0, "", false, &["H+", "D", "T"]),
+    (193.0, 46.0, "", false, &["R", "Pol", "*"]),
+    (0.0, 132.0, "", false, &["G", "GH"]),
+    (78.0, 132.0, "", false, &["G*", "GH*"]),
+    (0.0, 190.0, "", false, &["ACY", "ACH"]),
+    (193.0, 190.0, "", false, &["CYC", "CYH"]),
+    (281.0, 190.0, "no carbon", true, &["CXX", "CXH"]),
+    (6.0, 244.0, "", false, &["ABC", "ABH"]),
+    (94.0, 244.0, "alkynyl", true, &["AYL", "AYH"]),
+    (6.0, 290.0, "alkyl", true, &["ALK", "ALH"]),
+    (94.0, 290.0, "alkenyl", true, &["AEL", "AEH"]),
+    (199.0, 244.0, "", false, &["CBC", "CBH"]),
+    (287.0, 244.0, "aryl", true, &["ARY", "ARH"]),
+    (199.0, 290.0, "cycloalkyl", true, &["CAL", "CAH"]),
+    (287.0, 290.0, "cycloalkenyl", true, &["CEL", "CEH"]),
+    (6.0, 344.0, "", false, &["AHC", "AHH"]),
+    (94.0, 344.0, "", false, &["AOX", "AOH"]),
+    (199.0, 344.0, "", false, &["CHC", "CHH"]),
+];
+const HETERO_ARYL: Generics = (287.0, 344.0, "hetero aryl", true, &["HAR", "HAH"]);
+
+fn generics_table(ui: &mut Ui) -> Option<&'static str> {
+    let (area, _) = ui.allocate_exact_size(vec2(366.0, 374.0), egui::Sense::hover());
+    let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(area));
+    ui.spacing_mut().button_padding = vec2(0.0, 0.0);
+    let p = ui.painter().clone();
+    let line = egui::Stroke::new(1.0, theme::LINE);
+    let lines = |points: &[(f32, f32)]| {
+        p.line(points.iter().map(|(x, y)| area.min + vec2(*x, *y)).collect(), line);
+    };
+    // Group generics are acyclic or cyclic, and those carbo or hetero.
+    lines(&[(14.0, 158.0), (14.0, 163.0), (202.0, 163.0), (202.0, 169.0)]);
+    lines(&[(14.0, 163.0), (14.0, 169.0)]);
+    for x in [0.0, 193.0] {
+        lines(&[(x, 218.0), (x, 333.0), (x + 4.0, 333.0)]);
+        lines(&[(x, 233.0), (x + 4.0, 233.0)]);
+    }
+    let bold = egui::FontFamily::Name("canvas-bold".into());
+    for (text, x, y) in TITLES {
+        let ink = if y > 200.0 { theme::GRAY } else { theme::TEXT };
+        let font = egui::FontId::new(12.0, bold.clone());
+        p.text(area.min + vec2(x, y), egui::Align2::LEFT_CENTER, text, font, ink);
+    }
+    let mut picked = None;
+    for (x, y, note, above, labels) in BUTTONS.into_iter().chain([HETERO_ARYL]) {
+        let mut at = area.min + vec2(x, y);
+        for label in labels {
+            let narrow =
+                matches!(*label, "A" | "Q" | "M" | "X" | "H+" | "D" | "R" | "Pol" | "G" | "G*");
+            let size = vec2(if narrow { 26.0 } else { 36.0 }, 24.0);
+            let font = egui::FontId::proportional(14.0);
+            let b = egui::Button::new(RichText::new(*label).font(font).color(theme::GRAY));
+            let b = b.stroke(egui::Stroke::new(1.0, theme::GRAY)).min_size(size);
+            let r = ui.place(egui::Rect::from_min_size(at, size), b);
+            let about = GENERICS.iter().flat_map(|g| g.items).find(|i| i.0 == *label);
+            if r.on_hover_text(about.map_or("", |a| a.1)).clicked() {
+                picked = Some(*label);
+            }
+            at.x += size.x + 4.0;
+        }
+        let middle = (area.left() + x + at.x - 4.0) / 2.0;
+        let y = area.top() + if above { y - 8.0 } else { y + 31.0 };
+        let font = egui::FontId::proportional(10.0);
+        p.text(egui::pos2(middle, y), egui::Align2::CENTER_CENTER, note, font, theme::FAINT);
+    }
+    picked
+}
+
 /// Column and row in the usual 18 column table.
 fn cell(e: &Element) -> (usize, usize) {
     let n = usize::from(e.number);
@@ -1212,17 +1378,17 @@ fn cell(e: &Element) -> (usize, usize) {
 
 fn shade(kind: &str) -> Color32 {
     let c = match kind {
-        "alkali" => 0xffd9d9,
-        "alkaline-earth" => 0xffe8cc,
-        "transition" => 0xfff6cc,
-        "post-transition" => 0xdceee0,
-        "metalloid" => 0xd5f0f0,
-        "other-nonmetal" => 0xd9e6ff,
-        "halogen" => 0xe6dcff,
-        "noble" => 0xf5dcf2,
-        "lanthanide" => 0xe9f3d0,
-        "actinide" => 0xf0e0d6,
-        _ => 0xeeeeee,
+        "alkali" => 0xffa2a5,
+        "alkaline-earth" => 0xffe0b5,
+        "transition" => 0xffd2d4,
+        "post-transition" => 0xc5c5c5,
+        "metalloid" => 0xe2e2be,
+        "other-nonmetal" => 0xe8ff94,
+        "halogen" => 0xfffea6,
+        "noble" => 0xc2ffff,
+        "lanthanide" => 0xf4c8f4,
+        "actinide" => 0xfd98cb,
+        _ => 0xe8e8e8,
     };
     Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
@@ -1234,49 +1400,83 @@ fn periodic(
     chosen: &mut Vec<&'static str>,
 ) -> bool {
     let mut done = false;
-    let answer = window(ctx, "Periodic Table", APPLY, !chosen.is_empty(), |ui| {
-        ui.horizontal(|ui| {
-            for (i, name) in ["Single", "List", "Not List"].into_iter().enumerate() {
-                if ui.radio_value(kind, i, name).clicked() && i == 0 {
-                    chosen.truncate(1);
+    let answer =
+        window(ctx, "Periodic Table", 520.0, &["Add", "Cancel"], !chosen.is_empty(), |ui| {
+            let size = vec2(24.0, 24.0);
+            let (area, _) = ui.allocate_exact_size(vec2(496.0, 262.0), egui::Sense::hover());
+            let place = |x: usize, y: usize| {
+                area.min + vec2(19.0 + 27.0 * x as f32, 20.0 + 27.0 * y as f32)
+            };
+            let small = egui::FontId::proportional(8.0);
+            let middle = egui::Align2::CENTER_CENTER;
+            for x in 0..18 {
+                let at = place(x, 0) + vec2(12.0, -12.0);
+                ui.painter().text(at, middle, (x + 1).to_string(), small.clone(), theme::FAINT);
+            }
+            for y in 0..7 {
+                let at = place(0, y) + vec2(-12.0, 10.0);
+                ui.painter().text(at, middle, (y + 1).to_string(), small.clone(), theme::FAINT);
+            }
+            for (x, y, stars) in [(2, 5, "*"), (2, 6, "**"), (1, 7, "*"), (1, 8, "**")] {
+                let at = place(x, y) + vec2(12.0, 10.0);
+                ui.painter().text(at, middle, stars, small.clone(), theme::FAINT);
+            }
+            for e in &ELEMENTS {
+                // The two rows below the table follow it without a gap.
+                let (x, y) = cell(e);
+                let at = place(x, y.min(7) + y.saturating_sub(8));
+                let on = chosen.contains(&e.label);
+                let ink = if on { Color32::WHITE } else { theme::GRAY };
+                let fill = if on { theme::GRAY } else { shade(e.kind) };
+                let b =
+                    egui::Button::new("").fill(fill).stroke(egui::Stroke::NONE).corner_radius(3.0);
+                let r = ui.place(egui::Rect::from_min_size(at, size), b);
+                r.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::WidgetType::Button, true, on, e.label)
+                });
+                if r.hovered() {
+                    let line = egui::Stroke::new(1.0, theme::LINE_HOVER);
+                    ui.painter().rect_stroke(r.rect, 3.0, line, egui::StrokeKind::Outside);
                 }
+                let p = ui.painter();
+                p.text(
+                    at + vec2(12.0, 15.0),
+                    middle,
+                    e.label,
+                    egui::FontId::proportional(12.0),
+                    ink,
+                );
+                let font = egui::FontId::proportional(6.0);
+                let corner = egui::Align2::RIGHT_TOP;
+                p.text(at + vec2(22.0, 2.0), corner, e.number.to_string(), font, ink);
+                let about = format!("{} {}\n{}", e.number, e.title, e.mass);
+                let r = r.on_hover_text(about);
+                if r.clicked() {
+                    if *kind == 0 {
+                        *chosen = vec![e.label];
+                    } else if on {
+                        chosen.retain(|c| *c != e.label);
+                    } else {
+                        chosen.push(e.label);
+                    }
+                }
+                done |= *kind == 0 && r.double_clicked();
             }
-            if *kind > 0 {
-                ui.label(chosen.join(", "));
-            }
+            ui.horizontal(|ui| {
+                for (i, name) in ["Single", "List", "Not List"].into_iter().enumerate() {
+                    if theme::radio(ui, *kind == i, name).clicked() {
+                        *kind = i;
+                        if i == 0 {
+                            chosen.truncate(1);
+                        }
+                    }
+                }
+                if *kind > 0 {
+                    ui.label(chosen.join(", "));
+                }
+            });
+            Answer::Stay
         });
-        let size = vec2(35.0, 33.0);
-        let (area, _) = ui.allocate_exact_size(
-            vec2(18.0 * (size.x + 2.0), 10.0 * (size.y + 2.0)),
-            egui::Sense::hover(),
-        );
-        for e in &ELEMENTS {
-            let (x, y) = cell(e);
-            let gap = if y >= 8 { 5.0 } else { 0.0 };
-            let at = area.min + vec2(x as f32 * (size.x + 2.0), y as f32 * (size.y + 2.0) - gap);
-            let on = chosen.contains(&e.label);
-            let ink = canvas::color(e.color);
-            let mut b = egui::Button::new(RichText::new(e.label).size(15.0).color(ink));
-            b = b.fill(shade(e.kind)).corner_radius(3.0);
-            if on {
-                b = b.stroke(egui::Stroke::new(2.0, canvas::HOVER_LINE));
-            }
-            let r = ui.place(egui::Rect::from_min_size(at, size), b);
-            let about = format!("{} {}\n{}", e.number, e.title, e.mass);
-            let r = r.on_hover_text(about);
-            if r.clicked() {
-                if *kind == 0 {
-                    *chosen = vec![e.label];
-                } else if on {
-                    chosen.retain(|c| *c != e.label);
-                } else {
-                    chosen.push(e.label);
-                }
-            }
-            done |= *kind == 0 && r.double_clicked();
-        }
-        Answer::Stay
-    });
     if (done || answer == Answer::Apply) && !chosen.is_empty() {
         let mut atom = Atom::new(chosen[0], Vec2::default());
         if *kind > 0 {
@@ -1328,16 +1528,19 @@ impl TemplateForm {
 
     fn show(&mut self, app: &mut Ketcher, ctx: &Context) -> bool {
         let mut picked = None;
-        let answer = window(ctx, "Templates", &["Close"], true, |ui| {
-            let height = (ctx.content_rect().height() - 220.0).clamp(150.0, 460.0);
-            ui.horizontal(|ui| {
-                let tabs = ["Template Library", "Functional Groups", "Salts and Solvents"];
-                for (i, name) in tabs.into_iter().enumerate() {
-                    ui.selectable_value(&mut self.tab, i, name);
-                }
-                let hint = "Search by elements";
-                ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(hint));
-            });
+        let answer = window(ctx, "Structure Library", 564.0, &["Close"], true, |ui| {
+            let height = (ctx.content_rect().height() - 260.0).clamp(120.0, 420.0);
+            let hint = "      Search by elements...";
+            let field =
+                theme::line(&mut self.search).hint_text(hint).background_color(theme::LIGHT);
+            let r = ui.add(field.desired_width(540.0));
+            if self.search.is_empty() {
+                let at = r.rect.left_center() + vec2(16.0, 0.0);
+                let glass = egui::Rect::from_center_size(at, vec2(18.0, 18.0));
+                theme::paint_icon(ui, "search", glass, theme::PRIMARY);
+            }
+            let names = ["Template Library", "Functional Groups", "Salts and Solvents"];
+            theme::tabs(ui, &mut self.tab, &names);
             let wanted = self.search.trim().to_lowercase();
             let (tab, mut groups) = (self.tab, Vec::<(String, Vec<usize>)>::new());
             for (i, t) in app.libraries.get(tab).iter().enumerate() {
@@ -1351,34 +1554,25 @@ impl TemplateForm {
                     None => groups.push((t.group.clone(), vec![i])),
                 }
             }
-            egui::ScrollArea::vertical().min_scrolled_height(height).max_height(height).show(
-                ui,
-                |ui| {
-                    ui.set_width(650.0);
-                    if groups.is_empty() {
-                        ui.label("Nothing found");
+            let scroll = egui::ScrollArea::vertical().id_salt(tab).auto_shrink(false);
+            scroll.min_scrolled_height(height).max_height(height).show(ui, |ui| {
+                if groups.is_empty() {
+                    ui.label("Nothing found");
+                }
+                let single = groups.len() == 1;
+                for (name, items) in &groups {
+                    if !single && !library_group(ui, name, items.len(), !wanted.is_empty()) {
+                        continue;
                     }
-                    let single = groups.len() == 1;
-                    for (name, items) in &groups {
-                        let mut cells = |ui: &mut Ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                for i in items {
-                                    if template_cell(ui, app, tab, *i) {
-                                        picked = Some(*i);
-                                    }
-                                }
-                            });
-                        };
-                        if single {
-                            cells(ui);
-                        } else {
-                            egui::CollapsingHeader::new(name)
-                                .open((!wanted.is_empty()).then_some(true))
-                                .show(ui, cells);
+                    ui.horizontal_wrapped(|ui| {
+                        for i in items {
+                            if template_cell(ui, app, tab, *i) {
+                                picked = Some(*i);
+                            }
                         }
-                    }
-                },
-            );
+                    });
+                }
+            });
             Answer::Stay
         });
         if let Some(i) = picked {
@@ -1392,6 +1586,37 @@ impl TemplateForm {
     }
 }
 
+/// The line of a group of templates; says whether the group is open.
+fn library_group(ui: &mut Ui, name: &str, count: usize, search: bool) -> bool {
+    let id = ui.id().with(("group", name));
+    let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let size = vec2(ui.available_width(), 34.0);
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    let name = name.replace("alpha-", "\u{3b1}-").replace("beta-", "\u{3b2}-");
+    let text = format!("{name} ({count})");
+    r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, open, &text));
+    if r.clicked() {
+        open = !open;
+        ui.data_mut(|d| d.insert_temp(id, open));
+    }
+    open |= search;
+    let p = ui.painter();
+    if r.hovered() {
+        p.rect_filled(rect, 0.0, theme::LIGHT);
+    }
+    p.hline(rect.x_range(), rect.bottom(), egui::Stroke::new(1.0, theme::LINE));
+    let at = rect.left_center();
+    chevron(ui, at + vec2(12.0, 0.0), open, theme::TEXT);
+    // A folder.
+    let c = at + vec2(38.0, 0.0);
+    let corners = [(-8.0, 6.0), (-8.0, -6.0), (-2.0, -6.0), (0.0, -4.0), (8.0, -4.0), (8.0, 6.0)];
+    let corners = corners.map(|(x, y)| c + vec2(x, y)).to_vec();
+    p.add(egui::Shape::closed_line(corners, egui::Stroke::new(1.5, theme::TEXT)));
+    let font = egui::FontId::proportional(14.0);
+    p.text(at + vec2(56.0, 0.0), egui::Align2::LEFT_CENTER, text, font, theme::TEXT);
+    open
+}
+
 fn template_cell(ui: &mut Ui, app: &mut Ketcher, tab: usize, i: usize) -> bool {
     let name = app.libraries.get(tab)[i].name.clone();
     let (rect, r) = ui.allocate_exact_size(vec2(122.0, 118.0), egui::Sense::click());
@@ -1399,7 +1624,7 @@ fn template_cell(ui: &mut Ui, app: &mut Ketcher, tab: usize, i: usize) -> bool {
     if !ui.is_rect_visible(rect) {
         return false;
     }
-    let line = if r.hovered() { canvas::HOVER_LINE } else { Color32::from_gray(210) };
+    let line = if r.hovered() { theme::LINE_HOVER } else { theme::LINE };
     let stroke = egui::Stroke::new(1.0, line);
     ui.painter().rect(rect, 4.0, Color32::WHITE, stroke, egui::StrokeKind::Inside);
     let options = Options { stereo_flags: false, ..Options::default() };
@@ -1473,16 +1698,11 @@ pub fn check_results(own: &[(String, String)], json: &str) -> Vec<(String, Strin
 // ---- settings ----
 
 fn settings_form(ui: &mut Ui, s: &mut Settings, tab: &mut usize) {
-    ui.set_width(480.0);
-    ui.horizontal_wrapped(|ui| {
-        let tabs = ["General", "Stereochemistry", "Atoms", "Bonds", "Calculations", "Debugging"];
-        for (i, name) in tabs.into_iter().enumerate() {
-            ui.selectable_value(tab, i, name);
-        }
-    });
-    ui.separator();
+    let names = ["General", "Stereochemistry", "Atoms", "Bonds", "Calculations", "Debugging"];
+    theme::tabs(ui, tab, &names);
+    ui.add_space(6.0);
     let flag =
-        |ui: &mut Ui, label: &str, v: &mut bool| drop(row(ui, label, |ui| ui.checkbox(v, "")));
+        |ui: &mut Ui, label: &str, v: &mut bool| drop(row(ui, label, |ui| theme::check(ui, v, "")));
     let value = |ui: &mut Ui, label: &str, v: &mut f64, max: f64| {
         row(ui, label, |ui| {
             let step = if max > 50.0 { 0.5 } else { 0.05 };
@@ -1564,10 +1784,10 @@ fn settings_form(ui: &mut Ui, s: &mut Settings, tab: &mut usize) {
         });
     });
     ui.horizontal(|ui| {
-        if ui.button("Set ACS Settings").clicked() {
+        if theme::button(ui, "Set ACS Settings", false, true).clicked() {
             s.set_acs();
         }
-        if ui.button("Reset to Default").clicked() {
+        if theme::button(ui, "Reset to Default", false, true).clicked() {
             *s = Settings::default();
         }
     });
@@ -1579,10 +1799,11 @@ fn save(app: &mut Ketcher, ctx: &Context, form: &mut SaveForm) -> bool {
     if form.text.is_none() && form.job.is_none() {
         app.start_preview(form);
     }
-    let (mut copy, mut write) = (false, false);
+    let ready = matches!(form.text, Some(Ok(_)));
+    let buttons = &["Save to File...", "Cancel", "<Copy to Clipboard"];
     let ending = files::ending(form.format, app.editor.doc.is_reaction());
     let binary = matches!(files::SAVES[form.format].2, files::Save::Png);
-    let answer = window(ctx, "Save Structure", &["Close"], true, |ui| {
+    let answer = window(ctx, "Save Structure", 560.0, buttons, ready, |ui| {
         grid(ui, "save", |ui| {
             let named = !form.name.is_empty();
             field(ui, "File name", &mut form.name, named);
@@ -1597,10 +1818,9 @@ fn save(app: &mut Ketcher, ctx: &Context, form: &mut SaveForm) -> bool {
                 (form.text, form.job) = (None, None);
             }
         });
-        let ready = matches!(form.text, Some(Ok(_)));
         match &form.text {
             None => drop(ui.spinner()),
-            Some(Err(e)) => drop(ui.colored_label(Color32::RED, e)),
+            Some(Err(e)) => drop(ui.colored_label(theme::ERROR, e)),
             Some(Ok(t)) if !binary => {
                 egui::ScrollArea::both().max_height(300.0).show(ui, |ui| {
                     let mut t = t.as_str();
@@ -1613,12 +1833,9 @@ fn save(app: &mut Ketcher, ctx: &Context, form: &mut SaveForm) -> bool {
                 ui.label(format!("An image on white, at {dpi} dots per inch."));
             }
         }
-        ui.horizontal(|ui| {
-            copy = ui.add_enabled(ready, egui::Button::new("Copy to Clipboard")).clicked();
-            write = ui.add_enabled(ready, egui::Button::new("Save to File...")).clicked();
-        });
         Answer::Stay
     });
+    let (copy, write) = (answer == Answer::Other, answer == Answer::Apply);
     if copy && binary {
         app.copy_image();
     } else if copy && let Some(Ok(t)) = &form.text {
@@ -1628,7 +1845,7 @@ fn save(app: &mut Ketcher, ctx: &Context, form: &mut SaveForm) -> bool {
         let saved = app.save_file_dialog(&form.name, ending, form.format, t);
         return !saved && app.dialog.is_none();
     }
-    answer == Answer::Stay
+    answer != Answer::Cancel
 }
 
 #[cfg(test)]
