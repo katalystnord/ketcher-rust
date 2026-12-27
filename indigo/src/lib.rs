@@ -2,7 +2,7 @@
 //! Ketcher's own wrapper (`indigo-ketcher.cpp`) calls it: structures go in and
 //! out as text, and every call has a session of its own.
 
-use std::ffi::{CStr, CString, c_char, c_double, c_int};
+use std::ffi::{CStr, CString, c_char, c_double, c_float, c_int};
 use std::path::{Path, PathBuf};
 
 use libloading::Library;
@@ -91,6 +91,7 @@ api! {
         indigoAutomap: fn(c_int, Text) -> c_int;
         indigoFoldUnfoldHydrogens: fn(c_int) -> c_int;
         indigoExpandMonomers: fn(c_int) -> c_int;
+        indigoMacroProperties: fn(c_int, c_float, c_float) -> Text;
         indigoCheckObj: fn(c_int, Text) -> Text;
         indigoCountComponents: fn(c_int) -> c_int;
         indigoComponent: fn(c_int, c_int) -> c_int;
@@ -317,6 +318,24 @@ impl Engine {
         let object = s.read(ket, Input::Auto, -1, false, false)?;
         // SAFETY: as above.
         s.text(unsafe { (self.api.indigoCheckObj)(object.id, c(what)?.as_ptr()) })
+    }
+
+    /// What Indigo works out about a macromolecule: its JSON, chain by chain.
+    /// The two concentrations, of unipositive ions and of the oligonucleotide
+    /// itself, are in moles per liter and tell the melting point.
+    pub fn macro_properties(
+        &self,
+        ket: &str,
+        upc: f64,
+        nac: f64,
+        set: &Settings,
+    ) -> Result<String> {
+        let s = Session::new(self, set)?;
+        let object = s.read(ket, Input::Auto, -1, false, false)?;
+        // SAFETY: the object is this session's, and the library outlives it.
+        let text =
+            unsafe { (self.api.indigoMacroProperties)(object.id, upc as c_float, nac as c_float) };
+        s.text(text)
     }
 
     pub fn calculate(&self, ket: &str, set: &Settings) -> Result<Properties> {

@@ -613,3 +613,41 @@ fn a_preset_can_be_built_and_placed() {
     click(&mut h, middle());
     assert_eq!(h.state().editor.doc.monomers.len(), 2);
 }
+
+/// The properties window asks Indigo and shows what it answers.
+#[test]
+fn macromolecule_properties_are_shown() {
+    let mut h = window();
+    wait(&mut h);
+    if h.state().worker.is_missing() {
+        let why = h.state().worker.status.clone();
+        assert!(std::env::var_os("CI").is_none(), "Indigo must be there in CI: {why:?}");
+        eprintln!("SKIPPED: {why:?}; run scripts/fetch-engine.py");
+        return;
+    }
+    let ctx = h.ctx.clone();
+    h.state_mut().set_macro(&ctx, true);
+    h.state_mut().read(b"PEPTIDE1{A.C.D.E}|RNA1{R(A)P.R(C)P.R(G)}$$$$V2.0", Purpose::Open);
+    wait(&mut h);
+    press_button(&mut h, "Calculate properties");
+    assert!(h.state().measuring.shown);
+    // The question waits for the drawing to stand still.
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    wait(&mut h);
+
+    let chains = h.state().measuring.chains.clone();
+    assert_eq!(chains.len(), 2, "{chains:?}");
+    let peptide = chains.iter().find(|c| c.has_peptides()).expect("a peptide chain");
+    assert!(peptide.pka.is_some() && peptide.extinction.is_some(), "{peptide:?}");
+    assert_eq!(peptide.hydrophobicity.len(), 4);
+    assert_eq!(
+        peptide.peptides,
+        [("A".into(), 1), ("C".into(), 1), ("D".into(), 1), ("E".into(), 1)]
+    );
+    let nucleic = chains.iter().find(|c| c.has_nucleotides()).expect("a nucleic chain");
+    assert!(nucleic.mass.is_some_and(|m| m > 900.0), "{nucleic:?}");
+
+    // Closing it stops the asking.
+    press_button(&mut h, "Close");
+    assert!(!h.state().measuring.shown);
+}

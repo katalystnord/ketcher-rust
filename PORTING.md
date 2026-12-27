@@ -28,7 +28,7 @@ Compared with Ketcher 3.23.0-rc.1.
 | Sequence layout, typing sequences | done: letters, counters, modifications, strand pairs, caret, RNA/DNA/peptide typing |
 | Antisense strands | done, through the canvas menu |
 | RNA builder | presets of a sugar, a base and a phosphate; saved to the library |
-| Macromolecules: calculated properties | missing |
+| Macromolecules: calculated properties | done through Indigo: formula, mass, isoelectric point, extinction coefficient, hydrophobicity, melting temperature and monomer counts |
 | Expanding monomers to atoms | missing |
 | 3D viewer | works: turn, zoom, lines, balls and sticks, licorice; Apply keeps the new shape |
 | Structure recognition from images | missing |

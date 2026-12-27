@@ -39,6 +39,8 @@ fn main() {
         "macro-antisense",
         "macro-double",
         "macro-builder",
+        "macro-properties",
+        "macro-properties-rna",
         "create",
     ];
     // Only some of them, if asked.
@@ -163,6 +165,22 @@ fn main() {
                         let id = of.find(fits).unwrap();
                         form.draft.toggle(id);
                     }
+                }
+            }
+            "macro-properties" | "macro-properties-rna" => {
+                h.state_mut().run(&ctx, "clear");
+                let text = b"PEPTIDE1{A.C.D.E.F.G.H.I.K.L}|RNA1{R(A)P.R(C)P.R(G)P.R(U)}$$$$V2.0";
+                h.state_mut().read(text, ketcher::worker::Purpose::Open);
+                h.state_mut().set_macro(&ctx, true);
+                settle(&mut h);
+                h.get_by_label("Calculate properties").click();
+                h.run_steps(3);
+                // The question waits for the drawing to stand still.
+                std::thread::sleep(std::time::Duration::from_millis(450));
+                settle(&mut h);
+                if view == "macro-properties-rna" {
+                    h.get_by_label("RNA/DNA").click();
+                    h.run_steps(3);
                 }
             }
             "macro-sequence" | "macro-antisense" | "macro-double" => {

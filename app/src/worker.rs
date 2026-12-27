@@ -21,6 +21,8 @@ pub enum Purpose {
     Preview,
     Check,
     Values,
+    /// Properties of macromolecules, as Indigo's JSON.
+    MacroValues,
     /// Text for the clipboard, and the structure it stands for.
     Copy(Box<Struct>),
 }

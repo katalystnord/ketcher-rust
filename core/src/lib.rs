@@ -13,6 +13,7 @@ pub mod library;
 pub mod model;
 pub mod mol;
 pub mod monomers;
+pub mod properties;
 pub mod scene;
 pub mod strands;
 pub mod svg;

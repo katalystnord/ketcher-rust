@@ -93,6 +93,7 @@ icons! {
     "macromolecules-mode"
     "snake-layout-mode"
     "sequence-layout-mode"
+    "calculate-properties"
     "antisense-strand"
     "sugar"
     "base"

@@ -21,6 +21,7 @@ use crate::create::CreateForm;
 use crate::dialogs::{self, Answer, Dialog, Libraries, SaveForm, TemplateForm};
 use crate::files::{self, Read, Save};
 use crate::macromolecules::Panel;
+use crate::properties::Measuring;
 use crate::sequence::Sequencing;
 use crate::settings::{self, Settings};
 use crate::theme::{self, icon_button};
@@ -330,6 +331,7 @@ pub struct Ketcher {
     pub library: Library,
     pub panel: Panel,
     pub sequencing: Sequencing,
+    pub measuring: Measuring,
     recent: Vec<&'static str>,
     rings: Vec<Rc<ketcher_core::edit::Template>>,
     /// Transformation being calculated, and the document it is for.
@@ -418,6 +420,7 @@ impl Ketcher {
             library,
             panel,
             sequencing: Sequencing::default(),
+            measuring: Measuring::default(),
             recent: Vec::new(),
             rings: library::read(library::RINGS),
             pending: None,
@@ -710,7 +713,7 @@ impl Ketcher {
     // ---- clipboard ----
 
     /// The selection, or everything when nothing is selected.
-    fn chosen_part(&self) -> Struct {
+    pub(crate) fn chosen_part(&self) -> Struct {
         let e = &self.editor;
         if e.selection.is_empty() { e.doc.clone() } else { e.doc.copy(&e.selection) }
     }
@@ -1014,6 +1017,10 @@ impl Ketcher {
                     *results = Some(dialogs::check_results(&self.own_checks, &json));
                 }
             }
+            (Purpose::MacroValues, result) => match result {
+                Ok(Output::Text(json)) => self.measured(&json),
+                _ => self.measuring.chains.clear(),
+            },
             (Purpose::Values, Ok(Output::Values(v))) => {
                 if let Some(Dialog::Values { values, .. }) = &mut self.dialog {
                     *values = Some(v);
@@ -1488,6 +1495,15 @@ impl Ketcher {
                 divide(ui);
                 self.typing_buttons(ui);
             }
+            if self.is_macro {
+                divide(ui);
+                let on = self.measuring.shown;
+                let name = "Calculate properties";
+                if theme::icon_button(ui, "calculate-properties", name, on).clicked() {
+                    self.measuring.shown = !on;
+                    self.measure_soon();
+                }
+            }
             if self.worker.is_busy() {
                 ui.add(egui::Spinner::new().size(16.0).color(theme::PRIMARY));
             }
@@ -1815,6 +1831,9 @@ impl Ketcher {
                 other => self.dialog = Dialog::from_request(self, other),
             }
         }
+        let canvas = self.canvas;
+        self.properties_window(ui, canvas);
+        self.measure(&ctx);
         dialogs::show(self, &ctx);
         self.closing(&ctx);
     }

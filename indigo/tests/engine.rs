@@ -105,3 +105,15 @@ fn reactions() {
     assert!(e.convert(&k, Input::Auto, Format::MolV2000, &[]).unwrap().starts_with("$RXN"));
     assert!(e.convert(&k, Input::Auto, Format::RdfV2000, &[]).unwrap().contains("$RDFILE"));
 }
+
+#[test]
+fn macromolecule_properties() {
+    let Some(mut e) = engine() else { return };
+    let library = std::fs::read_to_string("../core/data/monomers.ket").unwrap();
+    e.set_monomers(&library);
+    let helm = "RNA1{R(A)P.R(C)P.R(G)P.R(U)}|PEPTIDE1{A.C.D}$$$$V2.0";
+    let ket = e.open(helm, Input::Helm, false, &[]).unwrap();
+    let json = e.macro_properties(&ket, 0.14, 2e-7, &[]).unwrap();
+    println!("{json}");
+    assert!(json.contains("mass"), "{json}");
+}
