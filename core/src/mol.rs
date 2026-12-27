@@ -849,7 +849,7 @@ pub fn read_sdf(text: &str) -> Vec<SdfRecord> {
     let mut out = Vec::new();
     let mut record = SdfRecord::default();
     let mut in_mol = true;
-    let mut lines = text.lines();
+    let mut lines = text.lines().peekable();
     while let Some(line) = lines.next() {
         if line.starts_with("$$$$") {
             if !record.molfile.trim().is_empty() {
@@ -864,7 +864,9 @@ pub fn read_sdf(text: &str) -> Vec<SdfRecord> {
         } else if let Some(rest) = line.strip_prefix('>') {
             let name = rest.split_once('<').and_then(|(_, r)| r.rsplit_once('>'));
             let Some((name, _)) = name else { continue };
-            let value: Vec<&str> = lines.by_ref().take_while(|l| !l.trim().is_empty()).collect();
+            // Some files leave out the empty line after the last value.
+            let more = |l: &&str| !l.trim().is_empty() && !l.starts_with("$$$$");
+            let value: Vec<&str> = std::iter::from_fn(|| lines.next_if(more)).collect();
             record.props.push((name.trim().into(), value.join("\n")));
         }
     }

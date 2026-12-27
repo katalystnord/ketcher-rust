@@ -1,0 +1,28 @@
+[package]
+name = "ketcher"
+description = "A chemical structure editor: Ketcher in Rust and egui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+ketcher-core = { path = "../core" }
+ketcher-indigo = { path = "../indigo" }
+eframe = "0.35"
+egui_extras = { version = "0.35", features = ["svg", "image"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
+rfd = "0.17"
+arboard = "3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+resvg = "0.45"
+
+[dev-dependencies]
+egui_kittest = "0.35"
+
+[lints]
+workspace = true

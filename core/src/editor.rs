@@ -1,0 +1,1449 @@
+//! The editor without its window: what every tool does with the pointer.
+//! Positions are in bond lengths, as in the model.
+
+use std::collections::BTreeSet;
+use std::f64::consts::PI;
+use std::rc::Rc;
+
+use crate::edit::{End, History, Merge, REACH, Selection, Template};
+use crate::font;
+use crate::geom::{Rect, Vec2, dist_to_segment, in_polygon, snap_angle, v2};
+use crate::model::*;
+use crate::scene::{Form, Item, Options, Scene};
+use crate::topology::Topology;
+
+/// Directions of new bonds, rings and chains snap to this step.
+const SNAP: f64 = PI / 12.0;
+/// Arrows this close to an axis lie on it.
+const ARROW_SNAP: f64 = PI / 36.0;
+/// How far the pointer moves before a press becomes a drag, in pixels.
+const DRAG: f64 = 10.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectMode {
+    Rectangle,
+    Lasso,
+    /// Whole molecules at once.
+    Structure,
+}
+
+#[derive(Debug, Clone)]
+pub enum Tool {
+    Hand,
+    Select(SelectMode),
+    Erase,
+    Atom(Box<Atom>),
+    Bond {
+        kind: u8,
+        stereo: u8,
+    },
+    Chain,
+    Charge(i32),
+    Template(Rc<Template>),
+    /// A functional group, salt or solvent. `lone` ones never attach.
+    Group {
+        template: Rc<Template>,
+        lone: bool,
+    },
+    SGroup,
+    RGroupLabel,
+    RGroupFragment,
+    AttachmentPoint,
+    Plus,
+    Arrow(String),
+    MultitailArrow,
+    Map,
+    Unmap,
+    Shape(String),
+    Text,
+    Image,
+    Paste(Rc<Struct>),
+}
+
+/// Something only a dialog can finish.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Request {
+    Atoms(Vec<Id>),
+    Bonds(Vec<Id>),
+    SGroup {
+        id: Option<Id>,
+        atoms: BTreeSet<Id>,
+    },
+    /// Choose the R-groups an atom stands for, or make such an atom.
+    RGroupLabel {
+        atom: Option<Id>,
+        at: Vec2,
+    },
+    RGroupFragment(Id),
+    RGroupLogic(u32),
+    AttachmentPoints(Id),
+    Text {
+        id: Option<Id>,
+        at: Vec2,
+    },
+    Image(Vec2),
+    /// The structure to change is part of an abbreviation, which would have to go.
+    RemoveAbbreviation(Id),
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Pointer {
+    pub at: Vec2,
+    pub shift: bool,
+    /// Turns snapping off, and copies what is dragged.
+    pub ctrl: bool,
+    /// Selects whole molecules.
+    pub alt: bool,
+}
+
+/// A point of an item that can be dragged to change its form.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Handle {
+    ArrowEnd(Id, usize),
+    ArrowHeight(Id),
+    /// Which x and which y of a shape's two points.
+    ShapeCorner(Id, usize, usize),
+    ImageCorner(Id, usize),
+    MultitailHead(Id),
+    MultitailSpine(Id, usize),
+    MultitailTails(Id),
+    MultitailTail(Id, usize),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Drag {
+    /// Nothing yet, or nothing at all.
+    Idle,
+    Move,
+    Marquee,
+    Rotate {
+        center: Vec2,
+        from: f64,
+    },
+    Resize(Handle),
+    /// The tool's own drag.
+    Tool,
+}
+
+struct Gesture {
+    start: Vec2,
+    /// The document before the gesture.
+    base: Struct,
+    item: Option<Item>,
+    drag: Drag,
+    moved: bool,
+    path: Vec<Vec2>,
+    /// The selection before a marquee with Shift.
+    kept: Selection,
+}
+
+pub struct Editor {
+    pub doc: Struct,
+    pub selection: Selection,
+    pub tool: Tool,
+    pub options: Options,
+    pub hover: Option<Item>,
+    /// What letting go now would join.
+    pub merge: Merge,
+    /// Outline of the area being selected.
+    pub marquee: Vec<Vec2>,
+    /// Line drawn while mapping atoms.
+    pub link: Option<[Vec2; 2]>,
+    /// What is about to be pasted, where it would land.
+    pub ghost: Option<Struct>,
+    /// Angle or count of the drag in progress.
+    pub info: String,
+    pub rotation_step: f64,
+    pub scene: Scene,
+    pub topology: Topology,
+    /// Grows with every change to the document.
+    pub revision: u64,
+    pub requests: Vec<Request>,
+    history: History,
+    gesture: Option<Gesture>,
+}
+
+impl Default for Editor {
+    fn default() -> Self {
+        Editor::new(Struct::default(), Options::default())
+    }
+}
+
+/// The point at `a` or beyond in the pointer's direction, a bond length away.
+fn bond_end(from: Vec2, p: &Pointer) -> Vec2 {
+    let angle = (p.at - from).angle();
+    from + Vec2::from_angle(if p.ctrl { angle } else { snap_angle(angle, SNAP) })
+}
+
+fn degrees(angle: f64) -> String {
+    let d = angle.to_degrees().round() % 360.0;
+    format!(
+        "{}\u{ba}",
+        if d > 180.0 {
+            d - 360.0
+        } else if d <= -180.0 {
+            d + 360.0
+        } else {
+            d
+        }
+    )
+}
+
+fn arrow_end(from: Vec2, to: Vec2, free: bool) -> Vec2 {
+    let v = to - from;
+    let axis = snap_angle(v.angle(), PI / 2.0);
+    let near = (v.angle() - axis).abs() <= ARROW_SNAP;
+    if near && !free { from + Vec2::from_angle(axis) * v.len() } else { to }
+}
+
+fn is_curved(mode: &str) -> bool {
+    mode.starts_with("elliptical-arc")
+}
+
+impl Editor {
+    pub fn new(doc: Struct, options: Options) -> Editor {
+        let topology = Topology::new(&doc, options.valence_mode);
+        let scene = Scene::with_topology(&doc, &topology, &options);
+        Editor {
+            doc,
+            selection: Selection::new(),
+            tool: Tool::Select(SelectMode::Rectangle),
+            options,
+            hover: None,
+            merge: Merge::default(),
+            marquee: Vec::new(),
+            link: None,
+            ghost: None,
+            info: String::new(),
+            rotation_step: 15.0,
+            scene,
+            topology,
+            revision: 0,
+            requests: Vec::new(),
+            history: History::default(),
+            gesture: None,
+        }
+    }
+
+    /// Bring the scene up to date with the document and options.
+    pub fn refresh(&mut self) {
+        self.topology = Topology::new(&self.doc, self.options.valence_mode);
+        self.scene = Scene::with_topology(&self.doc, &self.topology, &self.options);
+        self.revision += 1;
+    }
+
+    fn settle(&mut self) {
+        let all = self.doc.select_all();
+        let doc = &self.doc;
+        self.selection.retain(|i| {
+            all.contains(i)
+                || matches!(i, Item::SGroup(g) | Item::SGroupData(g) if doc.sgroups.contains(*g))
+        });
+        self.hover = None;
+        self.merge = Merge::default();
+        self.refresh();
+    }
+
+    /// Change the document as one step of undo.
+    pub fn edit<T>(&mut self, change: impl FnOnce(&mut Struct) -> T) -> T {
+        self.cancel();
+        let before = self.doc.clone();
+        let out = change(&mut self.doc);
+        if self.history.record(before, &self.doc) {
+            self.settle();
+        }
+        out
+    }
+
+    /// Start over with another document, which cannot be undone.
+    pub fn open(&mut self, doc: Struct) {
+        self.gesture = None;
+        self.doc = doc;
+        self.selection.clear();
+        self.history.clear();
+        self.settle();
+    }
+
+    pub fn undo(&mut self) {
+        self.cancel();
+        if self.history.undo(&mut self.doc) {
+            self.settle();
+        }
+    }
+    pub fn redo(&mut self) {
+        self.cancel();
+        if self.history.redo(&mut self.doc) {
+            self.settle();
+        }
+    }
+    pub fn can_undo(&self) -> bool {
+        self.history.can_undo()
+    }
+    pub fn can_redo(&self) -> bool {
+        self.history.can_redo()
+    }
+
+    /// Drop a gesture in progress and what it did.
+    pub fn cancel(&mut self) {
+        if let Some(g) = self.gesture.take() {
+            self.doc = g.base;
+            self.settle();
+        }
+        self.marquee.clear();
+        self.link = None;
+        self.info.clear();
+        self.merge = Merge::default();
+    }
+
+    pub fn is_dragging(&self) -> bool {
+        self.gesture.as_ref().is_some_and(|g| g.moved)
+    }
+
+    pub fn delete_selection(&mut self) {
+        let sel = std::mem::take(&mut self.selection);
+        self.edit(|s| s.delete(&sel));
+    }
+
+    pub fn paste(&mut self, other: &Struct) {
+        self.selection = self.edit(|s| s.paste(other));
+    }
+
+    /// The named abbreviation an atom is inside of, if any.
+    pub fn abbreviation_of(&self, atom: Id) -> Option<Id> {
+        let named = |g: &SGroup| g.kind == "SUP" && !g.is_unnamed_superatom();
+        let mut groups = self.doc.sgroups.iter();
+        groups.find(|(_, g)| named(g) && g.atoms.contains(&atom)).map(|(id, _)| id)
+    }
+
+    // ---- choosing tools ----
+
+    /// Pick up a tool. With a selection, atoms, bonds, charges and the like
+    /// are applied to that instead, and the tool in hand stays.
+    pub fn choose(&mut self, tool: Tool) {
+        self.cancel();
+        let atoms: Vec<Id> = self
+            .selection
+            .iter()
+            .filter_map(|i| if let Item::Atom(a) = i { Some(*a) } else { None })
+            .collect();
+        let bonds: Vec<Id> = self
+            .selection
+            .iter()
+            .filter_map(|i| if let Item::Bond(b) = i { Some(*b) } else { None })
+            .collect();
+        match &tool {
+            Tool::Erase if !self.selection.is_empty() => return self.delete_selection(),
+            Tool::Atom(_) | Tool::Charge(_) if !atoms.is_empty() => {
+                if let Some(g) = atoms.iter().find_map(|a| self.abbreviation_of(*a)) {
+                    return self.requests.push(Request::RemoveAbbreviation(g));
+                }
+                self.edit(|s| {
+                    for a in atoms {
+                        apply_to_atom(s, &tool, a);
+                    }
+                });
+                return self.selection.clear();
+            }
+            Tool::Bond { kind, stereo } if !bonds.is_empty() => {
+                let like = Bond::new(0, 0, *kind, *stereo);
+                self.edit(|s| {
+                    for b in &bonds {
+                        if let Some(b) = s.bonds.get_mut(*b) {
+                            (b.kind, b.stereo) = (like.kind, like.stereo);
+                        }
+                    }
+                    let ends = |b: &Id| s.bonds.get(*b).map(|b| b.begin);
+                    let touched: Vec<Id> = bonds.iter().filter_map(ends).collect();
+                    s.update_stereo(&touched);
+                });
+                return self.selection.clear();
+            }
+            Tool::SGroup if !self.doc.atoms_of(&self.selection).is_empty() => {
+                let atoms = self.doc.atoms_of(&self.selection);
+                return self.requests.push(Request::SGroup { id: None, atoms });
+            }
+            Tool::RGroupFragment if !atoms.is_empty() => {
+                return self.requests.push(Request::RGroupFragment(atoms[0]));
+            }
+            Tool::Hand | Tool::Select(_) => {}
+            _ => self.selection.clear(),
+        }
+        self.hover = None;
+        self.ghost = None;
+        self.tool = tool;
+    }
+
+    /// Use a tool on what is under the pointer without picking it up, as the
+    /// keyboard shortcuts do. Returns whether there was something to use it on.
+    pub fn use_on_hover(&mut self, tool: &Tool) -> bool {
+        let Some(item) = self.hover else { return false };
+        match (tool, item) {
+            (Tool::Atom(_) | Tool::Charge(_), Item::Atom(a)) => {
+                if let Some(g) = self.abbreviation_of(a) {
+                    self.requests.push(Request::RemoveAbbreviation(g));
+                } else {
+                    self.edit(|s| apply_to_atom(s, tool, a));
+                }
+            }
+            (Tool::Bond { .. } | Tool::Template(_), Item::Atom(_) | Item::Bond(_)) => {
+                self.edit_with_tool(tool, item);
+            }
+            (Tool::Erase, item) => {
+                let sel = Selection::from([item]);
+                self.edit(|s| s.delete(&sel));
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn edit_with_tool(&mut self, tool: &Tool, item: Item) {
+        let before = std::mem::replace(&mut self.tool, tool.clone());
+        let base = self.doc.clone();
+        self.click(&Pointer::default(), Some(item));
+        if self.history.record(base, &self.doc) {
+            self.settle();
+        }
+        self.tool = before;
+    }
+
+    // ---- finding things ----
+
+    /// The closest item at a point, of the kinds wanted.
+    pub fn pick(&self, p: Vec2, wanted: &dyn Fn(Item) -> bool) -> Option<Item> {
+        let (s, scale) = (&self.doc, self.options.scale);
+        let mut best: Option<(f64, Item)> = None;
+        let mut offer = |d: f64, limit: f64, item: Item| {
+            if d < limit && best.is_none_or(|b| d < b.0) {
+                best = Some((d, item));
+            }
+        };
+        if wanted(Item::SGroupData(0)) {
+            let inside = |r: &Rect| r.scale(1.0 / scale).contains(p);
+            if let Some((id, _)) = self.scene.data.iter().find(|(_, r)| inside(r)) {
+                return Some(Item::SGroupData(*id));
+            }
+        }
+        if wanted(Item::Atom(0)) {
+            for (id, a) in s.atoms.iter() {
+                if a.pos.dist(p) < REACH && s.contracted_group_of(id).is_none() {
+                    offer(a.pos.dist(p), REACH, Item::Atom(id));
+                }
+            }
+        }
+        if wanted(Item::Bond(0)) {
+            let half_width = 0.5 * self.options.font_size / scale;
+            for (id, b) in s.bonds.iter() {
+                let (a, z) = (self.drawn_pos(b.begin), self.drawn_pos(b.end));
+                let within = (p - a).dot(z - a) > 0.0 && (p - z).dot(a - z) > 0.0;
+                if within && dist_to_segment(p, a, z) < half_width {
+                    offer(p.dist(a.lerp(z, 0.5)), f64::INFINITY, Item::Bond(id));
+                }
+            }
+        }
+        if wanted(Item::SGroup(0)) {
+            for (id, g) in s.sgroups.iter() {
+                if g.is_contracted() {
+                    let c = s.contracted_pos(g);
+                    let w = font::width(&g.name, self.options.font_size, font::Style::default());
+                    let r = Rect::centered(c, w / scale + 0.2, 0.6);
+                    if r.contains(p) {
+                        offer(p.dist(c).min(REACH / 2.0), REACH, Item::SGroup(id));
+                    }
+                } else if let Some(r) = self.scene.brackets.get(&id) {
+                    let r = r.scale(1.0 / scale);
+                    if p.y > r.min.y && p.y < r.max.y {
+                        let d = (p.x - r.min.x).abs().min((p.x - r.max.x).abs());
+                        offer(d, 0.2, Item::SGroup(id));
+                    }
+                }
+            }
+        }
+        if wanted(Item::Arrow(0)) {
+            for (id, a) in s.arrows.iter() {
+                let top = curve_top(a);
+                let d = dist_to_segment(p, a.pos[0], a.pos[1]).min(top.map_or(9.0, |t| t.dist(p)));
+                offer(d, 0.3, Item::Arrow(id));
+            }
+        }
+        if wanted(Item::Multitail(0)) {
+            for (id, m) in s.multitail_arrows.iter() {
+                let at = |y: f64| v2(m.spine[0].x, y);
+                let mut d = dist_to_segment(p, m.spine[0], m.spine[1]);
+                d = d.min(dist_to_segment(p, at(m.head.y), m.head));
+                for t in &m.tails {
+                    d = d.min(dist_to_segment(p, *t, at(t.y)));
+                }
+                offer(d, 0.3, Item::Multitail(id));
+            }
+        }
+        if wanted(Item::Plus(0)) {
+            for (id, c) in s.pluses.iter() {
+                offer((p.x - c.x).abs().max((p.y - c.y).abs()), 0.3, Item::Plus(id));
+            }
+        }
+        if wanted(Item::Shape(0)) {
+            for (id, x) in s.shapes.iter() {
+                offer(dist_to_shape(p, x), 0.3, Item::Shape(id));
+            }
+        }
+        if wanted(Item::Text(0)) {
+            for (id, t) in s.texts.iter() {
+                let r = Rect::new(t.pos, t.pos + t.size);
+                let near = v2(p.x.clamp(r.min.x, r.max.x), p.y.clamp(r.min.y, r.max.y));
+                offer(near.dist(p), REACH, Item::Text(id));
+            }
+        }
+        if wanted(Item::RGroup(0)) {
+            for m in &self.scene.marks {
+                if let (Item::RGroup(n), Form::Text { pos, text, size, style, .. }) =
+                    (m.item, &m.form)
+                {
+                    let w = font::width(text, *size, *style);
+                    let r = Rect::new(*pos + v2(0.0, -size), *pos + v2(w, size * 0.3));
+                    if r.scale(1.0 / scale).contains(p) {
+                        offer(0.0, REACH, Item::RGroup(n));
+                    }
+                }
+            }
+        }
+        if best.is_none() && wanted(Item::Image(0)) {
+            for (id, m) in s.images.iter() {
+                if m.rect.expand(0.1, 0.1).contains(p) {
+                    best = Some((0.0, Item::Image(id)));
+                }
+            }
+        }
+        best.map(|b| b.1)
+    }
+
+    /// Where a bond to this atom is drawn to.
+    fn drawn_pos(&self, atom: Id) -> Vec2 {
+        let group = self.doc.contracted_group_of(atom).and_then(|g| self.doc.sgroups.get(g));
+        group.map_or_else(|| self.doc.pos(atom), |g| self.doc.contracted_pos(g))
+    }
+
+    /// Handles of an item, where they are.
+    pub fn handles(&self, item: Item) -> Vec<(Handle, Vec2)> {
+        let s = &self.doc;
+        match item {
+            Item::Arrow(i) => s.arrows.get(i).map_or(Vec::new(), |a| {
+                let mut out =
+                    vec![(Handle::ArrowEnd(i, 0), a.pos[0]), (Handle::ArrowEnd(i, 1), a.pos[1])];
+                out.extend(curve_top(a).map(|t| (Handle::ArrowHeight(i), t)));
+                out
+            }),
+            Item::Shape(i) => s.shapes.get(i).map_or(Vec::new(), |x| {
+                let corner =
+                    |a: usize, b: usize| (Handle::ShapeCorner(i, a, b), v2(x.pos[a].x, x.pos[b].y));
+                match x.mode.as_str() {
+                    "line" => vec![corner(0, 0), corner(1, 1)],
+                    _ => vec![corner(0, 0), corner(1, 1), corner(0, 1), corner(1, 0)],
+                }
+            }),
+            Item::Image(i) => s.images.get(i).map_or(Vec::new(), |m| {
+                let corners = m.rect.corners().into_iter().enumerate();
+                corners.map(|(n, c)| (Handle::ImageCorner(i, n), c)).collect()
+            }),
+            Item::Multitail(i) => s.multitail_arrows.get(i).map_or(Vec::new(), |m| {
+                let mut out = vec![
+                    (Handle::MultitailHead(i), m.head),
+                    (Handle::MultitailSpine(i, 0), m.spine[0]),
+                    (Handle::MultitailSpine(i, 1), m.spine[1]),
+                ];
+                for (n, t) in m.tails.iter().enumerate() {
+                    let outer = t.y == m.spine[0].y || t.y == m.spine[1].y;
+                    let kind =
+                        if outer { Handle::MultitailTails(i) } else { Handle::MultitailTail(i, n) };
+                    out.push((kind, *t));
+                }
+                out
+            }),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Center and grip of the rotation handle, when there is something to turn.
+    pub fn rotation_handle(&self) -> Option<(Vec2, Vec2)> {
+        let sel = &self.selection;
+        if !matches!(self.tool, Tool::Select(_)) || sel.is_empty() {
+            return None;
+        }
+        let turns = |i: &Item| !matches!(i, Item::Image(_) | Item::Multitail(_));
+        let atoms = self.doc.atoms_of(sel);
+        let others = sel
+            .iter()
+            .any(|i| matches!(i, Item::Arrow(_) | Item::Shape(_) | Item::Text(_) | Item::Plus(_)));
+        if !sel.iter().all(turns) || (atoms.len() < 2 && !others) {
+            return None;
+        }
+        let r = self.doc.selection_bounds(sel)?;
+        Some((self.turning_point(sel)?, v2(r.center().x, r.min.y - 0.9)))
+    }
+
+    /// A selection hanging on the rest by one atom turns around that atom,
+    /// anything else around its middle.
+    pub fn turning_point(&self, sel: &Selection) -> Option<Vec2> {
+        let atoms = self.doc.atoms_of(sel);
+        let links: Vec<(Id, &Bond)> = self
+            .doc
+            .bonds
+            .iter()
+            .filter(|(_, b)| atoms.contains(&b.begin) != atoms.contains(&b.end))
+            .collect();
+        let mut inner: Vec<Id> = links
+            .iter()
+            .map(|(id, b)| {
+                // A selected bond brings its far atom along as the center.
+                let outside = sel.contains(&Item::Bond(*id));
+                if atoms.contains(&b.begin) != outside { b.begin } else { b.end }
+            })
+            .collect();
+        inner.dedup();
+        match inner[..] {
+            [a] => Some(self.doc.pos(a)),
+            _ => self.doc.selection_bounds(sel).map(Rect::center),
+        }
+    }
+
+    fn wants(&self, item: Item) -> bool {
+        use Item::*;
+        match &self.tool {
+            Tool::Hand | Tool::Image | Tool::Paste(_) => false,
+            Tool::Select(_) | Tool::Erase => item != Decoration,
+            Tool::Atom(_) | Tool::Template(_) if matches!(item, SGroup(_)) => true,
+            Tool::Atom(_) | Tool::Charge(_) | Tool::RGroupLabel => matches!(item, Atom(_)),
+            Tool::AttachmentPoint | Tool::Map | Tool::Unmap => matches!(item, Atom(_)),
+            Tool::Bond { .. } => matches!(item, Atom(_) | Bond(_) | SGroup(_)),
+            Tool::Template(_) | Tool::Chain => matches!(item, Atom(_) | Bond(_)),
+            Tool::Group { .. } => matches!(item, Atom(_) | SGroup(_)),
+            Tool::RGroupFragment => matches!(item, Atom(_) | Bond(_) | RGroup(_)),
+            Tool::SGroup => matches!(item, Atom(_) | Bond(_) | SGroup(_) | SGroupData(_)),
+            Tool::Plus => matches!(item, Plus(_)),
+            Tool::Arrow(_) | Tool::MultitailArrow => matches!(item, Arrow(_) | Multitail(_)),
+            Tool::Shape(_) => matches!(item, Shape(_)),
+            Tool::Text => matches!(item, Text(_)),
+        }
+    }
+
+    /// Collapsed groups count for tools that attach things, brackets do not.
+    fn find(&self, p: Vec2) -> Option<Item> {
+        let found = self.pick(p, &|i| self.wants(i));
+        let attaches = matches!(
+            self.tool,
+            Tool::Atom(_) | Tool::Bond { .. } | Tool::Template(_) | Tool::Group { .. }
+        );
+        found.filter(|i| match i {
+            Item::SGroup(g) if attaches => {
+                self.doc.sgroups.get(*g).is_some_and(SGroup::is_contracted)
+            }
+            _ => true,
+        })
+    }
+
+    /// The atom to attach to: an atom itself, or a collapsed group's.
+    fn atom_of(&self, item: Option<Item>) -> Option<Id> {
+        match item? {
+            Item::Atom(a) => Some(a),
+            Item::SGroup(g) => self.doc.contracted_atom(self.doc.sgroups.get(g)?),
+            _ => None,
+        }
+    }
+
+    // ---- the pointer ----
+
+    /// Move without a button down.
+    pub fn hover(&mut self, p: &Pointer) {
+        self.hover = self.find(p.at);
+        self.ghost = match &self.tool {
+            Tool::Paste(s) => s.bounds().map(|r| {
+                let mut s = (**s).clone();
+                s.translate(p.at - r.center());
+                s
+            }),
+            _ => None,
+        };
+        self.merge = Merge::default();
+    }
+
+    pub fn leave(&mut self) {
+        self.hover = None;
+        self.ghost = None;
+    }
+
+    pub fn press(&mut self, p: &Pointer) {
+        self.cancel();
+        let item = self.find(p.at);
+        let mut g = Gesture {
+            start: p.at,
+            base: self.doc.clone(),
+            item,
+            drag: Drag::Tool,
+            moved: false,
+            path: vec![p.at],
+            kept: Selection::new(),
+        };
+        let handle = item.and_then(|i| {
+            let handles = self.handles(i).into_iter();
+            handles
+                .map(|(h, at)| (at.dist(p.at), h))
+                .filter(|(d, _)| *d < 0.2)
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+        });
+        let reshapes = matches!(
+            self.tool,
+            Tool::Select(_) | Tool::Arrow(_) | Tool::MultitailArrow | Tool::Shape(_)
+        );
+        if let (Some((_, h)), true, false) = (handle, reshapes, p.shift) {
+            g.drag = Drag::Resize(h);
+            self.selection = item.into_iter().collect();
+        } else {
+            match self.tool {
+                Tool::Select(mode) => {
+                    let turn = self.rotation_handle().filter(|(_, grip)| grip.dist(p.at) < 0.3);
+                    if let Some((center, grip)) = turn {
+                        g.drag = Drag::Rotate { center, from: (grip - center).angle() };
+                    } else if let Some(i) = item {
+                        self.press_item(i, mode == SelectMode::Structure || p.alt, p.shift);
+                        g.drag = Drag::Move;
+                    } else {
+                        if p.shift {
+                            g.kept = self.selection.clone();
+                        } else {
+                            self.selection.clear();
+                        }
+                        g.drag = Drag::Marquee;
+                    }
+                }
+                Tool::Erase | Tool::SGroup if item.is_none() => {
+                    self.selection.clear();
+                    g.drag = Drag::Marquee;
+                }
+                Tool::Plus
+                | Tool::Arrow(_)
+                | Tool::MultitailArrow
+                | Tool::Shape(_)
+                | Tool::Text
+                    if item.is_some() =>
+                {
+                    self.selection = item.into_iter().collect();
+                    g.drag = Drag::Move;
+                }
+                Tool::Text | Tool::Image | Tool::Charge(_) | Tool::Unmap => g.drag = Drag::Idle,
+                _ => {}
+            }
+        }
+        self.gesture = Some(g);
+    }
+
+    fn press_item(&mut self, item: Item, whole: bool, add: bool) {
+        let doc = &self.doc;
+        let new = match item {
+            Item::Atom(a) if whole => doc.selection_of(&doc.component_of(a)),
+            Item::Bond(b) if whole => {
+                let a = doc.bonds.get(b).map_or(0, |b| b.begin);
+                doc.selection_of(&doc.component_of(a))
+            }
+            Item::SGroup(_) => doc.selection_of(&doc.atoms_of(&Selection::from([item]))),
+            Item::RGroup(n) => {
+                let atoms = doc.atoms.iter().filter(|(_, a)| a.rgroup == Some(n));
+                doc.selection_of(&atoms.map(|(id, _)| id).collect())
+            }
+            _ => Selection::from([item]),
+        };
+        let inside = new.iter().all(|i| self.selection.contains(i));
+        if add && inside {
+            self.selection.retain(|i| !new.contains(i));
+        } else if add {
+            self.selection.extend(new);
+        } else if !inside {
+            self.selection = new;
+        }
+    }
+
+    /// Move with the button down. `px` is the size of a pixel in bond lengths.
+    pub fn drag(&mut self, p: &Pointer, px: f64) {
+        let Some(mut g) = self.gesture.take() else { return };
+        if !g.moved && g.start.dist(p.at) < DRAG * px && matches!(g.drag, Drag::Tool | Drag::Move) {
+            self.gesture = Some(g);
+            return;
+        }
+        g.moved = true;
+        self.info.clear();
+        self.merge = Merge::default();
+        match g.drag.clone() {
+            Drag::Idle => {}
+            Drag::Marquee => {
+                g.path.push(p.at);
+                self.marquee = match self.tool {
+                    Tool::Select(SelectMode::Lasso) | Tool::Erase => g.path.clone(),
+                    _ => Rect::new(g.start, p.at).corners().to_vec(),
+                };
+                self.selection = self.enclosed(&self.marquee, p.alt);
+                self.selection.extend(&g.kept);
+            }
+            Drag::Move => {
+                self.doc = g.base.clone();
+                if p.ctrl && matches!(self.tool, Tool::Select(_)) {
+                    let copy = self.doc.copy(&self.selection);
+                    let copied = self.doc.paste(&copy);
+                    self.doc.move_by(&copied, p.at - g.start);
+                    self.show_merge(&copied);
+                } else {
+                    self.doc.move_by(&self.selection, p.at - g.start);
+                    self.show_merge(&self.selection.clone());
+                }
+                self.refresh();
+            }
+            Drag::Rotate { center, from } => {
+                let step = self.rotation_step.to_radians();
+                let turn = (p.at - center).angle() - from;
+                let turn = if p.ctrl { turn } else { snap_angle(turn, step) };
+                self.doc = g.base.clone();
+                self.doc.rotate(&self.selection, center, turn);
+                self.info = degrees(turn);
+                self.show_merge(&self.selection.clone());
+                self.refresh();
+            }
+            Drag::Resize(h) => {
+                self.doc = g.base.clone();
+                resize(&mut self.doc, h, p);
+                self.refresh();
+            }
+            Drag::Tool => {
+                self.doc = g.base.clone();
+                self.drag_tool(&g, p);
+                self.refresh();
+            }
+        }
+        self.gesture = Some(g);
+    }
+
+    fn show_merge(&mut self, moved: &Selection) {
+        // Abbreviations, salts and solvents never merge with what they land on.
+        let atoms = self.doc.atoms_of(moved);
+        let group = |g: &SGroup| g.kind == "SUP" && g.atoms.iter().any(|a| atoms.contains(a));
+        if !self.doc.sgroups.values().any(group) {
+            self.merge = self.doc.find_merge(&atoms);
+        }
+    }
+
+    fn enclosed(&self, area: &[Vec2], whole: bool) -> Selection {
+        let (s, scale) = (&self.doc, self.options.scale);
+        let inside = |p: Vec2| in_polygon(p, area);
+        let all = |ps: &[Vec2]| ps.iter().all(|p| inside(*p));
+        let mut atoms: BTreeSet<Id> =
+            s.atoms.ids().filter(|a| inside(self.drawn_pos(*a))).collect();
+        if whole || matches!(self.tool, Tool::Select(SelectMode::Structure)) {
+            for a in atoms.clone() {
+                atoms.extend(s.component_of(a));
+            }
+        }
+        let mut out: Selection = atoms.into_iter().map(Item::Atom).collect();
+        for (id, b) in s.bonds.iter() {
+            if inside(self.drawn_pos(b.begin).lerp(self.drawn_pos(b.end), 0.5)) {
+                out.insert(Item::Bond(id));
+            }
+        }
+        out.extend(s.arrows.iter().filter(|(_, a)| all(&a.pos)).map(|(i, _)| Item::Arrow(i)));
+        out.extend(s.pluses.iter().filter(|(_, p)| inside(**p)).map(|(i, _)| Item::Plus(i)));
+        out.extend(s.shapes.iter().filter(|(_, x)| all(&x.pos)).map(|(i, _)| Item::Shape(i)));
+        let texts = s.texts.iter().filter(|(_, t)| all(&[t.pos, t.pos + t.size]));
+        out.extend(texts.map(|(i, _)| Item::Text(i)));
+        let images = s.images.iter().filter(|(_, m)| all(&m.rect.corners()));
+        out.extend(images.map(|(i, _)| Item::Image(i)));
+        let tails = s.multitail_arrows.iter();
+        let tails = tails.filter(|(_, m)| inside(m.head) && all(&m.spine) && all(&m.tails));
+        out.extend(tails.map(|(i, _)| Item::Multitail(i)));
+        let data = self.scene.data.iter();
+        let data = data.filter(|(_, r)| inside(r.scale(1.0 / scale).center()));
+        out.extend(data.map(|(i, _)| Item::SGroupData(*i)));
+        out
+    }
+
+    fn drag_tool(&mut self, g: &Gesture, p: &Pointer) {
+        let from = self.atom_of(g.item);
+        match self.tool.clone() {
+            Tool::Atom(like) => {
+                if let Some(a) = from {
+                    let end = bond_end(self.doc.pos(a), p);
+                    self.info = degrees((end - self.doc.pos(a)).angle());
+                    let single = Bond::new(0, 0, bond_type::SINGLE, 0);
+                    self.doc.add_bond(End::Atom(a), End::New(Atom { pos: end, ..*like }), &single);
+                }
+            }
+            Tool::Bond { kind, stereo } => {
+                if let Some(Item::Bond(_)) = g.item {
+                    return;
+                }
+                let start = from.map_or(g.start, |a| self.doc.pos(a));
+                let over = self.pick(p.at, &|i| matches!(i, Item::Atom(_)));
+                let over = self.atom_of(over).filter(|a| Some(*a) != from);
+                let end = bond_end(start, p);
+                let to = over.map_or_else(|| End::New(Atom::new("C", end)), End::Atom);
+                let begin = from.map_or_else(|| End::New(Atom::new("C", start)), End::Atom);
+                self.info = degrees((over.map_or(end, |a| self.doc.pos(a)) - start).angle());
+                self.doc.add_bond(begin, to, &Bond::new(0, 0, kind, stereo));
+            }
+            Tool::Chain => {
+                if let Some(Item::Bond(_)) = g.item {
+                    return;
+                }
+                let start = from.map_or(g.start, |a| self.doc.pos(a));
+                let n = (p.at - start).len().ceil() as usize;
+                let angle = (p.at - start).angle();
+                let angle = if p.ctrl { angle } else { snap_angle(angle, SNAP) };
+                let begin = from.map_or_else(|| End::New(Atom::new("C", start)), End::Atom);
+                let new = self.doc.add_chain(begin, start, angle, n);
+                self.info = n.to_string();
+                let new = new.into_iter().filter(|a| Some(*a) != from).collect();
+                self.merge = self.doc.find_merge(&new);
+            }
+            Tool::Template(t) => self.drag_template(g.item, g.start, p, &t, true),
+            Tool::Group { template, lone } => {
+                let item = g.item.filter(|_| !lone);
+                self.drag_template(item, g.start, p, &template, false);
+            }
+            Tool::Arrow(mode) => {
+                let end = arrow_end(g.start, p.at, p.ctrl);
+                let v = end - g.start;
+                let end = if v.len() < 0.5 { g.start + Vec2::from_angle(v.angle()) } else { end };
+                self.doc.arrows.add(new_arrow(&mode, g.start, end));
+            }
+            Tool::MultitailArrow => {
+                let r = Rect::new(g.start, p.at);
+                self.doc.multitail_arrows.add(new_multitail(r.min, r.max));
+            }
+            Tool::Shape(mode) => {
+                let end = if p.shift { even(g.start, p.at, &mode) } else { p.at };
+                self.doc.shapes.add(Shape { mode, pos: [g.start, end] });
+            }
+            Tool::Map => {
+                if let Some(a) = from {
+                    let over = self.atom_of(self.pick(p.at, &|i| matches!(i, Item::Atom(_))));
+                    let end = over.map_or(p.at, |o| self.doc.pos(o));
+                    self.link = Some([self.doc.pos(a), end]);
+                    self.hover = over.map(Item::Atom);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn drag_template(
+        &mut self,
+        item: Option<Item>,
+        start: Vec2,
+        p: &Pointer,
+        t: &Template,
+        bonds: bool,
+    ) {
+        let snap = |a: f64| if p.ctrl { a } else { snap_angle(a, SNAP) };
+        match (self.atom_of(item), item) {
+            (Some(a), _) => {
+                let v = p.at - self.doc.pos(a);
+                let angle = snap(v.angle());
+                self.info = degrees(angle);
+                let new = self.doc.stamp_on_atom(t, a, Some(angle), v.len() > 1.0);
+                self.merge = self.doc.find_merge(&new.into_iter().collect());
+            }
+            (_, Some(Item::Bond(b))) if bonds => {
+                let flip = self.doc.flip_towards(t, b, p.at);
+                self.doc.stamp_on_bond(t, b, flip);
+            }
+            _ => {
+                let angle = snap((p.at - start).angle());
+                self.info = degrees(angle);
+                self.doc.stamp(t, start, angle);
+            }
+        }
+    }
+
+    pub fn release(&mut self, p: &Pointer) {
+        let Some(g) = self.gesture.take() else { return };
+        let merge = std::mem::take(&mut self.merge);
+        self.info.clear();
+        self.link = None;
+        let area = std::mem::take(&mut self.marquee);
+        let copied = p.ctrl && g.drag == Drag::Move && g.moved;
+        match (&g.drag, g.moved) {
+            (Drag::Marquee, moved) => match self.tool {
+                Tool::Erase if moved => {
+                    let sel = std::mem::take(&mut self.selection);
+                    self.doc.delete(&sel);
+                }
+                Tool::SGroup if moved => {
+                    let atoms = self.doc.atoms_of(&self.enclosed(&area, false));
+                    self.selection = self.doc.selection_of(&atoms);
+                    if !atoms.is_empty() {
+                        self.requests.push(Request::SGroup { id: None, atoms });
+                    }
+                }
+                _ => {}
+            },
+            (Drag::Tool, true) if matches!(self.tool, Tool::Map) => {
+                let over = self.pick(p.at, &|i| matches!(i, Item::Atom(_)));
+                if let (Some(a), Some(b)) = (self.atom_of(g.item), self.atom_of(over)) {
+                    map_atoms(&mut self.doc, a, b);
+                }
+            }
+            (_, true) => self.doc.apply_merge(&merge),
+            (Drag::Move, false) if matches!(self.tool, Tool::Text) => self.click(p, g.item),
+            (Drag::Tool | Drag::Idle, false) => self.click(p, g.item),
+            _ => {}
+        }
+        if copied {
+            // Keep hold of the copy, not of the original.
+            let old = g.base.select_all();
+            self.selection = self.doc.select_all().difference(&old).copied().collect();
+        }
+        if self.history.record(g.base, &self.doc) {
+            self.settle();
+        }
+        self.hover(p);
+    }
+
+    /// Press and release in one place.
+    fn click(&mut self, p: &Pointer, item: Option<Item>) {
+        let atom = self.atom_of(item);
+        let tool = self.tool.clone();
+        // Most tools leave expanded abbreviations alone.
+        let changes = matches!(
+            tool,
+            Tool::Atom(_)
+                | Tool::Bond { .. }
+                | Tool::Charge(_)
+                | Tool::Template(_)
+                | Tool::Chain
+                | Tool::Group { .. }
+                | Tool::RGroupLabel
+                | Tool::AttachmentPoint
+        );
+        let inside = match item {
+            Some(Item::Atom(a)) => self.abbreviation_of(a),
+            Some(Item::Bond(b)) => self.doc.bonds.get(b).and_then(|b| {
+                let begin = self.abbreviation_of(b.begin);
+                begin.filter(|g| self.abbreviation_of(b.end) == Some(*g))
+            }),
+            _ => None,
+        };
+        if let (Some(g), true) = (inside, changes) {
+            return self.requests.push(Request::RemoveAbbreviation(g));
+        }
+        match tool {
+            Tool::Hand | Tool::Select(_) => {}
+            Tool::Erase => {
+                if let Some(i) = item {
+                    self.doc.delete(&Selection::from([i]));
+                }
+            }
+            Tool::Atom(like) => match item {
+                Some(Item::Atom(a)) => self.doc.set_label(a, &like),
+                Some(Item::SGroup(g)) => {
+                    if let Some(a) = self.strip_group(g) {
+                        self.doc.set_label(a, &like);
+                    }
+                }
+                _ => drop(self.doc.add_atom(Atom { pos: p.at, ..*like })),
+            },
+            Tool::Charge(d) => {
+                if let Some(a) = atom {
+                    apply_to_atom(&mut self.doc, &Tool::Charge(d), a);
+                }
+            }
+            Tool::Bond { kind, stereo } => {
+                let like = Bond::new(0, 0, kind, stereo);
+                match (atom, item) {
+                    (Some(a), _) => {
+                        let (there, end) = self.doc.new_bond_end(a, kind);
+                        let end = there.map_or_else(|| End::New(Atom::new("C", end)), End::Atom);
+                        self.doc.add_bond(End::Atom(a), end, &like);
+                    }
+                    (_, Some(Item::Bond(b))) => self.doc.change_bond(b, &like),
+                    _ => {
+                        let turn = if kind == bond_type::SINGLE { -PI / 6.0 } else { 0.0 };
+                        let half = Vec2::from_angle(turn) * 0.5;
+                        let end = |p| End::New(Atom::new("C", p));
+                        self.doc.add_bond(end(p.at - half), end(p.at + half), &like);
+                    }
+                }
+            }
+            Tool::Chain => {
+                if let Some(Item::Bond(b)) = item {
+                    self.doc.change_bond(b, &Bond::new(0, 0, bond_type::SINGLE, 0));
+                }
+            }
+            Tool::Template(t) => match (atom, item) {
+                (Some(a), _) => {
+                    let angle = self.outward(a, p.ctrl);
+                    self.doc.stamp_on_atom(&t, a, angle, false);
+                }
+                (_, Some(Item::Bond(b))) => {
+                    let flip = self.doc.flips_on(&t, b, &self.topology);
+                    let new = self.doc.stamp_on_bond(&t, b, flip);
+                    let merge = self.doc.find_merge(&new.into_iter().collect());
+                    self.doc.apply_merge(&merge);
+                }
+                _ => drop(self.doc.stamp(&t, p.at, 0.0)),
+            },
+            Tool::Group { template, lone } => {
+                let attached = |a: Id| !self.doc.bonds_of(a).is_empty();
+                match (atom, item) {
+                    (Some(a), _) if lone && attached(a) => {
+                        self.doc.stamp(&template, p.at, 0.0);
+                    }
+                    (Some(a), item) => {
+                        let a = match item {
+                            Some(Item::SGroup(g)) => self.strip_group(g).unwrap_or(a),
+                            _ => a,
+                        };
+                        let angle = self.outward(a, p.ctrl);
+                        self.doc.stamp_on_atom(&template, a, angle, false);
+                    }
+                    _ => drop(self.doc.stamp(&template, p.at, 0.0)),
+                }
+            }
+            Tool::SGroup => {
+                let id = match item {
+                    Some(Item::SGroup(g) | Item::SGroupData(g)) => Some(g),
+                    _ => None,
+                };
+                let sel = item.into_iter().collect();
+                let atoms = id
+                    .and_then(|g| self.doc.sgroups.get(g))
+                    .map_or_else(|| self.doc.atoms_of(&sel), |g| g.atoms.iter().copied().collect());
+                if !atoms.is_empty() {
+                    self.requests.push(Request::SGroup { id, atoms });
+                }
+            }
+            Tool::RGroupLabel => {
+                let at = p.at;
+                self.requests.push(Request::RGroupLabel { atom, at });
+            }
+            Tool::RGroupFragment => match item {
+                Some(Item::RGroup(n)) => self.requests.push(Request::RGroupLogic(n)),
+                Some(Item::Atom(a)) => self.requests.push(Request::RGroupFragment(a)),
+                Some(Item::Bond(b)) => {
+                    let a = self.doc.bonds.get(b).map(|b| b.begin);
+                    self.requests.extend(a.map(Request::RGroupFragment));
+                }
+                _ => {}
+            },
+            Tool::AttachmentPoint => {
+                self.requests.extend(atom.map(Request::AttachmentPoints));
+            }
+            Tool::Plus => drop(self.doc.pluses.add(p.at)),
+            Tool::Arrow(mode) => {
+                self.doc.arrows.add(new_arrow(&mode, p.at, p.at + v2(1.0, 0.0)));
+            }
+            Tool::MultitailArrow => {
+                self.doc.multitail_arrows.add(new_multitail(p.at, p.at + v2(1.5, 1.0)));
+            }
+            Tool::Map => {
+                if let Some(a) = atom {
+                    map_atoms(&mut self.doc, a, a);
+                }
+            }
+            Tool::Unmap => {
+                let aam = atom.and_then(|a| self.doc.atoms.get(a)).map_or(0, |a| a.aam);
+                if aam != 0 {
+                    let of = self.doc.atoms.values_mut().filter(|a| a.aam == aam);
+                    of.for_each(|a| a.aam = 0);
+                }
+            }
+            Tool::Shape(_) => {}
+            Tool::Text => {
+                let id = if let Some(Item::Text(t)) = item { Some(t) } else { None };
+                self.requests.push(Request::Text { id, at: p.at });
+            }
+            Tool::Image => self.requests.push(Request::Image(p.at)),
+            Tool::Paste(s) => {
+                if let Some(r) = s.bounds() {
+                    let mut s = (*s).clone();
+                    s.translate(p.at - r.center());
+                    let new = self.doc.paste(&s);
+                    self.show_merge(&new);
+                    let merge = std::mem::take(&mut self.merge);
+                    self.doc.apply_merge(&merge);
+                    self.selection = new;
+                }
+            }
+        }
+    }
+
+    /// Direction for a ring on an atom's end: straight on from its only
+    /// neighbor. `None` leaves it to the free space around the atom.
+    fn outward(&self, atom: Id, free: bool) -> Option<f64> {
+        match self.doc.bonds_of(atom)[..] {
+            [] => Some(0.0),
+            [b] => {
+                let near = self.doc.bonds.get(b)?.other(atom);
+                let angle = (self.doc.pos(atom) - self.doc.pos(near)).angle();
+                Some(if free { angle } else { snap_angle(angle, SNAP) })
+            }
+            _ => None,
+        }
+    }
+
+    /// Leave only the attachment atom of a collapsed group.
+    fn strip_group(&mut self, group: Id) -> Option<Id> {
+        let g = self.doc.sgroups.get(group)?;
+        let (keep, at) = (self.doc.contracted_atom(g)?, self.doc.contracted_pos(g));
+        let rest = g.atoms.iter().filter(|a| **a != keep).map(|a| Item::Atom(*a)).collect();
+        self.doc.sgroups.remove(group);
+        self.doc.delete(&rest);
+        self.doc.atoms.get_mut(keep)?.pos = at;
+        Some(keep)
+    }
+
+    /// With a selection tool, open what is under the pointer.
+    pub fn double_click(&mut self, p: &Pointer) {
+        if !matches!(self.tool, Tool::Select(_)) {
+            return;
+        }
+        self.cancel();
+        let chosen = |sel: &Selection, item: Item| {
+            let mut out: Vec<Id> = sel
+                .iter()
+                .filter_map(|i| match (i, item) {
+                    (Item::Atom(a), Item::Atom(_)) => Some(*a),
+                    (Item::Bond(b), Item::Bond(_)) => Some(*b),
+                    _ => None,
+                })
+                .collect();
+            if let Item::Atom(id) | Item::Bond(id) = item
+                && !out.contains(&id)
+            {
+                out = vec![id];
+            }
+            out
+        };
+        let Some(item) = self.find(p.at) else { return };
+        let request = match item {
+            Item::Atom(a) => match self.abbreviation_of(a) {
+                Some(g) => Request::RemoveAbbreviation(g),
+                None => match self.doc.atoms.get(a) {
+                    Some(x) if x.label == "R#" => Request::RGroupLabel { atom: Some(a), at: x.pos },
+                    _ => Request::Atoms(chosen(&self.selection, item)),
+                },
+            },
+            Item::Bond(b) => {
+                let ends = self.doc.bonds.get(b).map(|b| [b.begin, b.end]);
+                let group = ends.and_then(|[a, z]| {
+                    self.abbreviation_of(a).filter(|g| self.abbreviation_of(z) == Some(*g))
+                });
+                match group {
+                    Some(g) => Request::RemoveAbbreviation(g),
+                    None => Request::Bonds(chosen(&self.selection, item)),
+                }
+            }
+            Item::SGroup(g) | Item::SGroupData(g) => {
+                let Some(group) = self.doc.sgroups.get(g) else { return };
+                if group.is_contracted() {
+                    return self.edit(|s| s.set_expanded(g, true));
+                }
+                let atoms = group.atoms.iter().copied().collect();
+                Request::SGroup { id: Some(g), atoms }
+            }
+            Item::Text(t) => Request::Text { id: Some(t), at: p.at },
+            Item::RGroup(n) => Request::RGroupLogic(n),
+            _ => return,
+        };
+        self.requests.push(request);
+    }
+
+    /// Mirror the selection, or everything.
+    pub fn flip(&mut self, vertical: bool) {
+        let sel =
+            if self.selection.is_empty() { self.doc.select_all() } else { self.selection.clone() };
+        if let Some(center) = self.turning_point(&sel) {
+            self.edit(|s| s.flip(&sel, center, vertical));
+        }
+    }
+}
+
+fn apply_to_atom(s: &mut Struct, tool: &Tool, id: Id) {
+    match tool {
+        Tool::Atom(like) => s.set_label(id, like),
+        Tool::Charge(d) => {
+            let Some(a) = s.atoms.get_mut(id) else { return };
+            let known = crate::elements::element(&a.label).is_some();
+            if known && a.atom_list.is_none() {
+                a.charge = (a.charge + d).clamp(-15, 15);
+            }
+            s.update_stereo(&[id]);
+        }
+        _ => {}
+    }
+}
+
+/// Give two atoms the same mapping number, taking it from any others.
+fn map_atoms(s: &mut Struct, a: Id, b: Id) {
+    let get = |id: Id| s.atoms.get(id).map_or(0, |a| a.aam);
+    let (first, second) = (get(a), get(b));
+    if first != 0 && first == second {
+        return;
+    }
+    let number = if first == 0 { s.next_mapping() } else { first };
+    for (id, atom) in s.atoms.iter_mut() {
+        if id == a || id == b {
+            atom.aam = number;
+        } else if atom.aam != 0 && (atom.aam == first || atom.aam == second) {
+            atom.aam = 0;
+        }
+    }
+}
+
+fn new_arrow(mode: &str, from: Vec2, to: Vec2) -> Arrow {
+    Arrow { mode: mode.into(), pos: [from, to], height: is_curved(mode).then_some(1.0) }
+}
+
+/// Smallest sizes a multi-tailed arrow can have.
+mod multitail {
+    pub const TAIL: f64 = 0.4;
+    pub const HEAD: f64 = 0.5;
+    pub const HEIGHT: f64 = 0.5;
+    pub const EDGE: f64 = 0.15;
+    pub const GAP: f64 = 0.35;
+}
+
+fn new_multitail(min: Vec2, max: Vec2) -> MultitailArrow {
+    let tail = ((max.x - min.x) / 3.0).max(multitail::TAIL);
+    let height = (max.y - min.y).max(multitail::HEIGHT);
+    let x = min.x + tail;
+    let head = v2(max.x.max(x + multitail::HEAD), min.y + height / 2.0);
+    let (top, bottom) = (v2(x, min.y), v2(x, min.y + height));
+    MultitailArrow {
+        head,
+        spine: [top, bottom],
+        tails: vec![v2(min.x, top.y), v2(min.x, bottom.y)],
+    }
+}
+
+impl MultitailArrow {
+    /// Add a tail in the middle of the widest gap. Returns whether there was room.
+    pub fn add_tail(&mut self) -> bool {
+        let mut ys: Vec<f64> = self.tails.iter().map(|t| t.y).collect();
+        ys.sort_by(f64::total_cmp);
+        let gaps = ys.windows(2).map(|w| (w[1] - w[0], (w[0] + w[1]) / 2.0));
+        match gaps.max_by(|a, b| a.0.total_cmp(&b.0)) {
+            Some((gap, y)) if gap >= 2.0 * multitail::GAP => {
+                self.tails.push(v2(self.tails[0].x, y));
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Top of a curved arrow's arc.
+fn curve_top(a: &Arrow) -> Option<Vec2> {
+    let h = a.height.filter(|_| is_curved(&a.mode))?;
+    let along = (a.pos[1] - a.pos[0]).normalized();
+    Some(a.pos[0].lerp(a.pos[1], 0.5) + v2(along.y, -along.x) * h)
+}
+
+/// The end of a circle or square, or of a line at a whole step of 15 degrees.
+fn even(from: Vec2, to: Vec2, mode: &str) -> Vec2 {
+    let v = to - from;
+    if mode == "line" {
+        return from + Vec2::from_angle(snap_angle(v.angle(), SNAP)) * v.len();
+    }
+    let side = v.x.abs().min(v.y.abs());
+    from + v2(side.copysign(v.x), side.copysign(v.y))
+}
+
+fn dist_to_shape(p: Vec2, s: &Shape) -> f64 {
+    let r = Rect::new(s.pos[0], s.pos[1]);
+    match s.mode.as_str() {
+        "line" => dist_to_segment(p, s.pos[0], s.pos[1]),
+        "rectangle" => {
+            let c = r.corners();
+            (0..4).map(|i| dist_to_segment(p, c[i], c[(i + 1) % 4])).fold(f64::INFINITY, f64::min)
+        }
+        _ => {
+            let (a, b) = (r.width() / 2.0, r.height() / 2.0);
+            let v = p - r.center();
+            let k = (v.x / a.max(1e-6)).hypot(v.y / b.max(1e-6));
+            if k < 1e-9 { a.min(b) } else { (v.len() - v.len() / k).abs() }
+        }
+    }
+}
+
+fn resize(s: &mut Struct, handle: Handle, p: &Pointer) {
+    match handle {
+        Handle::ArrowEnd(id, end) => {
+            if let Some(a) = s.arrows.get_mut(id) {
+                let to = arrow_end(a.pos[1 - end], p.at, p.ctrl);
+                if to.dist(a.pos[1 - end]) > 0.1 {
+                    a.pos[end] = to;
+                }
+            }
+        }
+        Handle::ArrowHeight(id) => {
+            if let Some(a) = s.arrows.get_mut(id) {
+                let along = (a.pos[1] - a.pos[0]).normalized();
+                let mid = a.pos[0].lerp(a.pos[1], 0.5);
+                a.height = Some((p.at - mid).dot(v2(along.y, -along.x)));
+            }
+        }
+        Handle::ShapeCorner(id, x, y) => {
+            if let Some(shape) = s.shapes.get_mut(id) {
+                let fixed = v2(shape.pos[1 - x].x, shape.pos[1 - y].y);
+                let to = if p.shift { even(fixed, p.at, &shape.mode) } else { p.at };
+                (shape.pos[x].x, shape.pos[y].y) = (to.x, to.y);
+            }
+        }
+        Handle::ImageCorner(id, corner) => {
+            if let Some(m) = s.images.get_mut(id) {
+                // Images keep their proportions.
+                let fixed = m.rect.corners()[(corner + 2) % 4];
+                let old = m.rect.corners()[corner] - fixed;
+                let k = ((p.at - fixed).dot(old) / old.dot(old)).max(0.0);
+                let k = k.max(0.4 / old.x.abs().min(old.y.abs()).max(1e-6));
+                m.rect = Rect::new(fixed, fixed + old * k);
+            }
+        }
+        Handle::MultitailHead(id) => {
+            if let Some(m) = s.multitail_arrows.get_mut(id) {
+                let edge = multitail::EDGE;
+                m.head.x = p.at.x.max(m.spine[0].x + multitail::HEAD);
+                m.head.y = p.at.y.clamp(m.spine[0].y + edge, m.spine[1].y - edge);
+            }
+        }
+        Handle::MultitailSpine(id, end) => {
+            if let Some(m) = s.multitail_arrows.get_mut(id) {
+                // The outer tail follows; the head and other tails set the limit.
+                let old = m.spine[end].y;
+                let inner = m.tails.iter().map(|t| t.y).filter(|y| *y != old);
+                let y = if end == 0 {
+                    let limit = inner.fold(f64::INFINITY, f64::min) - multitail::GAP;
+                    p.at.y.min(limit).min(m.head.y - multitail::EDGE)
+                } else {
+                    let limit = inner.fold(f64::NEG_INFINITY, f64::max) + multitail::GAP;
+                    p.at.y.max(limit).max(m.head.y + multitail::EDGE)
+                };
+                m.tails.iter_mut().filter(|t| t.y == old).for_each(|t| t.y = y);
+                m.spine[end].y = y;
+            }
+        }
+        Handle::MultitailTails(id) => {
+            if let Some(m) = s.multitail_arrows.get_mut(id) {
+                let x = p.at.x.min(m.spine[0].x - multitail::TAIL);
+                m.tails.iter_mut().for_each(|t| t.x = x);
+            }
+        }
+        Handle::MultitailTail(id, n) => {
+            if let Some(m) = s.multitail_arrows.get_mut(id) {
+                let gap = multitail::GAP;
+                let own = m.tails[n].y;
+                let others = || m.tails.iter().map(|t| t.y);
+                let above = others().filter(|y| *y < own).fold(m.spine[0].y, f64::max);
+                let below = others().filter(|y| *y > own).fold(m.spine[1].y, f64::min);
+                if below - above >= 2.0 * gap {
+                    m.tails[n].y = p.at.y.clamp(above + gap, below - gap);
+                }
+            }
+        }
+    }
+}

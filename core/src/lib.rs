@@ -2,10 +2,12 @@
 //! editing and drawing. Nothing in here knows about a window.
 
 pub mod edit;
+pub mod editor;
 pub mod elements;
 pub mod font;
 pub mod geom;
 pub mod ket;
+pub mod library;
 pub mod model;
 pub mod mol;
 pub mod scene;
