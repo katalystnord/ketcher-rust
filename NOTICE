@@ -11,7 +11,12 @@ This product is a port of Ketcher (https://github.com/epam/ketcher).
 The template libraries in core/data (library.sdf, fg.sdf,
 salts-and-solvents.sdf) are copied from Ketcher. rings.sdf and
 core/src/elements.rs are generated from Ketcher's sources by
-tools/gen_tables.py.
+tools/gen_tables.py, and core/src/generics.rs is taken from its generics.ts.
+The icons in app/assets/icons are Ketcher's.
+
+At run time the program loads Indigo (https://github.com/epam/Indigo),
+Copyright (C) EPAM Systems, licensed under the Apache License, Version 2.0.
+It is not part of this repository; scripts/fetch-engine.py downloads it.
 
 The Liberation Sans fonts in core/data are
 

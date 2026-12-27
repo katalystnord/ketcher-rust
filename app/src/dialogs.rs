@@ -293,7 +293,8 @@ fn window(
         ui.separator();
         let mut answer = content(ui);
         ui.separator();
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+        let line = vec2(ui.available_width(), 28.0);
+        ui.allocate_ui_with_layout(line, egui::Layout::right_to_left(egui::Align::Center), |ui| {
             for (i, b) in buttons.iter().enumerate() {
                 let applies = i == 0 && *b != "Close";
                 let button = egui::Button::new(*b).min_size(vec2(72.0, 26.0));
@@ -511,7 +512,7 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
             let mut picked = None;
             let answer = window(ctx, "Extended Table", &["Close"], true, |ui| {
                 for g in GENERICS {
-                    ui.horizontal_wrapped(|ui| {
+                    ui.horizontal(|ui| {
                         ui.add_space(f32::from(g.depth) * 16.0);
                         ui.label(RichText::new(g.title).strong());
                         for (label, about) in g.items {
@@ -581,13 +582,13 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
         Dialog::Check { on, results } => {
             let mut again = results.is_none() && !app.worker.is_busy();
             let answer = window(ctx, "Structure Check", &["Close"], true, |ui| {
-                ui.horizontal_top(|ui| {
+                let columns = egui::Grid::new("checks").num_columns(2).spacing([24.0, 0.0]);
+                columns.show(ui, |ui| {
                     ui.vertical(|ui| {
                         for (on, (_, name)) in on.iter_mut().zip(CHECKS) {
                             ui.checkbox(on, name);
                         }
                     });
-                    ui.separator();
                     ui.vertical(|ui| {
                         ui.set_width(340.0);
                         match results {
@@ -1260,7 +1261,7 @@ fn periodic(
             if on {
                 b = b.stroke(egui::Stroke::new(2.0, canvas::HOVER_LINE));
             }
-            let r = ui.put(egui::Rect::from_min_size(at, size), b);
+            let r = ui.place(egui::Rect::from_min_size(at, size), b);
             let about = format!("{} {}\n{}", e.number, e.title, e.mass);
             let r = r.on_hover_text(about);
             if r.clicked() {
@@ -1604,7 +1605,7 @@ fn save(app: &mut Ketcher, ctx: &Context, form: &mut SaveForm) -> bool {
                 egui::ScrollArea::both().max_height(300.0).show(ui, |ui| {
                     let mut t = t.as_str();
                     let edit = egui::TextEdit::multiline(&mut t).code_editor();
-                    ui.add(edit.desired_width(520.0).desired_rows(14));
+                    ui.add(edit.desired_width(600.0).desired_rows(14));
                 });
             }
             Some(Ok(_)) => {

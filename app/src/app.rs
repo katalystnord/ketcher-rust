@@ -325,6 +325,9 @@ impl Ketcher {
         egui_extras::install_image_loaders(ctx);
         // Like Ketcher, whose canvas and icons are made for a light background.
         ctx.set_theme(egui::Theme::Light);
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            ctx.set_visuals_of(theme, egui::Visuals::light());
+        }
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let settings: Settings =
             storage.and_then(|s| eframe::get_value(s, "settings")).unwrap_or_default();
@@ -985,7 +988,9 @@ impl Ketcher {
         }
         if pressed && over {
             self.editor.press(&p);
-        } else if released {
+        }
+        // A quick click can come and go within one frame.
+        if released {
             let pasted = matches!(self.editor.tool, Tool::Paste(_)) && over;
             self.editor.release(&p);
             if response.double_clicked() {
@@ -998,6 +1003,8 @@ impl Ketcher {
                 self.run(ui.ctx(), "select-rectangle");
                 self.editor.selection = kept;
             }
+        } else if pressed {
+            // Dragging starts with the next frame.
         } else if down {
             self.editor.drag(&p, 1.0 / (f64::from(self.zoom) * self.settings.bond_length));
         } else if over {
@@ -1325,11 +1332,8 @@ impl Ketcher {
             let ink = canvas::color(e.color);
             let text = egui::RichText::new(*label).size(16.0).strong().color(ink);
             let on = self.active == format!("atom-{label}");
-            let b = egui::Button::new(text)
-                .selected(on)
-                .min_size(vec2(32.0, 32.0))
-                .frame_when_inactive(on);
-            if ui.add(b).on_hover_text(e.title).clicked() {
+            let b = egui::Button::new(text).selected(on).frame_when_inactive(on);
+            if ui.add_sized([32.0, 32.0], b).on_hover_text(e.title).clicked() {
                 picked = Some(*label);
             }
         }

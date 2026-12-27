@@ -764,7 +764,10 @@ impl Editor {
     /// Move with the button down. `px` is the size of a pixel in bond lengths.
     pub fn drag(&mut self, p: &Pointer, px: f64) {
         let Some(mut g) = self.gesture.take() else { return };
-        if !g.moved && g.start.dist(p.at) < DRAG * px && matches!(g.drag, Drag::Tool | Drag::Move) {
+        if !g.moved
+            && g.start.dist(p.at) < DRAG * px
+            && matches!(g.drag, Drag::Tool | Drag::Move | Drag::Idle)
+        {
             self.gesture = Some(g);
             return;
         }

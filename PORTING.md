@@ -1,0 +1,27 @@
+# What is ported
+
+Compared with Ketcher 3.23.0-rc.1.
+
+| Area | State |
+|---|---|
+| Atoms, bonds, chains, rings, charges, stereo bonds | done |
+| Periodic table, extended table, atom lists | done |
+| Atom and bond properties, query features, custom queries | done |
+| Selecting (rectangle, lasso, structure), moving, rotating, flipping, joining | done |
+| Template library, functional groups, salts and solvents | done; saving your own is missing |
+| S-groups, data groups, abbreviations | done |
+| R-groups, logic, attachment points | done |
+| Reactions: arrows, multi-tailed arrows, plus, mapping, auto-mapping | done |
+| Enhanced stereochemistry | done |
+| Text, shapes, images | done |
+| KET, Molfile V2000, RXN V2000, SDF | read and written here |
+| Molfile V3000, RDF, SMILES, SMARTS, InChI, CML, CDX, CDXML | through Indigo |
+| SVG and PNG | written here |
+| Layout, clean up, aromatize, CIP, hydrogens, check, calculated values | through Indigo |
+| Settings, ACS preset | done; saving settings to a file is missing |
+| Fragment selection | missing |
+| Haptic bonds | missing |
+| Macromolecules mode, Create Monomer | missing; monomers in KET files are kept, not shown |
+| 3D viewer | missing |
+| Structure recognition from images | missing |
+| Languages other than English | missing |

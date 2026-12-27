@@ -1,0 +1,46 @@
+name: CI
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      # The corpus tests read Ketcher's own test files.
+      - uses: actions/checkout@v7
+        with:
+          repository: epam/ketcher
+          ref: 23c6b9396dbb0576a5dd0f6fbb4f4e8ef62a3d67
+          path: ketcher-upstream
+          sparse-checkout: ketcher-autotests/tests/test-data
+      - uses: Swatinem/rust-cache@v2
+      - run: python3 scripts/fetch-engine.py
+        shell: bash
+      - run: cargo test --release --workspace
+        env:
+          KETCHER_DIR: ${{ github.workspace }}/ketcher-upstream
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ketcher-rust-${{ matrix.os }}
+          path: |
+            target/release/ketcher
+            target/release/ketcher.exe
+            engine
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings

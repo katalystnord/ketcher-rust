@@ -4,6 +4,7 @@
 
 use egui::{Event, Modifiers, PointerButton, pos2, vec2};
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use ketcher::app::Ketcher;
 
 fn main() {
@@ -26,6 +27,7 @@ fn main() {
     for view in views {
         let mut h = Harness::builder()
             .with_size(vec2(1200.0, 800.0))
+            .with_step_dt(1.0 / 60.0)
             .wgpu()
             .build_eframe(|cc| Ketcher::new(&cc.egui_ctx, None));
         h.run_steps(3);
@@ -34,7 +36,7 @@ fn main() {
         } else {
             h.state_mut().read(b"C[C@H](N)c1ccc(cc1)C(=O)OCC", ketcher::worker::Purpose::Open);
         }
-        let mut settle = |h: &mut Harness<Ketcher>| {
+        let settle = |h: &mut Harness<Ketcher>| {
             for _ in 0..400 {
                 h.step();
                 if !h.state().worker.is_busy() && h.state().worker.status.is_some() {
@@ -56,6 +58,7 @@ fn main() {
                 for pressed in [true, false, true, false] {
                     let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
                     h.event(Event::PointerMoved(p));
+                    h.step();
                     h.event(Event::PointerButton { pos: p, button, pressed, modifiers });
                 }
             }
@@ -69,8 +72,14 @@ fn main() {
                 for pressed in [true, false] {
                     let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
                     h.event(Event::PointerMoved(p));
+                    h.step();
                     h.event(Event::PointerButton { pos: p, button, pressed, modifiers });
                 }
+            }
+            "template-lib" => {
+                h.state_mut().run(&ctx, view);
+                h.run_steps(3);
+                h.get_by_label("L-Amino Acids").click();
             }
             id => h.state_mut().run(&ctx, id),
         }

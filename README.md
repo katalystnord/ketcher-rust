@@ -1,26 +1,34 @@
 # Ketcher in Rust
 
 A port of [Ketcher](https://github.com/epam/ketcher), the chemical structure
-editor by EPAM Systems, to Rust and [egui](https://github.com/emilk/egui).
+editor by EPAM Systems, to Rust and [egui](https://github.com/emilk/egui). It
+is one native program: no browser, no server.
 
-**This is early work.** So far only the headless core exists:
+**This is early work.** Drawing and editing small molecules and reactions
+works, with Ketcher's tools, shortcuts, dialogs and templates. Large molecules
+(peptides, RNA, DNA) and the 3D viewer do not exist yet.
+[PORTING.md](PORTING.md) lists what is there and what is missing.
 
-- the molecule model: atoms, bonds, S-groups, R-groups, reactions, shapes, text
-- rings, valence and implicit hydrogens
-- reading and writing KET, molfile V2000, RXN V2000 and SDF
+## Running it
 
-There is no editor window yet.
+You need Rust 1.93 or newer, and Python 3 once, to download EPAM's Indigo
+library:
+
+    python3 scripts/fetch-engine.py
+    cargo run --release -p ketcher
+
+A file can be given as an argument. Without Indigo the program runs, but
+SMILES, InChI, layout, checks and calculated values do not.
 
 ## Testing
 
-The tests read the files of Ketcher's own test suite, so they need a Ketcher
-checkout:
-
     KETCHER_DIR=/path/to/ketcher cargo test --release
 
-Without `KETCHER_DIR` they look for one in `../Ketcher-Desktop/ketcher`.
+Part of the tests read the files of Ketcher's own test suite, so they need a
+Ketcher checkout. Without `KETCHER_DIR` they look for one in
+`../Ketcher-Desktop/ketcher`.
 
 ## License
 
 Apache License 2.0, as Ketcher. See [NOTICE](NOTICE) for the work this is
-based on and the fonts it includes.
+based on and what it includes.

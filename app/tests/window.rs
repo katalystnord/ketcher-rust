@@ -36,6 +36,10 @@ fn point(h: &mut Window, at: Pos2) {
 fn click(h: &mut Window, at: Pos2) {
     point(h, at);
     button(h, at, true);
+    // A hand holds the button for some frames, and is never quite still.
+    for wobble in [0.0, 1.0, 1.0, 0.0] {
+        point(h, at + vec2(wobble, 0.0));
+    }
     button(h, at, false);
     h.step();
     // Far enough apart not to be a double click.
@@ -276,4 +280,55 @@ fn opens_smiles_and_calculates() {
         Some(Dialog::Save(f)) => assert!(matches!(&f.text, Some(Ok(t)) if t.contains("V2000"))),
         _ => panic!("no save window"),
     }
+}
+
+#[test]
+fn a_click_within_one_frame_counts() {
+    let mut h = window();
+    run(&mut h, "atom-N");
+    point(&mut h, middle());
+    for pressed in [true, false] {
+        let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+        let event = Event::PointerButton { pos: middle(), button, pressed, modifiers };
+        h.input_mut().events.push(event);
+    }
+    h.step();
+    h.run_steps(2);
+    assert_eq!(atoms(&h).len(), 1);
+}
+
+#[test]
+fn a_click_charges_an_atom() {
+    let mut h = window();
+    run(&mut h, "atom-N");
+    click(&mut h, middle());
+    let p = at(&h, atoms(&h)[0]);
+    press_button(&mut h, "Charge Plus (+)");
+    click(&mut h, p);
+    assert_eq!(h.state().editor.doc.atoms.values().next().unwrap().charge, 1);
+}
+
+#[test]
+fn writes_formatted_text() {
+    let mut h = window();
+    run(&mut h, "template-0");
+    click(&mut h, middle());
+    run(&mut h, "text");
+    click(&mut h, middle() - vec2(300.0, -200.0));
+    assert!(matches!(h.state().dialog, Some(Dialog::Text { .. })));
+    type_key(&mut h, "H");
+    h.run_steps(2);
+    press_button(&mut h, "Subscript");
+    type_key(&mut h, "2");
+    h.run_steps(2);
+    press_button(&mut h, "Subscript");
+    type_key(&mut h, "O");
+    h.run_steps(2);
+    press_button(&mut h, "Apply");
+    let doc = &h.state().editor.doc;
+    let text = doc.texts.values().next().expect("a text");
+    let runs: Vec<_> =
+        text.paragraphs[0].runs.iter().map(|r| (r.text.as_str(), r.subscript)).collect();
+    assert_eq!(runs, [("H", false), ("2", true), ("O", false)]);
+    assert!(text.size.x > 0.3);
 }
