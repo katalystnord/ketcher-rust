@@ -22,10 +22,7 @@ pub struct Pool<T> {
 
 impl<T> Default for Pool<T> {
     fn default() -> Self {
-        Pool {
-            items: BTreeMap::new(),
-            next: 0,
-        }
+        Pool { items: BTreeMap::new(), next: 0 }
     }
 }
 
@@ -83,19 +80,11 @@ pub struct AtomList {
 
 impl AtomList {
     pub fn labels(&self) -> Vec<&'static str> {
-        self.ids
-            .iter()
-            .filter_map(|n| by_number(*n))
-            .map(|e| e.label)
-            .collect()
+        self.ids.iter().filter_map(|n| by_number(*n)).map(|e| e.label).collect()
     }
     /// Text as drawn on the canvas, e.g. `![C,N]`.
     pub fn label(&self) -> String {
-        format!(
-            "{}[{}]",
-            if self.not_list { "!" } else { "" },
-            self.labels().join(",")
-        )
+        format!("{}[{}]", if self.not_list { "!" } else { "" }, self.labels().join(","))
     }
 }
 
@@ -194,33 +183,21 @@ pub fn radical_electrons(radical: u8) -> i32 {
 
 /// R-group numbers held in an `rglabel` bit mask.
 pub fn rgroup_numbers(mask: u32) -> Vec<u32> {
-    (0..32)
-        .filter(|i| mask & (1 << i) != 0)
-        .map(|i| i + 1)
-        .collect()
+    (0..32).filter(|i| mask & (1 << i) != 0).map(|i| i + 1).collect()
 }
 
 pub fn rgroup_mask(numbers: impl IntoIterator<Item = u32>) -> u32 {
-    numbers
-        .into_iter()
-        .filter(|n| (1..=32).contains(n))
-        .fold(0, |m, n| m | 1 << (n - 1))
+    numbers.into_iter().filter(|n| (1..=32).contains(n)).fold(0, |m, n| m | 1 << (n - 1))
 }
 
 impl Atom {
     pub fn new(label: &str, pos: Vec2) -> Atom {
-        Atom {
-            label: label.into(),
-            pos,
-            ..Atom::default()
-        }
+        Atom { label: label.into(), pos, ..Atom::default() }
     }
 
     pub fn is_query(&self) -> bool {
-        matches!(
-            self.label.as_str(),
-            "A" | "M" | "MH" | "X" | "XH" | "G" | "G*" | "GH" | "GH*"
-        ) || self.substitution_count != 0
+        matches!(self.label.as_str(), "A" | "M" | "MH" | "X" | "XH" | "G" | "G*" | "GH" | "GH*")
+            || self.substitution_count != 0
             || self.unsaturated
             || self.ring_bond_count != 0
             || self.h_count != 0
@@ -304,11 +281,7 @@ impl Bond {
         (self.begin == a && self.end == b) || (self.begin == b && self.end == a)
     }
     pub fn other(&self, atom: Id) -> Id {
-        if self.begin == atom {
-            self.end
-        } else {
-            self.begin
-        }
+        if self.begin == atom { self.end } else { self.begin }
     }
     pub fn is_query(&self) -> bool {
         self.custom_query.is_some()
@@ -354,11 +327,7 @@ impl SGroup {
             kind: kind.into(),
             atoms,
             connectivity: "ht".into(),
-            subscript: if kind == "SRU" {
-                "n".into()
-            } else {
-                String::new()
-            },
+            subscript: if kind == "SRU" { "n".into() } else { String::new() },
             ..SGroup::default()
         }
     }
@@ -433,11 +402,7 @@ pub struct Text {
 impl Text {
     pub fn plain(&self) -> String {
         let line = |p: &Paragraph| p.runs.iter().map(|r| r.text.as_str()).collect::<String>();
-        self.paragraphs
-            .iter()
-            .map(line)
-            .collect::<Vec<_>>()
-            .join("\n")
+        self.paragraphs.iter().map(line).collect::<Vec<_>>().join("\n")
     }
 }
 
@@ -516,10 +481,7 @@ impl Struct {
     }
 
     pub fn bond_between(&self, a: Id, b: Id) -> Option<Id> {
-        self.bonds
-            .iter()
-            .find(|(_, bond)| bond.joins(a, b))
-            .map(|(id, _)| id)
+        self.bonds.iter().find(|(_, bond)| bond.joins(a, b)).map(|(id, _)| id)
     }
 
     pub fn bonds_of(&self, atom: Id) -> Vec<Id> {
@@ -545,23 +507,13 @@ impl Struct {
         point
             .or(group.atoms.first().copied())
             .filter(|a| self.atoms.contains(*a))
-            .or_else(|| {
-                group
-                    .atoms
-                    .iter()
-                    .copied()
-                    .find(|a| self.atoms.contains(*a))
-            })
+            .or_else(|| group.atoms.iter().copied().find(|a| self.atoms.contains(*a)))
     }
 
     /// Where a collapsed superatom's label is drawn: the center of its atoms.
     pub fn contracted_pos(&self, group: &SGroup) -> Vec2 {
-        let points: Vec<Vec2> = group
-            .atoms
-            .iter()
-            .filter_map(|a| self.atoms.get(*a))
-            .map(|a| a.pos)
-            .collect();
+        let points: Vec<Vec2> =
+            group.atoms.iter().filter_map(|a| self.atoms.get(*a)).map(|a| a.pos).collect();
         let sum = points.iter().fold(Vec2::default(), |s, p| s + *p);
         sum * (1.0 / points.len().max(1) as f64)
     }
@@ -606,19 +558,11 @@ impl Struct {
     }
 
     pub fn component_of(&self, atom: Id) -> BTreeSet<Id> {
-        self.components()
-            .into_iter()
-            .find(|c| c.contains(&atom))
-            .unwrap_or_default()
+        self.components().into_iter().find(|c| c.contains(&atom)).unwrap_or_default()
     }
 
     pub fn atom_bounds(&self, atoms: impl IntoIterator<Item = Id>) -> Option<Rect> {
-        Rect::of_points(
-            atoms
-                .into_iter()
-                .filter_map(|a| self.atoms.get(a))
-                .map(|a| a.pos),
-        )
+        Rect::of_points(atoms.into_iter().filter_map(|a| self.atoms.get(a)).map(|a| a.pos))
     }
 
     /// Bounds of everything placed on the canvas, in model units.
@@ -658,16 +602,12 @@ impl Struct {
 
     fn map_points(&mut self, f: impl Fn(Vec2) -> Vec2) {
         self.atoms.values_mut().for_each(|a| a.pos = f(a.pos));
-        self.sgroups
-            .values_mut()
-            .for_each(|g| g.label_pos = g.label_pos.map(&f));
+        self.sgroups.values_mut().for_each(|g| g.label_pos = g.label_pos.map(&f));
         self.arrows.values_mut().for_each(|a| a.pos = a.pos.map(&f));
         self.pluses.values_mut().for_each(|p| *p = f(*p));
         self.shapes.values_mut().for_each(|s| s.pos = s.pos.map(&f));
         self.texts.values_mut().for_each(|t| t.pos = f(t.pos));
-        self.images
-            .values_mut()
-            .for_each(|i| i.rect = Rect::new(f(i.rect.min), f(i.rect.max)));
+        self.images.values_mut().for_each(|i| i.rect = Rect::new(f(i.rect.min), f(i.rect.max)));
         for m in self.multitail_arrows.values_mut() {
             m.head = f(m.head);
             m.spine = m.spine.map(&f);
@@ -676,11 +616,8 @@ impl Struct {
     }
 
     pub fn median_bond_length(&self) -> Option<f64> {
-        let mut lengths: Vec<f64> = self
-            .bonds
-            .values()
-            .map(|b| self.pos(b.begin).dist(self.pos(b.end)))
-            .collect();
+        let mut lengths: Vec<f64> =
+            self.bonds.values().map(|b| self.pos(b.begin).dist(self.pos(b.end))).collect();
         lengths.sort_by(f64::total_cmp);
         let mid = lengths.len() / 2;
         match lengths.len() {
@@ -702,19 +639,12 @@ impl Struct {
 
     /// Append another structure, returning the new id of each of its atoms.
     pub fn merge(&mut self, other: &Struct) -> BTreeMap<Id, Id> {
-        let map: BTreeMap<Id, Id> = other
-            .atoms
-            .iter()
-            .map(|(id, a)| (id, self.atoms.add(a.clone())))
-            .collect();
+        let map: BTreeMap<Id, Id> =
+            other.atoms.iter().map(|(id, a)| (id, self.atoms.add(a.clone()))).collect();
         let to = |id: &Id| map.get(id).copied();
         for b in other.bonds.values() {
             if let (Some(begin), Some(end)) = (to(&b.begin), to(&b.end)) {
-                self.bonds.add(Bond {
-                    begin,
-                    end,
-                    ..b.clone()
-                });
+                self.bonds.add(Bond { begin, end, ..b.clone() });
             }
         }
         for g in other.sgroups.values() {
@@ -756,10 +686,7 @@ impl Struct {
         }
         for c in &u.connections {
             let ends = c.ends.clone().map(|e| e.iter().filter_map(to).collect());
-            self.unknown.connections.push(Connection {
-                value: c.value.clone(),
-                ends,
-            });
+            self.unknown.connections.push(Connection { value: c.value.clone(), ends });
         }
         map
     }

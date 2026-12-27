@@ -38,11 +38,7 @@ pub fn read(text: &str) -> Result<Struct, KetError> {
         _ => return err("root has no nodes"),
     };
     let mut s = Struct {
-        name: ket
-            .pointer("/header/moleculeName")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .into(),
+        name: ket.pointer("/header/moleculeName").and_then(Value::as_str).unwrap_or("").into(),
         ..Struct::default()
     };
     // Atom ids by molecule key and position, for connections.
@@ -58,10 +54,7 @@ pub fn read(text: &str) -> Result<Struct, KetError> {
         let known = match def.get("type").and_then(Value::as_str) {
             Some("molecule") => read_molecule(def, None).map(|(m, ids)| {
                 let map = s.merge(&m);
-                let ids = ids
-                    .into_iter()
-                    .map(|i| i.and_then(|i| map.get(&i).copied()))
-                    .collect();
+                let ids = ids.into_iter().map(|i| i.and_then(|i| map.get(&i).copied())).collect();
                 places.insert(key.unwrap_or_default().into(), ids);
             }),
             Some("rgroup") => read_rgroup(def).map(|m| {
@@ -154,10 +147,7 @@ fn point(v: Option<&Value>) -> Option<Vec2> {
 }
 fn point_array(v: Option<&Value>) -> Option<(Vec2, f64)> {
     let v = v?;
-    Some((
-        v2(num(v.get(0))?, 0.0 - num(v.get(1))?),
-        num(v.get(2)).unwrap_or(0.0),
-    ))
+    Some((v2(num(v.get(0))?, 0.0 - num(v.get(1))?), num(v.get(2)).unwrap_or(0.0)))
 }
 fn point_pair(v: Option<&Value>) -> Option<[Vec2; 2]> {
     let v = v?;
@@ -179,10 +169,9 @@ fn read_molecule(v: &Value, rgroup: Option<u32>) -> Option<(Struct, Vec<Option<I
     let id = |v: Option<&Value>| *ids.get(v?.as_u64()? as usize)?;
     for b in list("bonds") {
         let ends = b.get("atoms");
-        let (Some(begin), Some(end)) = (
-            id(ends.and_then(|e| e.get(0))),
-            id(ends.and_then(|e| e.get(1))),
-        ) else {
+        let (Some(begin), Some(end)) =
+            (id(ends.and_then(|e| e.get(0))), id(ends.and_then(|e| e.get(1))))
+        else {
             continue;
         };
         s.bonds.add(Bond {
@@ -198,11 +187,7 @@ fn read_molecule(v: &Value, rgroup: Option<u32>) -> Option<(Struct, Vec<Option<I
     }
     for g in list("sgroups") {
         let listed = g.get("atoms").and_then(Value::as_array);
-        let atoms: Vec<Id> = listed
-            .into_iter()
-            .flatten()
-            .filter_map(|a| id(Some(a)))
-            .collect();
+        let atoms: Vec<Id> = listed.into_iter().flatten().filter_map(|a| id(Some(a))).collect();
         if atoms.is_empty() && listed.is_some_and(|l| !l.is_empty()) {
             continue;
         }
@@ -253,33 +238,20 @@ fn read_molecule(v: &Value, rgroup: Option<u32>) -> Option<(Struct, Vec<Option<I
 
 fn read_atom(v: &Value) -> Option<Atom> {
     let (pos, z) = point_array(v.get("location"))?;
-    let mut a = Atom {
-        pos,
-        z,
-        ..Atom::default()
-    };
+    let mut a = Atom { pos, z, ..Atom::default() };
     a.attachment_points = int(v.get("attachmentPoints")).unwrap_or(0) as u8;
     match v.get("type").and_then(Value::as_str) {
         Some("rg-label") => {
             a.label = "R#".into();
-            let refs = v
-                .get("$refs")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten();
-            a.rglabel =
-                Some(rgroup_mask(refs.filter_map(|r| {
-                    r.as_str()?.strip_prefix("rg-")?.parse().ok()
-                })));
+            let refs = v.get("$refs").and_then(Value::as_array).into_iter().flatten();
+            a.rglabel = Some(rgroup_mask(
+                refs.filter_map(|r| r.as_str()?.strip_prefix("rg-")?.parse().ok()),
+            ));
             return Some(a);
         }
         Some("atom-list") => {
             a.label = "L#".into();
-            let elements = v
-                .get("elements")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten();
+            let elements = v.get("elements").and_then(Value::as_array).into_iter().flatten();
             a.atom_list = Some(AtomList {
                 not_list: flag(v.get("notList")),
                 ids: elements
@@ -352,10 +324,7 @@ fn read_shape(v: &Value) -> Option<Shape> {
     let d = v.get("data")?;
     let mode = string(d.get("mode"))?;
     let known = matches!(mode.as_str(), "ellipse" | "rectangle" | "line");
-    known.then_some(Shape {
-        mode,
-        pos: point_pair(d.get("pos"))?,
-    })
+    known.then_some(Shape { mode, pos: point_pair(d.get("pos"))? })
 }
 
 fn read_image(v: &Value) -> Option<Image> {
@@ -375,18 +344,14 @@ fn read_multitail(v: &Value) -> Option<MultitailArrow> {
     Some(MultitailArrow {
         head: point(d.pointer("/head/position"))?,
         spine: point_pair(d.pointer("/spine/pos"))?,
-        tails: tails
-            .iter()
-            .map(|t| point(Some(t)))
-            .collect::<Option<_>>()?,
+        tails: tails.iter().map(|t| point(Some(t))).collect::<Option<_>>()?,
     })
 }
 
 fn read_text(v: &Value) -> Option<Text> {
-    if let (Some(b), Some(list)) = (
-        v.get("boundingBox"),
-        v.get("paragraphs").and_then(Value::as_array),
-    ) {
+    if let (Some(b), Some(list)) =
+        (v.get("boundingBox"), v.get("paragraphs").and_then(Value::as_array))
+    {
         let run = |p: &Value| TextRun {
             text: string(p.get("text")).unwrap_or_default(),
             bold: flag(p.get("bold")),
@@ -399,10 +364,7 @@ fn read_text(v: &Value) -> Option<Text> {
         };
         return Some(Text {
             pos: point(Some(b))?,
-            size: v2(
-                num(b.get("width")).unwrap_or(0.0),
-                num(b.get("height")).unwrap_or(0.0),
-            ),
+            size: v2(num(b.get("width")).unwrap_or(0.0), num(b.get("height")).unwrap_or(0.0)),
             paragraphs: list
                 .iter()
                 .map(|p| Paragraph {
@@ -428,27 +390,16 @@ fn read_text(v: &Value) -> Option<Text> {
         Ok(c) if c.get("blocks").is_some_and(Value::is_array) => read_draft(&c),
         Ok(c) if c.pointer("/root/children").is_some_and(Value::is_array) => read_lexical(&c),
         _ => vec![Paragraph {
-            runs: vec![TextRun {
-                text: raw.into(),
-                ..TextRun::default()
-            }],
+            runs: vec![TextRun { text: raw.into(), ..TextRun::default() }],
             ..Paragraph::default()
         }],
     };
-    Some(Text {
-        pos,
-        size: v2(far.x.abs(), far.y.abs()),
-        paragraphs,
-    })
+    Some(Text { pos, size: v2(far.x.abs(), far.y.abs()), paragraphs })
 }
 
 fn read_lexical(c: &Value) -> Vec<Paragraph> {
-    let children = |v: &Value| {
-        v.get("children")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
-    };
+    let children =
+        |v: &Value| v.get("children").and_then(Value::as_array).cloned().unwrap_or_default();
     let run = |t: &Value| {
         let format = int(t.get("format")).unwrap_or(0);
         let style = string(t.get("style")).unwrap_or_default();
@@ -513,24 +464,13 @@ fn read_draft(c: &Value) -> Vec<Paragraph> {
                 }
                 at += ch.len_utf16();
                 match runs.last_mut() {
-                    Some(last)
-                        if TextRun {
-                            text: String::new(),
-                            ..last.clone()
-                        } == style =>
-                    {
+                    Some(last) if TextRun { text: String::new(), ..last.clone() } == style => {
                         last.text.push(ch);
                     }
-                    _ => runs.push(TextRun {
-                        text: ch.into(),
-                        ..style
-                    }),
+                    _ => runs.push(TextRun { text: ch.into(), ..style }),
                 }
             }
-            Paragraph {
-                runs,
-                ..Paragraph::default()
-            }
+            Paragraph { runs, ..Paragraph::default() }
         })
         .collect()
 }
@@ -581,19 +521,11 @@ pub fn write(s: &Struct) -> String {
     };
 
     for (number, group) in &s.rgroups {
-        let atoms: BTreeSet<Id> = s
-            .atoms
-            .iter()
-            .filter(|(_, a)| a.rgroup == Some(*number))
-            .map(|(id, _)| id)
-            .collect();
+        let atoms: BTreeSet<Id> =
+            s.atoms.iter().filter(|(_, a)| a.rgroup == Some(*number)).map(|(id, _)| id).collect();
         let mut logic = Obj::default();
-        logic
-            .set("number", *number)
-            .unless("range", group.range.as_str(), "");
-        logic
-            .unless("resth", group.resth, false)
-            .unless("ifthen", group.if_then, 0);
+        logic.set("number", *number).unless("range", group.range.as_str(), "");
+        logic.unless("resth", group.resth, false).unless("ifthen", group.if_then, 0);
         let mut body = Obj::default();
         body.set("rlogic", logic.0);
         molecule(s, &atoms, &mut body);
@@ -615,9 +547,7 @@ pub fn write(s: &Struct) -> String {
     }
     for a in s.arrows.values() {
         let mut d = Obj::default();
-        d.set("mode", a.mode.as_str())
-            .set("pos", a.pos.map(xy).to_vec())
-            .opt("height", a.height);
+        d.set("mode", a.mode.as_str()).set("pos", a.pos.map(xy).to_vec()).opt("height", a.height);
         nodes.push(json!({"type": "arrow", "data": d.0}));
     }
     for p in s.pluses.values() {
@@ -648,12 +578,8 @@ pub fn write(s: &Struct) -> String {
     let mut root = Obj::default();
     root.set("nodes", nodes);
     if !s.unknown.connections.is_empty() {
-        let list: Vec<Value> = s
-            .unknown
-            .connections
-            .iter()
-            .filter_map(|c| connection(c, &places))
-            .collect();
+        let list: Vec<Value> =
+            s.unknown.connections.iter().filter_map(|c| connection(c, &places)).collect();
         root.set("connections", list);
     }
     if !s.unknown.templates.is_empty() {
@@ -695,18 +621,13 @@ fn connection(c: &Connection, places: &BTreeMap<Id, (String, usize)>) -> Option<
 fn molecules(s: &Struct) -> Vec<BTreeSet<Id>> {
     let mut sets: Vec<BTreeSet<Id>> = Vec::new();
     for part in s.components() {
-        if part
-            .iter()
-            .all(|a| s.atoms.get(*a).is_some_and(|a| a.rgroup.is_none()))
-        {
+        if part.iter().all(|a| s.atoms.get(*a).is_some_and(|a| a.rgroup.is_none())) {
             sets.push(part);
         }
     }
     for g in s.sgroups.values() {
-        let mut touched = sets
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| g.atoms.iter().any(|a| p.contains(a)));
+        let mut touched =
+            sets.iter().enumerate().filter(|(_, p)| g.atoms.iter().any(|a| p.contains(a)));
         let Some(first) = touched.next().map(|(i, _)| i) else {
             continue;
         };
@@ -723,11 +644,7 @@ fn molecule(s: &Struct, atoms: &BTreeSet<Id>, body: &mut Obj) {
     let index: BTreeMap<Id, usize> = atoms.iter().enumerate().map(|(i, a)| (*a, i)).collect();
     body.set(
         "atoms",
-        atoms
-            .iter()
-            .filter_map(|a| s.atoms.get(*a))
-            .map(write_atom)
-            .collect::<Vec<_>>(),
+        atoms.iter().filter_map(|a| s.atoms.get(*a)).map(write_atom).collect::<Vec<_>>(),
     );
     let mut bond_index: Vec<(&Bond, usize)> = Vec::new();
     let mut bonds: Vec<Value> = Vec::new();
@@ -738,14 +655,11 @@ fn molecule(s: &Struct, atoms: &BTreeSet<Id>, body: &mut Obj) {
         bond_index.push((b, bonds.len()));
         let mut o = Obj::default();
         if let Some(q) = &b.custom_query {
-            o.set("atoms", vec![*begin, *end])
-                .set("customQuery", q.as_str());
+            o.set("atoms", vec![*begin, *end]).set("customQuery", q.as_str());
         } else {
             o.set("type", b.kind).set("atoms", vec![*begin, *end]);
-            o.unless("stereo", b.stereo, 0)
-                .unless("topology", b.topology, 0);
-            o.unless("center", b.reacting_center, 0)
-                .opt("cip", b.cip.as_deref());
+            o.unless("stereo", b.stereo, 0).unless("topology", b.topology, 0);
+            o.unless("center", b.reacting_center, 0).opt("cip", b.cip.as_deref());
         }
         bonds.push(o.0.into());
     }
@@ -770,22 +684,15 @@ fn molecule(s: &Struct, atoms: &BTreeSet<Id>, body: &mut Obj) {
                 o.set("mul", g.mul.unwrap_or(1));
             }
             "SRU" => {
-                let subscript = if g.subscript.is_empty() {
-                    "n"
-                } else {
-                    &g.subscript
-                };
-                o.set("subscript", subscript)
-                    .set("connectivity", connectivity());
+                let subscript = if g.subscript.is_empty() { "n" } else { &g.subscript };
+                o.set("subscript", subscript).set("connectivity", connectivity());
             }
             "COP" => {
                 o.opt("subtype", g.subtype.as_ref().map(|t| t.to_uppercase()));
                 o.set("connectivity", connectivity());
             }
             "SUP" => {
-                o.set("name", g.name.as_str())
-                    .opt("expanded", g.expanded)
-                    .set("id", id);
+                o.set("name", g.name.as_str()).opt("expanded", g.expanded).set("id", id);
                 o.opt("class", g.class.as_deref());
                 let points: Vec<Value> = g
                     .attachment_points
@@ -806,8 +713,7 @@ fn molecule(s: &Struct, atoms: &BTreeSet<Id>, body: &mut Obj) {
                 o.opt("placement", g.absolute.filter(|a| !a))
                     .opt("display", g.attached.filter(|a| *a));
                 o.opt("context", g.context.as_deref());
-                o.set("fieldName", g.field_name.as_str())
-                    .set("fieldData", g.field_value.as_str());
+                o.set("fieldName", g.field_name.as_str()).set("fieldData", g.field_value.as_str());
                 let inside: Vec<usize> = bond_index
                     .iter()
                     .filter(|(b, _)| g.atoms.contains(&b.begin) && g.atoms.contains(&b.end))
@@ -833,13 +739,10 @@ fn molecule(s: &Struct, atoms: &BTreeSet<Id>, body: &mut Obj) {
 fn write_atom(a: &Atom) -> Value {
     let mut o = Obj::default();
     if a.label == "R#" {
-        o.set("type", "rg-label")
-            .set("location", location(a.pos, a.z));
+        o.set("type", "rg-label").set("location", location(a.pos, a.z));
         o.unless("attachmentPoints", a.attachment_points, 0);
-        let refs: Vec<String> = rgroup_numbers(a.rglabel.unwrap_or(0))
-            .iter()
-            .map(|n| format!("rg-{n}"))
-            .collect();
+        let refs: Vec<String> =
+            rgroup_numbers(a.rglabel.unwrap_or(0)).iter().map(|n| format!("rg-{n}")).collect();
         if !refs.is_empty() {
             o.set("$refs", refs);
         }
@@ -855,32 +758,23 @@ fn write_atom(a: &Atom) -> Value {
             o.set("label", a.label.as_str()).unless("mapping", a.aam, 0);
         }
     }
-    o.opt("alias", a.alias.as_deref())
-        .set("location", location(a.pos, a.z));
-    o.unless("charge", a.charge, 0)
-        .unless("explicitValence", a.explicit_valence, -1);
+    o.opt("alias", a.alias.as_deref()).set("location", location(a.pos, a.z));
+    o.unless("charge", a.charge, 0).unless("explicitValence", a.explicit_valence, -1);
     o.opt("isotope", a.isotope).unless("radical", a.radical, 0);
-    o.unless("attachmentPoints", a.attachment_points, 0)
-        .opt("cip", a.cip.as_deref());
-    o.opt("stereoLabel", a.stereo_label.as_deref())
-        .unless("stereoParity", a.stereo_parity, 0);
+    o.unless("attachmentPoints", a.attachment_points, 0).opt("cip", a.cip.as_deref());
+    o.opt("stereoLabel", a.stereo_label.as_deref()).unless("stereoParity", a.stereo_parity, 0);
     o.unless("ringBondCount", a.ring_bond_count, 0);
     o.unless("substitutionCount", a.substitution_count, 0);
-    o.unless("unsaturatedAtom", a.unsaturated, false)
-        .unless("hCount", a.h_count, 0);
+    o.unless("unsaturatedAtom", a.unsaturated, false).unless("hCount", a.h_count, 0);
     if !a.query.is_empty() {
         let q = &a.query;
         let mut p = Obj::default();
-        p.opt("aromaticity", q.aromaticity.as_deref())
-            .opt("ringMembership", q.ring_membership);
-        p.opt("ringSize", q.ring_size)
-            .opt("connectivity", q.connectivity);
-        p.opt("chirality", q.chirality.as_deref())
-            .opt("customQuery", q.custom_query.as_deref());
+        p.opt("aromaticity", q.aromaticity.as_deref()).opt("ringMembership", q.ring_membership);
+        p.opt("ringSize", q.ring_size).opt("connectivity", q.connectivity);
+        p.opt("chirality", q.chirality.as_deref()).opt("customQuery", q.custom_query.as_deref());
         o.set("queryProperties", p.0);
     }
-    o.unless("invRet", a.inv_ret, 0)
-        .unless("exactChangeFlag", a.exact_change, false);
+    o.unless("invRet", a.inv_ret, 0).unless("exactChangeFlag", a.exact_change, false);
     o.opt("implicitHCount", a.implicit_h_count);
     o.0.into()
 }
@@ -896,8 +790,7 @@ fn text(t: &Text) -> Value {
                 .map(|r| {
                     let mut o = Obj::default();
                     o.set("text", r.text.as_str()).unless("bold", r.bold, false);
-                    o.unless("italic", r.italic, false)
-                        .unless("superscript", r.superscript, false);
+                    o.unless("italic", r.italic, false).unless("superscript", r.superscript, false);
                     o.unless("subscript", r.subscript, false);
                     let mut font = Obj::default();
                     font.opt("family", r.family.as_deref()).opt("size", r.size);

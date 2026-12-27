@@ -17,25 +17,13 @@ fn single() -> Bond {
 fn ring(name: &str) -> Template {
     let text = include_str!("../data/rings.sdf");
     let records = ketcher_core::mol::read_sdf(text);
-    let at = records
-        .iter()
-        .position(|r| r.molfile.starts_with(name))
-        .expect("in the file");
+    let at = records.iter().position(|r| r.molfile.starts_with(name)).expect("in the file");
     let mol = ketcher_core::mol::read(&records[at].molfile).expect("readable");
     let (atom, bond) = (mol.atoms.ids().next(), mol.bonds.ids().next());
-    Template {
-        name: name.into(),
-        mol,
-        atom,
-        bond,
-        ..Default::default()
-    }
+    Template { name: name.into(), mol, atom, bond, ..Default::default() }
 }
 fn doubles(s: &Struct) -> usize {
-    s.bonds
-        .values()
-        .filter(|b| b.kind == bond_type::DOUBLE)
-        .count()
+    s.bonds.values().filter(|b| b.kind == bond_type::DOUBLE).count()
 }
 fn overfull(s: &Struct) -> usize {
     let t = Topology::new(s, ValenceMode::Default);
@@ -71,11 +59,7 @@ fn new_bond_continues_the_zigzag_and_triple_is_linear() {
 #[test]
 fn bond_tool_cycles_and_wedges_turn() {
     let mut s = Struct::default();
-    let (a, b, id) = s.add_bond(
-        End::New(carbon(0.0, 0.0)),
-        End::New(carbon(1.0, 0.0)),
-        &single(),
-    );
+    let (a, b, id) = s.add_bond(End::New(carbon(0.0, 0.0)), End::New(carbon(1.0, 0.0)), &single());
     for want in [bond_type::DOUBLE, bond_type::TRIPLE, bond_type::SINGLE] {
         s.change_bond(id, &single());
         assert_eq!(s.bonds.get(id).unwrap().kind, want);
@@ -92,11 +76,7 @@ fn wedge_makes_and_unmakes_a_stereo_center() {
     let mut s = Struct::default();
     let c = s.add_atom(carbon(0.0, 0.0));
     for (label, x, y) in [("F", 1.0, 0.0), ("Cl", -0.5, 0.87), ("Br", -0.5, -0.87)] {
-        s.add_bond(
-            End::Atom(c),
-            End::New(Atom::new(label, v2(x, y))),
-            &single(),
-        );
+        s.add_bond(End::Atom(c), End::New(Atom::new(label, v2(x, y))), &single());
     }
     let first = s.bonds.ids().next().unwrap();
     s.change_bond(first, &Bond::new(0, 0, bond_type::SINGLE, stereo::UP));
@@ -114,11 +94,7 @@ fn benzene_fuses_to_naphthalene_on_every_bond() {
         let mut s = one.clone();
         let flip = s.flips_on(&t, bond, &Topology::new(&s, ValenceMode::Default));
         s.stamp_on_bond(&t, bond, flip);
-        assert_eq!(
-            (s.atoms.len(), s.bonds.len(), doubles(&s)),
-            (10, 11, 5),
-            "bond {bond}"
-        );
+        assert_eq!((s.atoms.len(), s.bonds.len(), doubles(&s)), (10, 11, 5), "bond {bond}");
         assert_eq!(overfull(&s), 0, "bond {bond}");
     }
 }
@@ -140,10 +116,8 @@ fn dropping_a_ring_on_a_ring_joins_them() {
     let t = ring("Cyclohexane");
     let mut s = Struct::default();
     let first = s.stamp(&t, Vec2::default(), 0.0);
-    let second: BTreeSet<Id> = s
-        .stamp(&t, v2(3.0_f64.sqrt() + 0.1, 0.05), 0.0)
-        .into_iter()
-        .collect();
+    let second: BTreeSet<Id> =
+        s.stamp(&t, v2(3.0_f64.sqrt() + 0.1, 0.05), 0.0).into_iter().collect();
     let m = s.find_merge(&second);
     assert_eq!((m.bonds.len(), m.atoms.len()), (1, 0));
     s.apply_merge(&m);
@@ -155,14 +129,7 @@ fn dropping_a_ring_on_a_ring_joins_them() {
 fn deleting_an_atom_takes_its_bonds_and_empty_groups() {
     let mut s = Struct::default();
     let atoms = s.add_chain(End::New(carbon(0.0, 0.0)), Vec2::default(), 0.0, 2);
-    s.set_sgroup(
-        None,
-        SGroup {
-            kind: "GEN".into(),
-            atoms: vec![atoms[1]],
-            ..Default::default()
-        },
-    );
+    s.set_sgroup(None, SGroup { kind: "GEN".into(), atoms: vec![atoms[1]], ..Default::default() });
     s.delete(&[Item::Atom(atoms[1])].into());
     assert_eq!((s.atoms.len(), s.bonds.len(), s.sgroups.len()), (2, 0, 0));
 }

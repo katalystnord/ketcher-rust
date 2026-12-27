@@ -8,21 +8,15 @@ use ketcher_core::{ket, mol, topology};
 use serde_json::Value;
 
 fn corpus(kind: &str) -> Vec<PathBuf> {
-    let root = std::env::var_os("KETCHER_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Ketcher-Desktop/ketcher")
-        });
+    let root = std::env::var_os("KETCHER_DIR").map(PathBuf::from).unwrap_or_else(|| {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Ketcher-Desktop/ketcher")
+    });
     let mut out = Vec::new();
     let mut stack = vec![root.join("ketcher-autotests/tests/test-data").join(kind)];
     while let Some(dir) = stack.pop() {
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let p = e.path();
-            if p.is_dir() {
-                stack.push(p)
-            } else {
-                out.push(p)
-            }
+            if p.is_dir() { stack.push(p) } else { out.push(p) }
         }
     }
     if out.is_empty() {
@@ -46,17 +40,12 @@ fn count(v: &Value) -> BTreeMap<String, usize> {
     }
     // Some files hold connections to molecules that do not exist; those go.
     let exists = |c: &Value| {
-        ["endpoint1", "endpoint2"].iter().all(|e| {
-            c[e]["moleculeId"]
-                .as_str()
-                .is_none_or(|m| v.get(m).is_some())
-        })
+        ["endpoint1", "endpoint2"]
+            .iter()
+            .all(|e| c[e]["moleculeId"].as_str().is_none_or(|m| v.get(m).is_some()))
     };
     let all = |key: &str| v["root"][key].as_array().cloned().unwrap_or_default();
-    n.insert(
-        "connections".into(),
-        all("connections").iter().filter(|c| exists(c)).count(),
-    );
+    n.insert("connections".into(), all("connections").iter().filter(|c| exists(c)).count());
     n.insert("templates".into(), all("templates").len());
     n.retain(|_, c| *c > 0);
     n
@@ -87,10 +76,8 @@ fn ket_files_survive_a_round_trip() {
                 count(&before),
                 count(&after)
             ));
-        } else if let Some((a, b)) = ket::write(&second)
-            .lines()
-            .zip(written.lines())
-            .find(|(a, b)| a != b)
+        } else if let Some((a, b)) =
+            ket::write(&second).lines().zip(written.lines()).find(|(a, b)| a != b)
         {
             bad.push(format!("{}: {b} became {a}", path.display()));
         } else {
@@ -128,11 +115,7 @@ fn molfiles_survive_a_round_trip() {
             };
             let rxn = first.is_reaction();
             let write = |s: &_| {
-                if rxn {
-                    mol::write_rxn(s)
-                } else {
-                    mol::write(s)
-                }
+                if rxn { mol::write_rxn(s) } else { mol::write(s) }
             };
             let written = match write(&first) {
                 Ok(w) => w,
@@ -143,32 +126,15 @@ fn molfiles_survive_a_round_trip() {
             };
             let second = mol::read(&written).unwrap_or_else(|e| panic!("{name}: {e}"));
             let size = |s: &ketcher_core::model::Struct| {
-                (
-                    s.atoms.len(),
-                    s.bonds.len(),
-                    s.sgroups.len(),
-                    s.rgroups.len(),
-                )
+                (s.atoms.len(), s.bonds.len(), s.sgroups.len(), s.rgroups.len())
             };
             if size(&first) != size(&second) {
-                bad.push(format!(
-                    "{name}: {:?} became {:?}",
-                    size(&first),
-                    size(&second)
-                ));
+                bad.push(format!("{name}: {:?} became {:?}", size(&first), size(&second)));
             } else {
                 ok += 1;
             }
         }
     }
-    println!(
-        "{ok} ok, {engine} left to Indigo, unreadable:\n{}",
-        unreadable.join("\n")
-    );
-    assert!(
-        bad.is_empty(),
-        "{} files changed:\n{}",
-        bad.len(),
-        bad.join("\n")
-    );
+    println!("{ok} ok, {engine} left to Indigo, unreadable:\n{}", unreadable.join("\n"));
+    assert!(bad.is_empty(), "{} files changed:\n{}", bad.len(), bad.join("\n"));
 }

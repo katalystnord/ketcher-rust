@@ -36,11 +36,7 @@ pub fn width(text: &str, size: f64, style: Style) -> f64 {
     let f = face(style);
     let units: u32 = text
         .chars()
-        .map(|c| {
-            f.glyph_index(c)
-                .and_then(|g| f.glyph_hor_advance(g))
-                .unwrap_or(0)
-        })
+        .map(|c| f.glyph_index(c).and_then(|g| f.glyph_hor_advance(g)).unwrap_or(0))
         .map(u32::from)
         .sum();
     f64::from(units) * size / f64::from(f.units_per_em())

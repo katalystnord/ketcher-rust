@@ -48,8 +48,7 @@ pub struct Template {
 impl Template {
     /// Angle from the attachment atom to the middle of the template.
     fn angle(&self) -> f64 {
-        self.atom
-            .map_or(0.0, |a| (self.center() - self.mol.pos(a)).angle())
+        self.atom.map_or(0.0, |a| (self.center() - self.mol.pos(a)).angle())
     }
     pub fn center(&self) -> Vec2 {
         middle(self.mol.atoms.values().map(|a| a.pos)).unwrap_or_default()
@@ -88,10 +87,7 @@ fn take_attributes(to: &mut Atom, from: &Atom) {
 
 impl Struct {
     fn neighbors(&self, atom: Id) -> Vec<Id> {
-        let of = self
-            .bonds
-            .values()
-            .filter(|b| b.begin == atom || b.end == atom);
+        let of = self.bonds.values().filter(|b| b.begin == atom || b.end == atom);
         of.map(|b| b.other(atom)).collect()
     }
 
@@ -100,14 +96,9 @@ impl Struct {
         let pos = self.pos(atom);
         let near = self.neighbors(atom);
         let previous = near.first().and_then(|n| self.bond_between(atom, *n));
-        let previous = previous
-            .and_then(|b| self.bonds.get(b))
-            .map_or(kind, |b| b.kind);
-        let mut dirs: Vec<Vec2> = near
-            .iter()
-            .map(|n| self.pos(*n) - pos)
-            .filter(|v| v.len() >= 0.1)
-            .collect();
+        let previous = previous.and_then(|b| self.bonds.get(b)).map_or(kind, |b| b.kind);
+        let mut dirs: Vec<Vec2> =
+            near.iter().map(|n| self.pos(*n) - pos).filter(|v| v.len() >= 0.1).collect();
         dirs.sort_by(|a, b| a.angle().total_cmp(&b.angle()));
         let angle = match dirs[..] {
             [] => 0.0,
@@ -137,11 +128,7 @@ impl Struct {
             .filter(|n| *n != atom && self.pos(*n).dist(center) >= 0.1)
             .map(|n| ((self.pos(n) - center).angle() - from).rem_euclid(TAU))
             .collect();
-        if !angles.is_empty() && angles.iter().all(|a| *a <= 1.01 * PI) {
-            1.0
-        } else {
-            -1.0
-        }
+        if !angles.is_empty() && angles.iter().all(|a| *a <= 1.01 * PI) { 1.0 } else { -1.0 }
     }
 
     pub fn atom_at(&self, p: Vec2, reach: f64, except: &BTreeSet<Id>) -> Option<Id> {
@@ -192,19 +179,11 @@ impl Struct {
         }
         let bond = match self.bond_between(a, b) {
             Some(existing) => {
-                let new = Bond {
-                    begin: a,
-                    end: b,
-                    ..like.clone()
-                };
+                let new = Bond { begin: a, end: b, ..like.clone() };
                 *self.bonds.get_mut(existing).expect("just found") = new;
                 existing
             }
-            None => self.bonds.add(Bond {
-                begin: a,
-                end: b,
-                ..like.clone()
-            }),
+            None => self.bonds.add(Bond { begin: a, end: b, ..like.clone() }),
         };
         self.same_rgroup(a);
         self.update_stereo(&[a, b]);
@@ -253,11 +232,7 @@ impl Struct {
         let t = Topology::new(self, ValenceMode::Default);
         let degree = |a: Id| t.neighbors(a).len();
         let mut parity: BTreeMap<Id, i32> = BTreeMap::new();
-        for b in self
-            .bonds
-            .values()
-            .filter(|b| b.stereo != 0 && atoms.contains(&b.begin))
-        {
+        for b in self.bonds.values().filter(|b| b.stereo != 0 && atoms.contains(&b.begin)) {
             let even_h = t.info(b.begin).implicit_h % 2 == 0;
             let dead_end = match degree(b.end) {
                 1 => true,
@@ -363,9 +338,7 @@ impl Struct {
     pub fn stamp(&mut self, t: &Template, at: Vec2, angle: f64) -> Vec<Id> {
         let center = t.center();
         let mut mol = t.mol.clone();
-        mol.atoms
-            .values_mut()
-            .for_each(|a| a.pos = (a.pos - center).rotate(angle) + at);
+        mol.atoms.values_mut().for_each(|a| a.pos = (a.pos - center).rotate(angle) + at);
         self.merge(&mol).into_values().collect()
     }
 
@@ -405,11 +378,7 @@ impl Struct {
         let Some(b) = self.bonds.get(bond).cloned() else {
             return Vec::new();
         };
-        let ends = if flip {
-            (b.end, b.begin)
-        } else {
-            (b.begin, b.end)
-        };
+        let ends = if flip { (b.end, b.begin) } else { (b.begin, b.end) };
         let map = BTreeMap::from([(tb.begin, ends.0), (tb.end, ends.1)]);
         let (a, z) = (self.pos(ends.0), self.pos(ends.1));
         let (ta, tz) = (t.mol.pos(tb.begin), t.mol.pos(tb.end));
@@ -426,22 +395,12 @@ impl Struct {
             for (i, x) in t.mol.bonds.values().enumerate() {
                 let find = |a: Id| {
                     let p = place(t.mol.pos(a));
-                    map.get(&a)
-                        .copied()
-                        .or_else(|| self.atom_at(p, 0.1, &BTreeSet::new()))
+                    map.get(&a).copied().or_else(|| self.atom_at(p, 0.1, &BTreeSet::new()))
                 };
-                let id = find(x.begin)
-                    .zip(find(x.end))
-                    .and_then(|(a, b)| self.bond_between(a, b));
-                if let Some(x) = id
-                    .filter(|i| *i != bond)
-                    .and_then(|i| self.bonds.get_mut(i))
-                {
-                    x.kind = if doubles.contains(&i) {
-                        bond_type::DOUBLE
-                    } else {
-                        bond_type::SINGLE
-                    };
+                let id = find(x.begin).zip(find(x.end)).and_then(|(a, b)| self.bond_between(a, b));
+                if let Some(x) = id.filter(|i| *i != bond).and_then(|i| self.bonds.get_mut(i)) {
+                    x.kind =
+                        if doubles.contains(&i) { bond_type::DOUBLE } else { bond_type::SINGLE };
                 }
             }
         }
@@ -453,11 +412,7 @@ impl Struct {
     fn fusing_kinds(&self, t: &Template, id: Id, b: &Bond) -> Option<(u8, Vec<usize>)> {
         use bond_type::{DOUBLE as D, SINGLE as S};
         let beside = |atom: Id| {
-            let others: Vec<Id> = self
-                .bonds_of(atom)
-                .into_iter()
-                .filter(|x| *x != id)
-                .collect();
+            let others: Vec<Id> = self.bonds_of(atom).into_iter().filter(|x| *x != id).collect();
             match others[..] {
                 [x] => self.bonds.get(x).map(|x| x.kind),
                 _ => None,
@@ -483,18 +438,14 @@ impl Struct {
         let Some(tb) = t.bond.and_then(|b| t.mol.bonds.get(b)) else {
             return false;
         };
-        let ring = topology.of_bond.get(&bond).and_then(|h| {
-            topology.half_bonds[*h]
-                .ring
-                .or(topology.half_bonds[*h + 1].ring)
-        });
+        let ring = topology
+            .of_bond
+            .get(&bond)
+            .and_then(|h| topology.half_bonds[*h].ring.or(topology.half_bonds[*h + 1].ring));
         let atoms: Vec<Id> = match ring {
             Some(r) => {
                 let half_bonds = &topology.rings[r].half_bonds;
-                half_bonds
-                    .iter()
-                    .map(|h| topology.half_bonds[*h].begin)
-                    .collect()
+                half_bonds.iter().map(|h| topology.half_bonds[*h].begin).collect()
             }
             None => self.component_of(b.begin).into_iter().collect(),
         };
@@ -542,11 +493,7 @@ impl Struct {
                     a
                 }
                 None => {
-                    let a = self.atoms.add(Atom {
-                        pos,
-                        rgroup: group,
-                        ..atom.clone()
-                    });
+                    let a = self.atoms.add(Atom { pos, rgroup: group, ..atom.clone() });
                     new.push(a);
                     a
                 }
@@ -554,21 +501,14 @@ impl Struct {
             map.insert(id, to);
         }
         let single_group = t.mol.sgroups.len() == 1
-            && t.mol
-                .sgroups
-                .values()
-                .all(|g| g.atoms.len() == t.mol.atoms.len());
+            && t.mol.sgroups.values().all(|g| g.atoms.len() == t.mol.atoms.len());
         if !single_group {
             self.join_groups(&new, near);
         }
         for b in t.mol.bonds.values() {
             let (begin, end) = (map[&b.begin], map[&b.end]);
             if self.bond_between(begin, end).is_none() {
-                self.bonds.add(Bond {
-                    begin,
-                    end,
-                    ..b.clone()
-                });
+                self.bonds.add(Bond { begin, end, ..b.clone() });
             }
         }
         for g in t.mol.sgroups.values() {
@@ -609,10 +549,8 @@ impl Struct {
             let Some(x) = self.bonds.get(other) else {
                 continue;
             };
-            let (d1, d2) = (
-                self.pos(b.end) - self.pos(b.begin),
-                self.pos(x.end) - self.pos(x.begin),
-            );
+            let (d1, d2) =
+                (self.pos(b.end) - self.pos(b.begin), self.pos(x.end) - self.pos(x.begin));
             let angle = d1.angle_to(d2).to_degrees().abs();
             let scale = d1.len() / d2.len().max(1e-9);
             if !(10.0..=170.0).contains(&angle) && (0.8..=1.2).contains(&scale) {
@@ -629,10 +567,7 @@ impl Struct {
             .collect();
         let mut used = by_bond.clone();
         used.extend(moved);
-        for a in moved
-            .iter()
-            .filter(|a| !by_bond.contains(a) && !hidden(**a))
-        {
+        for a in moved.iter().filter(|a| !by_bond.contains(a) && !hidden(**a)) {
             let Some(atom) = self.atoms.get(*a) else {
                 continue;
             };
@@ -653,11 +588,7 @@ impl Struct {
             if let (Some(b), Some(x)) = (self.bonds.get(*from), self.bonds.get(*to)) {
                 let along =
                     (self.pos(b.end) - self.pos(b.begin)).dot(self.pos(x.end) - self.pos(x.begin));
-                let (p, q) = if along >= 0.0 {
-                    (x.begin, x.end)
-                } else {
-                    (x.end, x.begin)
-                };
+                let (p, q) = if along >= 0.0 { (x.begin, x.end) } else { (x.end, x.begin) };
                 pairs.extend([(b.begin, p), (b.end, q)]);
             }
         }
@@ -693,22 +624,9 @@ impl Struct {
                 continue;
             }
             let swap = |a: Id| if a == from { to } else { a };
-            let b = Bond {
-                begin: swap(b.begin),
-                end: swap(b.end),
-                ..b
-            };
-            match self
-                .bond_between(b.begin, b.end)
-                .and_then(|x| self.bonds.get_mut(x))
-            {
-                Some(x) => {
-                    *x = Bond {
-                        begin: x.begin,
-                        end: x.end,
-                        ..b
-                    }
-                }
+            let b = Bond { begin: swap(b.begin), end: swap(b.end), ..b };
+            match self.bond_between(b.begin, b.end).and_then(|x| self.bonds.get_mut(x)) {
+                Some(x) => *x = Bond { begin: x.begin, end: x.end, ..b },
                 None => {
                     self.bonds.add(b);
                 }
@@ -721,13 +639,7 @@ impl Struct {
             atom.label = "C".into();
         }
         if let Some(old) = self.atoms.get_mut(to) {
-            take_attributes(
-                old,
-                &Atom {
-                    stereo_label: None,
-                    ..atom
-                },
-            );
+            take_attributes(old, &Atom { stereo_label: None, ..atom });
         }
         for g in self.sgroups.values_mut() {
             g.atoms.retain(|a| *a != from);
@@ -736,11 +648,7 @@ impl Struct {
             }
         }
         for c in &mut self.unknown.connections {
-            c.ends
-                .iter_mut()
-                .flatten()
-                .filter(|a| **a == from)
-                .for_each(|a| *a = to);
+            c.ends.iter_mut().flatten().filter(|a| **a == from).for_each(|a| *a = to);
         }
         self.same_rgroup(to);
         self.update_stereo(&[to]);
@@ -768,20 +676,10 @@ impl Struct {
             match item {
                 Item::Atom(a) => out.extend(self.atoms.contains(*a).then_some(*a)),
                 Item::Bond(b) => {
-                    out.extend(
-                        self.bonds
-                            .get(*b)
-                            .into_iter()
-                            .flat_map(|b| [b.begin, b.end]),
-                    );
+                    out.extend(self.bonds.get(*b).into_iter().flat_map(|b| [b.begin, b.end]));
                 }
                 Item::SGroup(g) => {
-                    out.extend(
-                        self.sgroups
-                            .get(*g)
-                            .into_iter()
-                            .flat_map(|g| g.atoms.clone()),
-                    );
+                    out.extend(self.sgroups.get(*g).into_iter().flat_map(|g| g.atoms.clone()));
                 }
                 _ => {}
             }
@@ -798,12 +696,7 @@ impl Struct {
     pub fn selection_of(&self, atoms: &BTreeSet<Id>) -> Selection {
         let mut out: Selection = atoms.iter().copied().map(Item::Atom).collect();
         let inside = |b: &Bond| atoms.contains(&b.begin) && atoms.contains(&b.end);
-        out.extend(
-            self.bonds
-                .iter()
-                .filter(|(_, b)| inside(b))
-                .map(|(id, _)| Item::Bond(id)),
-        );
+        out.extend(self.bonds.iter().filter(|(_, b)| inside(b)).map(|(id, _)| Item::Bond(id)));
         out
     }
 
@@ -828,12 +721,8 @@ impl Struct {
         for item in sel {
             match item {
                 Item::Bond(b) => {
-                    touched.extend(
-                        self.bonds
-                            .remove(*b)
-                            .into_iter()
-                            .flat_map(|b| [b.begin, b.end]),
-                    );
+                    touched
+                        .extend(self.bonds.remove(*b).into_iter().flat_map(|b| [b.begin, b.end]));
                 }
                 Item::SGroup(g) | Item::SGroupData(g) => drop(self.sgroups.remove(*g)),
                 Item::RGroup(n) => {
@@ -932,11 +821,7 @@ impl Struct {
     /// Mirror a selection left to right, or top to bottom.
     pub fn flip(&mut self, sel: &Selection, center: Vec2, vertical: bool) {
         self.map_selection(sel, &|p| {
-            if vertical {
-                v2(p.x, 2.0 * center.y - p.y)
-            } else {
-                v2(2.0 * center.x - p.x, p.y)
-            }
+            if vertical { v2(p.x, 2.0 * center.y - p.y) } else { v2(2.0 * center.x - p.x, p.y) }
         });
         let atoms = self.atoms_of(sel);
         for b in self.bonds.values_mut() {

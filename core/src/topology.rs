@@ -87,11 +87,8 @@ impl Topology {
 
     /// Middle of the widest free sector around an atom.
     pub fn free_direction(&self, atom: Id) -> Vec2 {
-        let angles: Vec<f64> = self
-            .neighbors(atom)
-            .iter()
-            .map(|h| self.half_bonds[*h].angle)
-            .collect();
+        let angles: Vec<f64> =
+            self.neighbors(atom).iter().map(|h| self.half_bonds[*h].angle).collect();
         let (mut from, mut widest) = (-PI / 2.0, 0.0);
         for (i, a) in angles.iter().enumerate() {
             let next = angles.get(i + 1).copied().unwrap_or(angles[0] + 2.0 * PI);
@@ -126,18 +123,11 @@ impl Topology {
                 _ => s.pos(atom),
             };
             let d = place(b.end, g2) - place(b.begin, g1);
-            let dir = if d.len() > 1e-4 {
-                d.normalized()
-            } else {
-                v2(1.0, 0.0)
-            };
+            let dir = if d.len() > 1e-4 { d.normalized() } else { v2(1.0, 0.0) };
             let first = self.half_bonds.len();
             self.of_bond.insert(id, first);
             for (begin, end, dir) in [(b.begin, b.end, dir), (b.end, b.begin, -dir)] {
-                self.neighbors
-                    .entry(begin)
-                    .or_default()
-                    .push(self.half_bonds.len());
+                self.neighbors.entry(begin).or_default().push(self.half_bonds.len());
                 self.half_bonds.push(HalfBond {
                     bond: id,
                     begin,
@@ -154,20 +144,13 @@ impl Topology {
             }
         }
         for list in self.neighbors.values_mut() {
-            list.sort_by(|a, b| {
-                self.half_bonds[*a]
-                    .angle
-                    .total_cmp(&self.half_bonds[*b].angle)
-            });
+            list.sort_by(|a, b| self.half_bonds[*a].angle.total_cmp(&self.half_bonds[*b].angle));
             for i in 0..list.len() {
                 let (left, hb) = (list[i], list[(i + 1) % list.len()]);
                 self.half_bonds[left ^ 1].next = hb;
                 let (dl, dh) = (self.half_bonds[left].dir, self.half_bonds[hb].dir);
                 let (cos, sin) = (dl.dot(dh), dl.cross(dh));
-                (
-                    self.half_bonds[left].right_cos,
-                    self.half_bonds[left].right_sin,
-                ) = (cos, sin);
+                (self.half_bonds[left].right_cos, self.half_bonds[left].right_sin) = (cos, sin);
                 (self.half_bonds[hb].left_cos, self.half_bonds[hb].left_sin) = (cos, sin);
             }
         }
@@ -266,14 +249,7 @@ impl Topology {
                 bond_type::TRIPLE => sum += 3,
                 bond_type::DATIVE | bond_type::HYDROGEN => {}
                 bond_type::AROMATIC => {
-                    return (
-                        if list.len() == 1 {
-                            -1
-                        } else {
-                            list.len() as i32
-                        },
-                        true,
-                    );
+                    return (if list.len() == 1 { -1 } else { list.len() as i32 }, true);
                 }
                 _ => return (-1, false),
             }
@@ -282,10 +258,7 @@ impl Topology {
     }
 
     fn implicit_hydrogens(&self, s: &Struct, id: Id, atom: &Atom, mode: ValenceMode) -> AtomInfo {
-        let h = |implicit_h| AtomInfo {
-            implicit_h,
-            bad_valence: false,
-        };
+        let h = |implicit_h| AtomInfo { implicit_h, bad_valence: false };
         let (mut conn, aromatic) = self.connections(s, id);
         if aromatic {
             if atom.charge == 0 && atom.label == "C" {
@@ -308,19 +281,13 @@ impl Topology {
                 Some(_) => atom.explicit_valence - valence_without_hydrogens(atom, conn),
                 None => 0,
             };
-            return AtomInfo {
-                implicit_h: left.max(0),
-                bad_valence: left < 0,
-            };
+            return AtomInfo { implicit_h: left.max(0), bad_valence: left < 0 };
         }
         let Some(count) = default_hydrogens(atom, conn, mode) else {
             return h(0);
         };
         let count = atom.implicit_h_count.unwrap_or(count);
-        AtomInfo {
-            implicit_h: count.max(0),
-            bad_valence: count < 0,
-        }
+        AtomInfo { implicit_h: count.max(0), bad_valence: count < 0 }
     }
 }
 
@@ -417,11 +384,7 @@ fn default_hydrogens(atom: &Atom, conn: i32, mode: ValenceMode) -> Option<i32> {
             }
             "S" | "Se" | "Po" => {
                 if q == 1 {
-                    if conn <= 3 {
-                        3 - rad - conn
-                    } else {
-                        5 - rad - conn
-                    }
+                    if conn <= 3 { 3 - rad - conn } else { 5 - rad - conn }
                 } else {
                     fit(&[2, 4, 6], used)
                 }

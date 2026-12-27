@@ -98,16 +98,10 @@ pub struct Rect {
 
 impl Rect {
     pub fn new(a: Vec2, b: Vec2) -> Rect {
-        Rect {
-            min: v2(a.x.min(b.x), a.y.min(b.y)),
-            max: v2(a.x.max(b.x), a.y.max(b.y)),
-        }
+        Rect { min: v2(a.x.min(b.x), a.y.min(b.y)), max: v2(a.x.max(b.x), a.y.max(b.y)) }
     }
     pub fn centered(c: Vec2, w: f64, h: f64) -> Rect {
-        Rect {
-            min: v2(c.x - w / 2.0, c.y - h / 2.0),
-            max: v2(c.x + w / 2.0, c.y + h / 2.0),
-        }
+        Rect { min: v2(c.x - w / 2.0, c.y - h / 2.0), max: v2(c.x + w / 2.0, c.y + h / 2.0) }
     }
     pub fn of_points(points: impl IntoIterator<Item = Vec2>) -> Option<Rect> {
         points.into_iter().fold(None, |acc, p| {
@@ -127,22 +121,13 @@ impl Rect {
         self.include(o.min).include(o.max)
     }
     pub fn expand(self, dx: f64, dy: f64) -> Rect {
-        Rect {
-            min: self.min - v2(dx, dy),
-            max: self.max + v2(dx, dy),
-        }
+        Rect { min: self.min - v2(dx, dy), max: self.max + v2(dx, dy) }
     }
     pub fn translate(self, d: Vec2) -> Rect {
-        Rect {
-            min: self.min + d,
-            max: self.max + d,
-        }
+        Rect { min: self.min + d, max: self.max + d }
     }
     pub fn scale(self, s: f64) -> Rect {
-        Rect {
-            min: self.min * s,
-            max: self.max * s,
-        }
+        Rect { min: self.min * s, max: self.max * s }
     }
     pub fn width(self) -> f64 {
         self.max.x - self.min.x
@@ -157,12 +142,7 @@ impl Rect {
         p.x >= self.min.x && p.x <= self.max.x && p.y >= self.min.y && p.y <= self.max.y
     }
     pub fn corners(self) -> [Vec2; 4] {
-        [
-            self.min,
-            v2(self.max.x, self.min.y),
-            self.max,
-            v2(self.min.x, self.max.y),
-        ]
+        [self.min, v2(self.max.x, self.min.y), self.max, v2(self.min.x, self.max.y)]
     }
 
     /// How far to travel from `p` along `d` to leave this box: 0 when the ray misses it.
@@ -190,11 +170,7 @@ impl Rect {
 pub fn dist_to_segment(p: Vec2, a: Vec2, b: Vec2) -> f64 {
     let ab = b - a;
     let l2 = ab.dot(ab);
-    let t = if l2 > 0.0 {
-        ((p - a).dot(ab) / l2).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
+    let t = if l2 > 0.0 { ((p - a).dot(ab) / l2).clamp(0.0, 1.0) } else { 0.0 };
     p.dist(a + ab * t)
 }
 

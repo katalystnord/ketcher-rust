@@ -1,0 +1,18 @@
+[package]
+name = "ketcher-indigo"
+description = "EPAM's Indigo chemistry library, called the way Ketcher calls it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+libloading = "0.8"
+
+[dev-dependencies]
+ketcher-core = { path = "../core" }
+
+[lints]
+workspace = true
