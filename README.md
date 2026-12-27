@@ -20,6 +20,10 @@ library:
 A file can be given as an argument. Without Indigo the program runs, but
 SMILES, InChI, layout, checks and calculated values do not.
 
+To pack it as an AppImage on Linux, after a release build:
+
+    python3 scripts/appimage.py
+
 ## Testing
 
     KETCHER_DIR=/path/to/ketcher cargo test --release
