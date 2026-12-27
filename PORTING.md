@@ -18,7 +18,7 @@ Compared with Ketcher 3.23.0-rc.1.
 | Molfile V3000, RDF, SMILES, SMARTS, InChI, CML, CDX, CDXML | through Indigo |
 | SVG and PNG | written here |
 | Layout, clean up, aromatize, CIP, hydrogens, check, calculated values | through Indigo |
-| Settings, ACS preset | done; saving settings to a file is missing |
+| Settings, ACS preset | done, including saving and loading a settings file with Ketcher's own names |
 | Fragment selection | missing |
 | Haptic bonds | missing; kept in KET files, not shown |
 | Macromolecules: monomer library, drawing, placing, bonds, selecting, moving, copying | done |

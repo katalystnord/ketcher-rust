@@ -651,3 +651,47 @@ fn macromolecule_properties_are_shown() {
     press_button(&mut h, "Close");
     assert!(!h.state().measuring.shown);
 }
+
+/// Settings go to a file with Ketcher's own names, and come back.
+#[test]
+fn settings_travel_through_a_file() {
+    let s = ketcher::settings::Settings {
+        bond_length: 42.0,
+        hydrogen_labels: 1,
+        stereo_labels: 2,
+        color_abs: [0x12, 0x34, 0x56],
+        reset_to_select: 2,
+        valence_mode: 0,
+        high_resolution: true,
+        mode_3d: 2,
+        ..Default::default()
+    };
+    let text = s.to_file();
+    assert!(text.contains("\"bondLength\": 42.0"), "{text}");
+    assert!(text.contains("\"showHydrogenLabels\": \"Hetero\""), "{text}");
+    assert!(text.contains("\"colorOfAbsoluteCenters\": \"#123456\""), "{text}");
+    assert!(text.contains("\"resetToSelect\": false"), "{text}");
+    assert!(text.contains("\"imageResolution\": \"600\""), "{text}");
+
+    let mut back = ketcher::settings::Settings::default();
+    back.from_file(&text).unwrap();
+    assert_eq!(back, s);
+
+    // A file of Ketcher's own, holding only some of the settings.
+    let mut part = ketcher::settings::Settings::default();
+    let before = part.clone();
+    let written = r#"{"bondLength":55,"resetToSelect":"paste","miewTheme":"dark",
+        "stereoLabelStyle":"Off","valence-mode":"biovia-2017","smart-layout":false}"#;
+    part.from_file(written).unwrap();
+    assert_eq!(part.bond_length, 55.0);
+    assert_eq!(part.reset_to_select, 1);
+    assert_eq!(part.theme_3d, 1);
+    assert_eq!(part.stereo_labels, 3);
+    assert_eq!(part.valence_mode, 1);
+    assert!(!part.smart_layout);
+    // Everything it says nothing about is left alone.
+    assert_eq!(part.font_size, before.font_size);
+    assert_eq!(part.color_or, before.color_or);
+
+    assert!(part.from_file("this is not json").is_err());
+}

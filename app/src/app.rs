@@ -604,8 +604,11 @@ impl Ketcher {
                 self.dialog = Some(Dialog::Automap { mode: 0 });
             }
             "settings" => {
-                self.dialog =
-                    Some(Dialog::Settings { form: Box::new(self.settings.clone()), tab: 0 });
+                self.dialog = Some(Dialog::Settings {
+                    form: Box::new(self.settings.clone()),
+                    tab: 0,
+                    trouble: None,
+                });
             }
             "create-monomer" => {
                 if let Some(draft) = Draft::new(&self.editor.doc, &self.editor.selection) {

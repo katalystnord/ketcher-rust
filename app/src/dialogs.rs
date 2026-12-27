@@ -85,6 +85,8 @@ pub enum Dialog {
     Settings {
         form: Box<Settings>,
         tab: usize,
+        /// What went wrong with a settings file, if anything.
+        trouble: Option<String>,
     },
     View3d(Box<View3d>),
     Open {
@@ -813,9 +815,9 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
             });
             answer == Answer::Stay
         }
-        Dialog::Settings { form, tab } => {
+        Dialog::Settings { form, tab, trouble } => {
             let answer = window(ctx, "Settings", 520.0, APPLY, true, |ui| {
-                settings_form(ui, form, tab);
+                settings_form(ui, form, tab, trouble);
                 Answer::Stay
             });
             if answer == Answer::Apply {
@@ -1824,7 +1826,7 @@ pub fn check_results(own: &[(String, String)], json: &str) -> Vec<(String, Strin
 
 // ---- settings ----
 
-fn settings_form(ui: &mut Ui, s: &mut Settings, tab: &mut usize) {
+fn settings_form(ui: &mut Ui, s: &mut Settings, tab: &mut usize, trouble: &mut Option<String>) {
     let names =
         ["General", "Stereochemistry", "Atoms", "Bonds", "Calculations", "3D Viewer", "Debugging"];
     theme::tabs(ui, tab, &names);
@@ -1923,7 +1925,34 @@ fn settings_form(ui: &mut Ui, s: &mut Settings, tab: &mut usize) {
         if theme::button(ui, "Reset to Default", false, true).clicked() {
             *s = Settings::default();
         }
+        if theme::button(ui, "Save Settings...", false, true).clicked() {
+            *trouble = save_settings(s).err();
+        }
+        if theme::button(ui, "Load Settings...", false, true).clicked() {
+            *trouble = load_settings(s).err();
+        }
     });
+    if let Some(why) = trouble {
+        ui.label(egui::RichText::new(why.clone()).color(theme::ERROR));
+    }
+}
+
+/// Write the settings where the user says. Nothing happens if they say nowhere.
+fn save_settings(s: &Settings) -> Result<(), String> {
+    let picked = rfd::FileDialog::new()
+        .set_file_name("ketcher-settings.json")
+        .add_filter("Settings", &["json"])
+        .save_file();
+    let Some(path) = picked else { return Ok(()) };
+    std::fs::write(&path, s.to_file()).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Read settings from a file of Ketcher's, or one of ours.
+fn load_settings(s: &mut Settings) -> Result<(), String> {
+    let picked = rfd::FileDialog::new().add_filter("Settings", &["json"]).pick_file();
+    let Some(path) = picked else { return Ok(()) };
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    s.from_file(&text)
 }
 
 // ---- saving ----

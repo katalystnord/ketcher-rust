@@ -210,3 +210,171 @@ impl Settings {
         self.hash_spacing = 2.5 * points;
     }
 }
+
+// ---- settings as a file ----
+//
+// Written with the names Ketcher itself uses in ketcher-settings.json, so a
+// file moves between Ketcher and this program either way.
+
+/// Ketcher's own words for each setting that is a choice from a list.
+const RESET_PASTE: &str = "paste";
+const HYDROGEN_WAYS: [&str; 5] = ["off", "Hetero", "Terminal", "Terminal and Hetero", "all"];
+const LABEL_WAYS: [&str; 4] = ["Iupac", "Classic", "On", "Off"];
+const COLOR_WAYS: [&str; 4] = ["LabelsOnly", "BondsOnly", "LabelsAndBonds", "Off"];
+const VALENCE_WAYS: [&str; 3] = ["biovia-2009", "biovia-2017", "default"];
+const MODE_WAYS: [&str; 3] = ["LN", "BS", "LC"];
+const THEME_WAYS: [&str; 2] = ["light", "dark"];
+const LABEL_3D_WAYS: [&str; 4] = ["no", "bright", "blackAndWhite", "black"];
+
+fn hex(c: Color) -> String {
+    format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
+}
+
+fn un_hex(text: &str) -> Option<Color> {
+    let digits = text.strip_prefix('#').unwrap_or(text);
+    if digits.len() != 6 {
+        return None;
+    }
+    let part = |at: usize| u8::from_str_radix(&digits[at..at + 2], 16).ok();
+    Some([part(0)?, part(2)?, part(4)?])
+}
+
+impl Settings {
+    /// The settings as Ketcher writes them to a file.
+    pub fn to_file(&self) -> String {
+        use serde_json::{Value, json};
+        let mut all = serde_json::Map::new();
+        let mut put = |key: &str, value: Value| {
+            all.insert(key.to_string(), value);
+        };
+        let word = |ways: &[&str], at: usize| json!(ways.get(at).copied().unwrap_or(ways[0]));
+        put(
+            "resetToSelect",
+            match self.reset_to_select {
+                0 => json!(true),
+                1 => json!(RESET_PASTE),
+                _ => json!(false),
+            },
+        );
+        put("rotationStep", json!(self.rotation_step));
+        put("showValenceWarnings", json!(self.show_valence_warnings));
+        put("atomColoring", json!(self.atom_coloring));
+        put("fontsz", json!(self.font_size));
+        put("fontszsub", json!(self.sub_size));
+        put("carbonExplicitly", json!(self.carbon_explicitly));
+        put("showCharge", json!(self.show_charge));
+        put("showValence", json!(self.show_valence));
+        put("showHydrogenLabels", word(&HYDROGEN_WAYS, self.hydrogen_labels));
+        put("aromaticCircle", json!(self.aromatic_circle));
+        put("bondSpacing", json!(self.bond_spacing));
+        put("bondThickness", json!(self.bond_thickness));
+        put("stereoBondWidth", json!(self.stereo_bond_width));
+        put("bondLength", json!(self.bond_length));
+        put("hashSpacing", json!(self.hash_spacing));
+        put("imageResolution", json!(if self.high_resolution { "600" } else { "72" }));
+        put("showStereoFlags", json!(self.stereo_flags));
+        put("stereoLabelStyle", word(&LABEL_WAYS, self.stereo_labels));
+        put("colorStereogenicCenters", word(&COLOR_WAYS, self.stereo_colors));
+        put("colorOfAbsoluteCenters", json!(hex(self.color_abs)));
+        put("colorOfAndCenters", json!(hex(self.color_and)));
+        put("colorOfOrCenters", json!(hex(self.color_or)));
+        put("autoFadeOfStereoLabels", json!(self.fade_stereo_labels));
+        put("ignoreChiralFlag", json!(self.ignore_chiral_flag));
+        put("reactionComponentMarginSize", json!(self.component_margin));
+        put("valence-mode", word(&VALENCE_WAYS, self.valence_mode));
+        put("smart-layout", json!(self.smart_layout));
+        put("ignore-stereochemistry-errors", json!(self.ignore_stereo_errors));
+        put("mass-skip-error-on-pseudoatoms", json!(self.ignore_pseudoatoms));
+        put("gross-formula-add-rsites", json!(self.count_rsites));
+        put("gross-formula-add-isotopes", json!(self.count_isotopes));
+        put("aromatize-skip-superatoms", json!(self.skip_superatoms));
+        put("dearomatize-on-load", json!(self.dearomatize_on_load));
+        put("showAtomIds", json!(self.atom_ids));
+        put("showBondIds", json!(self.bond_ids));
+        put("miewMode", word(&MODE_WAYS, self.mode_3d));
+        put("miewTheme", word(&THEME_WAYS, self.theme_3d));
+        put("miewAtomLabel", word(&LABEL_3D_WAYS, self.labels_3d));
+        // Ketcher has no such setting; it leaves what it does not know alone.
+        put("copyFormat", json!(COPY[self.copy_format.min(3)].0));
+        serde_json::to_string_pretty(&Value::Object(all)).unwrap_or_default()
+    }
+
+    /// Take in a settings file. Anything it does not mention stays as it is.
+    pub fn from_file(&mut self, text: &str) -> Result<(), String> {
+        let all: serde_json::Value =
+            serde_json::from_str(text).map_err(|e| format!("This is no settings file: {e}"))?;
+        let Some(all) = all.as_object() else {
+            return Err("This is no settings file.".into());
+        };
+        let flag = |key: &str, to: &mut bool| {
+            if let Some(v) = all.get(key).and_then(serde_json::Value::as_bool) {
+                *to = v;
+            }
+        };
+        let number = |key: &str, to: &mut f64| {
+            if let Some(v) = all.get(key).and_then(serde_json::Value::as_f64) {
+                *to = v;
+            }
+        };
+        let choice = |key: &str, ways: &[&str], to: &mut usize| {
+            let said = all.get(key).and_then(serde_json::Value::as_str);
+            if let Some(at) = said.and_then(|s| ways.iter().position(|w| *w == s)) {
+                *to = at;
+            }
+        };
+        let color = |key: &str, to: &mut Color| {
+            if let Some(c) = all.get(key).and_then(serde_json::Value::as_str).and_then(un_hex) {
+                *to = c;
+            }
+        };
+        match all.get("resetToSelect") {
+            Some(serde_json::Value::Bool(true)) => self.reset_to_select = 0,
+            Some(serde_json::Value::Bool(false)) => self.reset_to_select = 2,
+            Some(serde_json::Value::String(s)) if s == RESET_PASTE => self.reset_to_select = 1,
+            _ => {}
+        }
+        number("rotationStep", &mut self.rotation_step);
+        flag("showValenceWarnings", &mut self.show_valence_warnings);
+        flag("atomColoring", &mut self.atom_coloring);
+        number("fontsz", &mut self.font_size);
+        number("fontszsub", &mut self.sub_size);
+        flag("carbonExplicitly", &mut self.carbon_explicitly);
+        flag("showCharge", &mut self.show_charge);
+        flag("showValence", &mut self.show_valence);
+        choice("showHydrogenLabels", &HYDROGEN_WAYS, &mut self.hydrogen_labels);
+        flag("aromaticCircle", &mut self.aromatic_circle);
+        number("bondSpacing", &mut self.bond_spacing);
+        number("bondThickness", &mut self.bond_thickness);
+        number("stereoBondWidth", &mut self.stereo_bond_width);
+        number("bondLength", &mut self.bond_length);
+        number("hashSpacing", &mut self.hash_spacing);
+        if let Some(dpi) = all.get("imageResolution").and_then(serde_json::Value::as_str) {
+            self.high_resolution = dpi == "600";
+        }
+        flag("showStereoFlags", &mut self.stereo_flags);
+        choice("stereoLabelStyle", &LABEL_WAYS, &mut self.stereo_labels);
+        choice("colorStereogenicCenters", &COLOR_WAYS, &mut self.stereo_colors);
+        color("colorOfAbsoluteCenters", &mut self.color_abs);
+        color("colorOfAndCenters", &mut self.color_and);
+        color("colorOfOrCenters", &mut self.color_or);
+        flag("autoFadeOfStereoLabels", &mut self.fade_stereo_labels);
+        flag("ignoreChiralFlag", &mut self.ignore_chiral_flag);
+        number("reactionComponentMarginSize", &mut self.component_margin);
+        choice("valence-mode", &VALENCE_WAYS, &mut self.valence_mode);
+        flag("smart-layout", &mut self.smart_layout);
+        flag("ignore-stereochemistry-errors", &mut self.ignore_stereo_errors);
+        flag("mass-skip-error-on-pseudoatoms", &mut self.ignore_pseudoatoms);
+        flag("gross-formula-add-rsites", &mut self.count_rsites);
+        flag("gross-formula-add-isotopes", &mut self.count_isotopes);
+        flag("aromatize-skip-superatoms", &mut self.skip_superatoms);
+        flag("dearomatize-on-load", &mut self.dearomatize_on_load);
+        flag("showAtomIds", &mut self.atom_ids);
+        flag("showBondIds", &mut self.bond_ids);
+        choice("miewMode", &MODE_WAYS, &mut self.mode_3d);
+        choice("miewTheme", &THEME_WAYS, &mut self.theme_3d);
+        choice("miewAtomLabel", &LABEL_3D_WAYS, &mut self.labels_3d);
+        let formats = COPY.map(|c| c.0);
+        choice("copyFormat", &formats, &mut self.copy_format);
+        Ok(())
+    }
+}
