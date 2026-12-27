@@ -7,7 +7,7 @@ Compared with Ketcher 3.23.0-rc.1.
 | Atoms, bonds, chains, rings, charges, stereo bonds | done |
 | Periodic table, extended table, atom lists | done |
 | Atom and bond properties, query features, custom queries | done |
-| Selecting (rectangle, lasso, structure), moving, rotating, flipping, joining | done |
+| Selecting (rectangle, lasso, whole structures, which Ketcher calls fragment selection), moving, rotating, flipping, joining | done |
 | Template library, functional groups, salts and solvents | done; saving your own is missing |
 | S-groups, data groups, abbreviations | done |
 | R-groups, logic, attachment points | done |
@@ -19,7 +19,6 @@ Compared with Ketcher 3.23.0-rc.1.
 | SVG and PNG | written here |
 | Layout, clean up, aromatize, CIP, hydrogens, check, calculated values | through Indigo |
 | Settings, ACS preset | done, including saving and loading a settings file with Ketcher's own names |
-| Fragment selection | missing |
 | Haptic bonds | missing; kept in KET files, not shown |
 | Macromolecules: monomer library, drawing, placing, bonds, selecting, moving, copying | done |
 | HELM, sequences, FASTA, IDT, AxoLabs, BILN | through Indigo |

@@ -347,3 +347,25 @@ fn haptic_bonds_survive_reading_and_writing() {
     assert!(out["root"].get("connections").is_none_or(|c| c == &serde_json::json!([])));
     assert!(out["mol1"].get("attachmentGroups").is_none());
 }
+
+#[test]
+fn structure_selection_takes_whole_molecules() {
+    let mut e = Editor::default();
+    e.choose(benzene());
+    click(&mut e, 0.0, 0.0);
+    click(&mut e, 8.0, 0.0);
+    assert_eq!(e.doc.atoms.len(), 12);
+
+    // A click anywhere on a ring brings the whole ring, and only that one.
+    e.choose(Tool::Select(SelectMode::Structure));
+    let near = e.doc.atoms.values().find(|a| a.pos.x < 4.0).expect("the first ring").pos;
+    click(&mut e, near.x, near.y);
+    let atoms = |e: &Editor| e.selection.iter().filter(|i| matches!(i, Item::Atom(_))).count();
+    assert_eq!(atoms(&e), 6);
+    let far = e.doc.atoms.iter().find(|(_, a)| a.pos.x > 6.0).expect("the second ring").0;
+    assert!(!e.selection.contains(&Item::Atom(far)));
+
+    // A rectangle over the lower half of each ring still takes both whole.
+    drag(&mut e, at(-3.0, -2.0), at(11.0, 0.1));
+    assert_eq!(atoms(&e), 12);
+}
