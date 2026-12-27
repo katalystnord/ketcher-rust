@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+license = "Apache-2.0"
+repository = "https://github.com/katalystnord/ketcher-rust"
+authors = ["Katalyst Nord"]
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+
+[workspace.lints.clippy]
+# Drawing calls take coordinates, a width and a color, as upstream does.
+too_many_arguments = "allow"

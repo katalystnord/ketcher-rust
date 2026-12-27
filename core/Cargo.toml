@@ -1,0 +1,16 @@
+[package]
+name = "ketcher-core"
+description = "Headless molecule model, file formats, editing and drawing for Ketcher in Rust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+ttf-parser = "0.25"
+
+[lints]
+workspace = true
