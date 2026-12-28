@@ -46,6 +46,7 @@ fn main() {
         "micro-monomers",
         "micro-expanded",
         "create",
+        "create-preset",
         "haptic",
     ];
     // Only some of them, if asked.
@@ -173,6 +174,27 @@ fn main() {
                         let id = of.find(fits).unwrap();
                         form.draft.toggle(id);
                     }
+                }
+            }
+            "create-preset" => {
+                h.state_mut().run(&ctx, "clear");
+                let text = b"Nc1ncnc2c1ncn2C1OC(CO)C(OP(=O)(O)O)C1O";
+                h.state_mut().read(text, ketcher::worker::Purpose::Open);
+                settle(&mut h);
+                h.state_mut().run(&ctx, "create-monomer");
+                if let Some(ketcher::dialogs::Dialog::Create(form)) = &mut h.state_mut().dialog {
+                    form.set_kind(6);
+                    let ids: Vec<u32> = form.draft.part.atoms.ids().collect();
+                    form.draft.toggle(ids[14]);
+                    form.draft.toggle(ids[18]);
+                    let preset = form.preset.as_mut().unwrap();
+                    preset.nucleotide.name("Mine");
+                    let of = |all: &[usize]| all.iter().map(|i| ids[*i]).collect();
+                    let sugar = of(&[10, 11, 12, 13, 14, 15, 16, 21, 22]);
+                    preset.nucleotide.mark(&form.draft, 0, (0..10).map(|i| ids[i]).collect());
+                    preset.nucleotide.mark(&form.draft, 1, sugar);
+                    preset.nucleotide.mark(&form.draft, 2, of(&[17, 18, 19, 20]));
+                    preset.tab = 3;
                 }
             }
             "micro-expanded" => {

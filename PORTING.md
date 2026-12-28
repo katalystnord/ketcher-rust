@@ -23,7 +23,7 @@ Compared with Ketcher 3.23.0-rc.1.
 | Macromolecules: monomer library, drawing, placing, bonds, selecting, moving, copying | done |
 | HELM, sequences, FASTA, IDT, AxoLabs, BILN | through Indigo |
 | Snake layout | done, double strands lined up, side chains read after the chain they leave; their bonds go around the monomers in the same lanes as in Ketcher (checked against its own code on 6,000 random layouts) |
-| Create Monomer | done, modification types included (free text, with the library's own offered, at most five); and a monomer of your own can be opened again from its card and changed; nucleotide presets are missing |
+| Create Monomer | done, modification types included (free text, with the library's own offered, at most five); and a monomer of your own can be opened again from its card and changed; and nucleotide presets, whose base, sugar and phosphate are marked in the picture |
 | Sequence layout, typing sequences | done: letters, counters, modifications, strand pairs, caret, RNA/DNA/peptide typing |
 | Antisense strands | done, through the canvas menu |
 | RNA builder | presets of a sugar, a base and a phosphate; saved to the library |

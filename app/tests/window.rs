@@ -543,6 +543,72 @@ fn a_new_monomer_can_be_used_in_sequences() {
 
 /// Switch to the sequence layout, type into it, and pair it with a strand.
 #[test]
+fn a_nucleotide_is_marked_and_kept_as_a_preset() {
+    let mut h = window();
+    h.state_mut().read(b"Nc1ncnc2c1ncn2C1OC(CO)C(OP(=O)(O)O)C1O", Purpose::Open);
+    wait(&mut h);
+    if h.state().worker.is_missing() {
+        eprintln!("SKIPPED: Indigo is not there");
+        return;
+    }
+    run(&mut h, "create-monomer");
+    let form = |h: &mut Window, f: &dyn Fn(&mut ketcher::create::CreateForm)| {
+        let Some(Dialog::Create(form)) = &mut h.state_mut().dialog else { panic!("no form") };
+        f(form);
+    };
+    form(&mut h, &|form| {
+        form.set_kind(6);
+        let ids: Vec<Id> = form.draft.part.atoms.ids().collect();
+        form.draft.toggle(ids[14]);
+        form.draft.toggle(ids[20]);
+        form.preset.as_mut().unwrap().nucleotide.name("Mine");
+    });
+    h.run_steps(3);
+    // A part is selected by a box in the picture, or here by what it would hold.
+    let parts: [(&str, &[usize]); 3] = [
+        ("base", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+        ("sugar", &[10, 11, 12, 13, 14, 15, 16, 21, 22]),
+        ("phosphate", &[17, 18, 19, 20]),
+    ];
+    for (i, (name, atoms)) in parts.into_iter().enumerate() {
+        form(&mut h, &|form| {
+            let ids: Vec<Id> = form.draft.part.atoms.ids().collect();
+            let preset = form.preset.as_mut().unwrap();
+            preset.tab = i + 1;
+            preset.selected = atoms.iter().map(|a| ids[*a]).collect();
+        });
+        h.run_steps(3);
+        press_button(&mut h, &format!("Mark as {name}"));
+        h.run_steps(3);
+    }
+    press_button(&mut h, "Submit");
+    h.run_steps(3);
+    let left = match &h.state().dialog {
+        Some(Dialog::Create(f)) => {
+            f.preset.as_ref().unwrap().nucleotide.problems(&f.draft, &h.state().library)
+        }
+        _ => Vec::new(),
+    };
+    assert!(h.state().dialog.is_none(), "{left:?}");
+    assert!(h.state().library.has_preset("Mine"));
+    let doc = &h.state().editor.doc;
+    assert_eq!((doc.atoms.len(), doc.monomers.len(), doc.links.len()), (0, 3, 2));
+    wait(&mut h);
+
+    // Indigo knows the new monomers.
+    let Dialog::Save(mut form) = Dialog::save() else { unreachable!() };
+    form.format = ketcher::files::SAVES.iter().position(|s| s.0 == "HELM").unwrap();
+    h.state_mut().dialog = Some(Dialog::Save(form));
+    h.run_steps(3);
+    wait(&mut h);
+    h.run_steps(3);
+    let Some(Dialog::Save(form)) = &h.state().dialog else { panic!("no form") };
+    let text = form.text.clone();
+    let is_right = |t: &String| t.starts_with("RNA1{") && t.contains("MineB");
+    assert!(matches!(&text, Some(Ok(t)) if is_right(t)), "{text:?}");
+}
+
+#[test]
 fn sequences_are_typed_and_paired() {
     let mut h = window();
     let ctx = h.ctx.clone();

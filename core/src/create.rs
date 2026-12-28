@@ -12,6 +12,9 @@ use crate::model::{Atom, Bond, BondKind, BondStereo, Id, Struct};
 use crate::monomers::{Class, Library, Link, LinkEnd, Monomer};
 use crate::topology::{Topology, ValenceMode};
 
+mod nucleotide;
+pub use nucleotide::{BASE, Nucleotide, PHOSPHATE, Part, SUGAR};
+
 /// Attachment points go up to R8.
 pub const POINTS: u8 = 8;
 
@@ -65,6 +68,8 @@ impl About {
     }
 }
 
+const NO_STRUCTURE: &str = "Minimal monomer structure is two atoms connected via a single bond.";
+
 fn can_attach(b: &Bond) -> bool {
     b.kind == BondKind::Single
         && [BondStereo::None, BondStereo::Up, BondStereo::Down].contains(&b.stereo)
@@ -106,6 +111,55 @@ fn usual(class: Class) -> (&'static [&'static str], &'static str) {
         ),
         Class::Chem => (&[], ""),
     }
+}
+
+impl Struct {
+    /// Whether every atom can be reached from every other.
+    fn is_connected(&self) -> bool {
+        let near = neighbors(self);
+        let mut seen: BTreeSet<Id> = BTreeSet::new();
+        let mut stack: Vec<Id> = self.atoms.ids().take(1).collect();
+        while let Some(a) = stack.pop() {
+            if seen.insert(a) {
+                stack.extend(near.get(&a).into_iter().flatten().map(|n| n.0));
+            }
+        }
+        seen.len() == self.atoms.len()
+    }
+}
+
+/// What is wrong with what was typed. Nothing is no problem here.
+fn text_problems(about: &About) -> Vec<&'static str> {
+    let plain = |t: &str, more: &str| {
+        t.trim().chars().all(|c| c.is_ascii_alphanumeric() || "-_*".contains(c) || more.contains(c))
+    };
+    let mut out = Vec::new();
+    if !plain(&about.code, "") {
+        out.push(
+            "The monomer code must consist only of uppercase and lowercase letters, numbers, \
+             hyphens (-), underscores (_), and asterisks (*).",
+        );
+    }
+    if !plain(&about.name, " ") {
+        out.push(
+            "The monomer name must consist only of uppercase and lowercase letters, numbers, \
+             hyphens (-), underscores (_), asterisks (*), and spaces.",
+        );
+    }
+    if !plain(&about.helm, ".[]()") {
+        out.push(
+            "The HELM alias must consist only of uppercase and lowercase letters, numbers, \
+             underscores (_), asterisks (*), square brackets ([]), parentheses (()), dots (.), \
+             and hyphens (-), spaces prohibited.",
+        );
+    }
+    if !plain(&about.biln, "") {
+        out.push(
+            "The BILN alias must consist only of uppercase and lowercase letters, numbers, \
+             hyphens (`-`), underscores (`_`), and asterisks (`*`).",
+        );
+    }
+    out
 }
 
 /// The selected atoms, or all of them.
@@ -320,27 +374,13 @@ impl Draft {
     pub fn problems(&self, about: &About, library: &Library) -> Vec<&'static str> {
         let mut out = Vec::new();
         let code = about.code.trim();
-        let plain = |t: &str, more: &str| {
-            t.chars().all(|c| c.is_ascii_alphanumeric() || "-_*".contains(c) || more.contains(c))
-        };
         if about.class.is_none()
             || code.is_empty()
             || about.needs_analog() && about.analog.is_empty()
         {
             out.push("Mandatory fields must be filled.");
         }
-        if !plain(code, "") {
-            out.push(
-                "The monomer code must consist only of uppercase and lowercase letters, numbers, \
-                 hyphens (-), underscores (_), and asterisks (*).",
-            );
-        }
-        if !plain(about.name.trim(), " ") {
-            out.push(
-                "The monomer name must consist only of uppercase and lowercase letters, numbers, \
-                 hyphens (-), underscores (_), asterisks (*), and spaces.",
-            );
-        }
+        out.extend(text_problems(about));
         if let Some(class) = about.class {
             let held =
                 |key: &str, text: &str| library.has_but(self.editing.as_deref(), key, text, class);
@@ -369,19 +409,17 @@ impl Draft {
         if self.points.iter().any(|p| p.number > 2 + sides) {
             out.push("Attachment point numbers must be in order, but R1 and R2 may be skipped.");
         }
+        out.extend(self.structure_problems());
+        out
+    }
+
+    fn structure_problems(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
         let stays = |a: Id| !self.points.iter().any(|p| p.leaving == a);
         if !self.part.bonds.values().any(|b| stays(b.begin) && stays(b.end) && can_attach(b)) {
-            out.push("Minimal monomer structure is two atoms connected via a single bond.");
+            out.push(NO_STRUCTURE);
         }
-        let near = neighbors(&self.part);
-        let mut seen: BTreeSet<Id> = BTreeSet::new();
-        let mut stack: Vec<Id> = self.part.atoms.ids().take(1).collect();
-        while let Some(a) = stack.pop() {
-            if seen.insert(a) {
-                stack.extend(near.get(&a).into_iter().flatten().map(|n| n.0));
-            }
-        }
-        if seen.len() < self.part.atoms.len() {
+        if !self.part.is_connected() {
             out.push("All monomers must have a continuous structure.");
         }
         out

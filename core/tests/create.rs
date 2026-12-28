@@ -1,6 +1,6 @@
 //! Making monomers out of structures.
 
-use ketcher_core::create::{About, Draft};
+use ketcher_core::create::{About, BASE, Draft, Nucleotide, PHOSPHATE, SUGAR};
 use ketcher_core::edit::Selection;
 use ketcher_core::geom::v2;
 use ketcher_core::ket;
@@ -225,4 +225,92 @@ fn the_whole_library_opens_for_changing() {
         }
     }
     assert!(seen > 400, "the whole library was walked, not a corner of it: {seen}");
+}
+
+/// A small nucleotide: a base of N and C, a sugar of two C and two O, and a
+/// phosphate.
+fn nucleotide() -> (Struct, [Vec<Id>; 3]) {
+    let mut s = Struct::default();
+    let atoms = [
+        ("N", 0., 2.),
+        ("C", 1., 3.),
+        ("C", 0., 1.),
+        ("C", 1., 0.),
+        ("O", -1., 0.),
+        ("O", 2., 1.),
+        ("P", 3., 1.),
+        ("O", 3., 2.),
+        ("O", 4., 1.),
+    ];
+    let ids: Vec<Id> =
+        atoms.iter().map(|(l, x, y)| s.atoms.add(Atom::new(l, v2(*x, *y)))).collect();
+    let bonds =
+        [(0, 1, 1), (0, 2, 1), (2, 3, 1), (2, 4, 1), (3, 5, 1), (5, 6, 1), (6, 7, 2), (6, 8, 1)];
+    for (a, b, kind) in bonds {
+        s.bonds.add(Bond::new(ids[a], ids[b], kind.into(), BondStereo::None));
+    }
+    let parts = [ids[..2].to_vec(), ids[2..6].to_vec(), ids[6..].to_vec()];
+    (s, parts)
+}
+
+#[test]
+fn a_nucleotide_becomes_a_preset() {
+    let (mut s, _) = nucleotide();
+    // Something it is bonded to stays.
+    let end = s.atoms.ids().nth(4).unwrap();
+    let rest = s.atoms.add(Atom::new("C", v2(-2., 0.)));
+    s.bonds.add(Bond::new(end, rest, 1.into(), BondStereo::None));
+    let chosen: Selection = s.atoms.ids().filter(|a| *a != rest).map(Item::Atom).collect();
+    let mut library = Library::get().clone();
+    let mut d = Draft::new(&s, &chosen).unwrap();
+    let ids: Vec<Id> = d.part.atoms.ids().collect();
+    let mut n = Nucleotide::default();
+    n.name("Mine");
+    assert_eq!(n.parts[SUGAR].about.code, "MineS");
+    let problems = |n: &Nucleotide, d: &Draft| n.problems(d, Library::get()).join(" ");
+    assert!(problems(&n, &d).contains("do not belong") && n.lacks(SUGAR));
+    assert!(!Nucleotide::can_mark(&d, &[ids[0], ids[8]].into()), "in two pieces");
+    n.mark(&d, BASE, ids[..2].iter().copied().collect());
+    n.mark(&d, SUGAR, ids[2..7].iter().copied().collect());
+    n.mark(&d, PHOSPHATE, ids[6..9].iter().copied().collect());
+    assert!(problems(&n, &d).contains("multiple") && n.wrong_atoms(&d) == [ids[6]].into());
+    n.mark(&d, SUGAR, ids[2..6].iter().copied().collect());
+
+    // The cut bond is R3, which the sugar needs for the base.
+    assert_eq!((d.points.len(), d.points[0].number), (1, 3));
+    assert!(problems(&n, &d).contains("R3 of the sugar"));
+    d.renumber(0, 1);
+    n.follow(&d);
+    assert!(!n.is_left && problems(&n, &d).is_empty());
+    d.renumber(0, 2);
+    n.follow(&d);
+    assert!(n.is_left, "the phosphate gets what is left");
+    d.renumber(0, 1);
+    n.follow(&d);
+    // The end of the phosphate leaves itself.
+    d.toggle(ids[8]);
+    n.follow(&d);
+    assert_eq!((d.points[1].number, n.points(&d, PHOSPHATE).len(), n.is_left), (2, 1, false));
+    let inner = |i| n.inner_points(&d, i);
+    assert_eq!(inner(SUGAR), [(3, "O".to_string()), (2, "H".to_string())]);
+    assert_eq!(inner(PHOSPHATE), [(1, "O".to_string())]);
+
+    let before = library.entries.len();
+    n.save(&d, &mut library, &mut s).unwrap();
+    assert_eq!((s.atoms.len(), s.monomers.len(), s.links.len()), (1, 3, 3));
+    // Only the preset is listed.
+    assert_eq!(library.entries.len(), before + 1);
+    let entry = library.entries.iter().find(|e| e.is_preset && e.alias == "Mine").unwrap();
+    let piece = library.piece(entry);
+    assert_eq!((piece.monomers.len(), piece.links.len()), (3, 2));
+    let base = library.template("monomerTemplate-MineB___MineB___hidden").unwrap();
+    assert_eq!((&base["hidden"], &base["naturalAnalogShort"]), (&true.into(), &"X".into()));
+    let mut again = Library::get().clone();
+    again.restore(&library.own());
+    assert!(again.has_preset("Mine") && !n.problems(&d, &again).is_empty(), "taken");
+
+    let back = ket::read(&ket::write(&s)).unwrap();
+    let kinds = Kinds::of(&back);
+    let count = |c: Class| back.monomers.values().filter(|m| kinds.get(m).class == c).count();
+    assert_eq!([Class::Base, Class::Sugar, Class::Phosphate].map(count), [1, 1, 1]);
 }

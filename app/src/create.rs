@@ -14,13 +14,19 @@ use crate::canvas::{self, View};
 use crate::dialogs::{Answer, combo, field, grid, outlined, window};
 use crate::theme;
 
-const TYPES: [(&str, Option<Class>); 7] = [
+mod preset;
+use preset::PresetForm;
+
+/// The place of the preset, which is not a class of monomers.
+const PRESET: usize = 6;
+const TYPES: [(&str, Option<Class>); 8] = [
     ("Select monomer type", None),
     ("Amino acid", Some(Class::Peptide)),
     ("Sugar", Some(Class::Sugar)),
     ("Base", Some(Class::Base)),
     ("Phosphate", Some(Class::Phosphate)),
     ("Nucleotide (monomer)", Some(Class::Nucleotide)),
+    ("Nucleotide (preset)", None),
     ("CHEM", Some(Class::Chem)),
 ];
 const PEPTIDES: &str = "ACDEFGHIKLMNOPQRSTUVWY";
@@ -33,11 +39,19 @@ pub struct CreateForm {
     is_tried: bool,
     /// The monomers on the canvas that are being changed, if any.
     instances: BTreeSet<Id>,
+    /// What there is besides, when it is to be a nucleotide preset.
+    pub preset: Option<PresetForm>,
 }
 
 impl CreateForm {
     pub fn new(draft: Draft) -> CreateForm {
-        CreateForm { draft, about: About::default(), is_tried: false, instances: BTreeSet::new() }
+        CreateForm {
+            draft,
+            about: About::default(),
+            is_tried: false,
+            instances: BTreeSet::new(),
+            preset: None,
+        }
     }
 
     /// Change monomers on the canvas: they become a new monomer, for which
@@ -54,7 +68,7 @@ impl CreateForm {
                 text.push_str("_Copy");
             }
         }
-        Some(CreateForm { draft, about, is_tried: false, instances })
+        Some(CreateForm { draft, about, is_tried: false, instances, preset: None })
     }
 
     pub fn show(&mut self, app: &mut Ketcher, ctx: &Context) -> bool {
@@ -68,12 +82,27 @@ impl CreateForm {
                 self.picture(ui, app);
                 ui.vertical(|ui| {
                     ui.set_width(280.0);
+                    let mut kind = TYPES.iter().position(|t| t.1 == self.about.class).unwrap_or(0);
+                    if self.preset.is_some() {
+                        kind = PRESET;
+                    }
+                    self.kind(ui, kind);
+                    if self.preset.is_some() {
+                        self.preset_fields(ui);
+                        return;
+                    }
                     self.fields(ui);
                     self.modifications(ui, &app.library);
                     ui.add_space(4.0);
-                    self.points(ui);
+                    self.points(ui, None);
                 });
             });
+            if let Some(form) = &self.preset {
+                for p in form.problems(&self.draft, &app.library, self.is_tried) {
+                    ui.colored_label(theme::ERROR, p);
+                }
+                return Answer::Stay;
+            }
             let problems = self.draft.problems(&self.about, &app.library);
             if self.is_tried {
                 for p in &problems {
@@ -89,6 +118,9 @@ impl CreateForm {
             return answer == Answer::Stay;
         }
         self.is_tried = true;
+        if self.preset.is_some() {
+            return !self.save_preset(app);
+        }
         if !self.draft.problems(&self.about, &app.library).is_empty() {
             return true;
         }
@@ -119,7 +151,7 @@ impl CreateForm {
 
     /// The structure, in which atoms can be clicked.
     fn picture(&mut self, ui: &mut egui::Ui, app: &mut Ketcher) {
-        let (rect, r) = ui.allocate_exact_size(vec2(376.0, 330.0), egui::Sense::click());
+        let (rect, r) = ui.allocate_exact_size(vec2(376.0, 330.0), egui::Sense::click_and_drag());
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "Structure"));
         let line = Stroke::new(1.0, theme::LINE);
         ui.painter().rect(rect, 4.0, Color32::WHITE, line, egui::StrokeKind::Inside);
@@ -135,6 +167,9 @@ impl CreateForm {
             all.min_by(|a, b| a.1.total_cmp(&b.1)).filter(|a| a.1 < 18.0 * view.scale)
         });
         let radius = 13.0 * view.scale;
+        if let Some(form) = &mut self.preset {
+            form.paint(&painter, &self.draft, &spot, radius, self.is_tried);
+        }
         for p in &self.draft.points {
             painter.circle_filled(spot(p.leaving), radius, Color32::from_rgb(0xc5, 0xe3, 0xe6));
         }
@@ -148,22 +183,58 @@ impl CreateForm {
             let (at, text) = (spot(p.leaving) + away, format!("R{}", p.number));
             painter.text(at, egui::Align2::CENTER_CENTER, text, font, theme::PRIMARY);
         }
+        let near = near.map(|n| n.0);
+        if let Some(form) = &mut self.preset
+            && form.tab > 0
+        {
+            form.select(ui, &r, &self.draft, &spot, near);
+            return;
+        }
         if r.clicked()
-            && let Some((id, _)) = near
+            && let Some(id) = near
         {
             self.draft.toggle(id);
+            if let Some(form) = &mut self.preset {
+                form.nucleotide.follow(&self.draft);
+            }
+        }
+    }
+
+    /// The choice of the type, which is asked about before a preset is lost.
+    fn kind(&mut self, ui: &mut egui::Ui, now: usize) {
+        let is_new = self.draft.editing.is_none() && self.instances.is_empty();
+        let shown = |i: &usize| is_new || *i != PRESET;
+        let list: Vec<usize> = (0..TYPES.len()).filter(shown).collect();
+        let names: Vec<&str> = list.iter().map(|i| TYPES[*i].0).collect();
+        let mut at = list.iter().position(|i| *i == now).unwrap_or(0);
+        grid(ui, "type", |ui| combo(ui, "Type", &mut at, &names));
+        let wanted = list[at];
+        if wanted == now {
+            return;
+        }
+        match &mut self.preset {
+            Some(form) => form.wanted = Some(wanted),
+            None => self.set_kind(wanted),
+        }
+    }
+
+    pub fn set_kind(&mut self, kind: usize) {
+        let was_preset = self.preset.is_some();
+        self.preset = (kind == PRESET).then(PresetForm::default);
+        if was_preset || self.preset.is_some() {
+            self.about = About::default();
+            self.is_tried = false;
+        }
+        self.about.class = TYPES[kind].1;
+        self.about.analog.clear();
+        if let Some(form) = &mut self.preset {
+            form.nucleotide.follow(&self.draft);
         }
     }
 
     fn fields(&mut self, ui: &mut egui::Ui) {
         grid(ui, "create", |ui| {
             let tried = self.is_tried;
-            let mut kind = TYPES.iter().position(|t| t.1 == self.about.class).unwrap_or(0);
-            combo(ui, "Type", &mut kind, &TYPES.map(|t| t.0));
-            if self.about.class != TYPES[kind].1 {
-                self.about.class = TYPES[kind].1;
-                self.about.analog.clear();
-            }
             let has_code = !self.about.code.trim().is_empty();
             field(ui, "Code", &mut self.about.code, has_code || !tried);
             field(ui, "Name", &mut self.about.name, true);
@@ -228,11 +299,15 @@ impl CreateForm {
         }
     }
 
-    fn points(&mut self, ui: &mut egui::Ui) {
+    /// The list of attachment points, or of those at some atoms.
+    fn points(&mut self, ui: &mut egui::Ui, only: Option<&BTreeSet<Id>>) {
         ui.label(theme::bold("Attachment points"));
         let names: Vec<String> = (1..=POINTS).map(|n| format!("R{n}")).collect();
         let mut change = None;
         for (i, p) in self.draft.points.iter().enumerate() {
+            if only.is_some_and(|only| !only.contains(&p.atom)) {
+                continue;
+            }
             ui.horizontal(|ui| {
                 let mut at = usize::from(p.number) - 1;
                 egui::ComboBox::from_id_salt(("point", i)).width(60.0).show_index(
@@ -255,6 +330,9 @@ impl CreateForm {
             Some((i, None)) => self.draft.remove(i),
             Some((i, Some(n))) => self.draft.renumber(i, n),
             None => {}
+        }
+        if only.is_some() {
+            return;
         }
         let text = "Click an atom to attach there. It loses a hydrogen or leaves itself; click \
                     again for the other way.";
