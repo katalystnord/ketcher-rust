@@ -30,5 +30,14 @@ Compared with Ketcher 3.23.0-rc.1.
 | Macromolecules: calculated properties | done through Indigo: formula, mass, isoelectric point, extinction coefficient, hydrophobicity, melting temperature and monomer counts |
 | Expanding monomers to atoms | done: Indigo works out where the atoms go, the canvas draws them as one molecule, and folding them away needs no engine; one command for the whole canvas, not one monomer at a time |
 | 3D viewer | works: turn, zoom, lines, balls and sticks, licorice; Apply keeps the new shape |
-| Structure recognition from images | missing |
+| Structure recognition from images | not in Ketcher Desktop either: Ketcher needs a server for it |
+| Highlighting atoms and bonds in color | missing |
+| Opening the structures in a PowerPoint file | missing |
+| Macromolecules: Modify Amino Acids | missing |
+| Macromolecules: Arrange as a Ring | missing |
+| Macromolecules: the ruler for the length of rows | missing |
+| Macromolecules: other attachment points for a bond that is there | missing |
+| Sequence layout: Establish and Remove Hydrogen Bonds, Modify in RNA Builder, editing both strands in sync | missing |
+| RNA presets: edit, duplicate and delete from the library's menu | missing |
+| Editing one monomer, or all of its kind, on the canvas | missing |
 | Languages other than English | missing |
