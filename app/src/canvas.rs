@@ -150,7 +150,7 @@ pub fn paint_as(
     for mark in &scene.marks {
         match &mark.form {
             Form::Path(segs, paint) => {
-                let mut paint = paint.clone();
+                let mut paint = *paint;
                 if let (Some(color), Some(stroke)) = (other(mark.item), &mut paint.stroke) {
                     *stroke = color;
                 }
