@@ -57,6 +57,7 @@ const TOP: &[&[Button]] = &[
         ("check", "Check Structure", "Alt+S"),
         ("analyse", "Calculated Values", "Alt+C"),
         ("explicit-hydrogens", "Add/Remove explicit hydrogens", ""),
+        ("expand-monomers", "Expand monomers to atoms", ""),
         ("3d", "3D Viewer", ""),
     ],
     // The last group is on the right.
@@ -581,6 +582,7 @@ impl Ketcher {
             "dearom" => self.transform(Action::Dearomatize),
             "cip" => self.transform(Action::CalculateCip),
             "explicit-hydrogens" => self.transform(Action::ToggleHydrogens),
+            "expand-monomers" => self.expand_monomers(),
             "check" => self.dialog = Some(Dialog::check()),
             "analyse" => {
                 self.dialog = Some(Dialog::values());
@@ -985,6 +987,37 @@ impl Ketcher {
     }
 
     // ---- Indigo ----
+
+    /// Show every monomer as the atoms it is made of, or as itself again.
+    /// Indigo works out where the atoms go, so they do not sit on top of one
+    /// another; folding them away again needs no engine.
+    fn expand_monomers(&mut self) {
+        let doc = &self.editor.doc;
+        if doc.monomers.is_empty() {
+            let text = "There are no monomers on the canvas.";
+            return self.say("Expand monomers to atoms", text);
+        }
+        let ids: Vec<_> = doc.monomers.ids().collect();
+        let can = |s: &ketcher_core::model::Struct, id| s.monomer_atoms(id).is_some();
+        let any_folded = ids.iter().any(|id| can(doc, *id) && !doc.is_expanded(*id));
+        if !any_folded {
+            return self.editor.edit(|s| {
+                for id in s.monomers.ids().collect::<Vec<_>>() {
+                    s.set_monomer_expanded(id, false);
+                }
+            });
+        }
+        if self.pending.is_some() {
+            return;
+        }
+        self.editor.cancel();
+        let (ket, set) = (ket::write(&self.editor.doc), self.settings.engine());
+        let purpose = Purpose::Replace { rescale: false };
+        let action = Action::ExpandMonomers;
+        let job =
+            self.worker.run(purpose, move |e| e.transform(&ket, &action, &set).map(Output::Text));
+        self.pending = Some((job, self.editor.revision));
+    }
 
     pub fn transform(&mut self, action: Action) {
         if self.editor.doc.atoms.is_empty() || self.pending.is_some() {

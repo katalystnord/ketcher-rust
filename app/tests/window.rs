@@ -695,3 +695,40 @@ fn settings_travel_through_a_file() {
 
     assert!(part.from_file("this is not json").is_err());
 }
+
+/// Monomers can be shown as the atoms they are made of, and folded away again.
+#[test]
+fn monomers_expand_to_atoms_and_fold_back() {
+    let mut h = window();
+    wait(&mut h);
+    if h.state().worker.is_missing() {
+        let why = h.state().worker.status.clone();
+        assert!(std::env::var_os("CI").is_none(), "Indigo must be there in CI: {why:?}");
+        eprintln!("SKIPPED: {why:?}; run scripts/fetch-engine.py");
+        return;
+    }
+    h.state_mut().read(b"PEPTIDE1{A.C.D}$$$$V2.0", Purpose::Open);
+    wait(&mut h);
+    assert_eq!(h.state().editor.doc.monomers.len(), 3);
+    assert!(h.state().editor.doc.expanded_part().is_none());
+
+    run(&mut h, "expand-monomers");
+    wait(&mut h);
+    let doc = h.state().editor.doc.clone();
+    assert_eq!(doc.monomers.len(), 3, "they are still monomers");
+    let part = doc.expanded_part().expect("atoms to draw");
+    // Alanine (7), cysteine (10) and aspartic acid (11), less the three atoms
+    // each peptide bond takes away: an OH from one side and an H from the
+    // other. Indigo counts the same 14 for the first two on their own.
+    assert_eq!(part.atoms.atoms.len(), 22);
+    assert_eq!(part.joined.len(), 2, "both peptide bonds are bonds in there");
+    // Every atom belongs to the monomer it came from.
+    assert!(part.atoms.atoms.ids().all(|a| part.owner.contains_key(&a)));
+
+    // Running it again folds them away, without asking Indigo.
+    run(&mut h, "expand-monomers");
+    h.run_steps(3);
+    assert!(h.state().editor.doc.expanded_part().is_none());
+    h.state_mut().editor.undo();
+    assert!(h.state().editor.doc.expanded_part().is_some(), "folding can be undone");
+}

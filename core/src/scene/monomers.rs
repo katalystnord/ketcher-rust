@@ -161,8 +161,28 @@ impl Builder<'_> {
         }
         let k = self.o.scale / 40.0;
         let kinds = Kinds::of(s);
-        for (id, l) in s.links.iter() {
-            let way = s.link_way(l, &kinds, self.o.snake);
+        let part = s.expanded_part();
+        let drawn = s.expanded_monomers();
+        // A link between two monomers shown as atoms is a bond in there.
+        let is_bond = |id: Id| part.as_ref().is_some_and(|p| p.joined.contains(&id));
+        // A bond to a monomer shown as atoms ends at the atom it is bonded to.
+        let end_at = |e: &crate::monomers::LinkEnd| {
+            let crate::monomers::LinkEnd::Monomer(m, point) = e else { return None };
+            let d = drawn.get(m)?;
+            let p = d.points.iter().find(|p| p.name == *point)?;
+            Some(d.atoms.atoms.get(p.atom)?.pos)
+        };
+        for (id, l) in s.links.iter().filter(|(id, _)| !is_bond(*id)) {
+            let mut way = s.link_way(l, &kinds, self.o.snake);
+            if !drawn.is_empty() && way.len() >= 2 {
+                if let Some(at) = end_at(&l.ends[0]) {
+                    way[0] = at;
+                }
+                if let Some(at) = end_at(&l.ends[1]) {
+                    let last = way.len() - 1;
+                    way[last] = at;
+                }
+            }
             if way.len() < 2 {
                 continue;
             }
@@ -173,7 +193,7 @@ impl Builder<'_> {
         }
 
         let places = s.places(&kinds);
-        for (id, m) in s.monomers.iter() {
+        for (id, m) in s.monomers.iter().filter(|(id, _)| !drawn.contains_key(id)) {
             let (item, kind, c) = (Item::Monomer(id), kinds.get(m), m.pos * self.o.scale);
             let (body, ink, stripe) = monomer_colors(&kind);
             let stroke = match (kind.choices > 0, kind.is_unresolved || kind.class == Class::Chem) {

@@ -261,6 +261,23 @@ impl Scene {
             b.monomers()
         }
         let mut scene = b.scene;
+        // Monomers shown as atoms are drawn as the molecule they make, but
+        // every mark belongs to the monomer it came from, which is still one
+        // thing to pick up and move.
+        if let Some(part) = s.expanded_part() {
+            let inside = Scene::new(&part.atoms, o);
+            let owner = |a: Id| part.owner.get(&a).copied();
+            let of = |mut m: Mark| {
+                let monomer = match m.item {
+                    Item::Atom(a) => owner(a),
+                    Item::Bond(b) => part.atoms.bonds.get(b).and_then(|b| owner(b.begin)),
+                    _ => None,
+                };
+                m.item = monomer.map_or(m.item, Item::Monomer);
+                m
+            };
+            scene.marks.extend(inside.marks.into_iter().map(of));
+        }
         scene.marks.sort_by_key(|m| m.layer);
         scene
     }

@@ -24,6 +24,16 @@ pub struct Point {
     pub leaving: Vec<Id>,
 }
 
+/// Every monomer shown as atoms, drawn together.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    pub atoms: Struct,
+    /// Which monomer each atom belongs to.
+    pub owner: BTreeMap<Id, Id>,
+    /// Links that are bonds in here, and so are not drawn on their own.
+    pub joined: Vec<Id>,
+}
+
 /// A monomer drawn out: its atoms, its bonds, and its attachment points.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Drawn {
@@ -118,5 +128,45 @@ impl Struct {
     pub fn expanded_monomers(&self) -> BTreeMap<Id, Drawn> {
         let ids = self.monomers.ids().filter(|id| self.is_expanded(*id));
         ids.filter_map(|id| Some((id, self.monomer_atoms(id)?))).collect()
+    }
+
+    /// All the monomers that are shown as atoms, as one molecule: the bonds
+    /// between two of them are real bonds there, so the atoms they join count
+    /// their hydrogens the way they should. Also says which monomer each atom
+    /// and bond came from, and which links have become bonds.
+    pub fn expanded_part(&self) -> Option<Part> {
+        let drawn = self.expanded_monomers();
+        if drawn.is_empty() {
+            return None;
+        }
+        let mut whole = Struct::default();
+        let mut owner: BTreeMap<Id, Id> = BTreeMap::new();
+        // Where each monomer's attachment points ended up in the whole.
+        let mut points: BTreeMap<(Id, String), Id> = BTreeMap::new();
+        for (id, d) in &drawn {
+            let map = whole.merge(&d.atoms);
+            owner.extend(map.values().map(|a| (*a, *id)));
+            for p in &d.points {
+                if let Some(atom) = map.get(&p.atom) {
+                    points.insert((*id, p.name.clone()), *atom);
+                }
+            }
+        }
+        let mut joined = Vec::new();
+        for (link, l) in self.links.iter().filter(|(_, l)| !l.is_hydrogen()) {
+            let ends: Vec<Option<&Id>> = l
+                .ends
+                .iter()
+                .map(|e| match e {
+                    LinkEnd::Monomer(m, point) => points.get(&(*m, point.clone())),
+                    LinkEnd::Atoms(_) => None,
+                })
+                .collect();
+            if let (Some(Some(a)), Some(Some(b))) = (ends.first(), ends.get(1)) {
+                whole.bonds.add(crate::model::Bond::new(**a, **b, 1, 0));
+                joined.push(link);
+            }
+        }
+        Some(Part { atoms: whole, owner, joined })
     }
 }

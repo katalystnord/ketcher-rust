@@ -28,7 +28,7 @@ Compared with Ketcher 3.23.0-rc.1.
 | Antisense strands | done, through the canvas menu |
 | RNA builder | presets of a sugar, a base and a phosphate; saved to the library |
 | Macromolecules: calculated properties | done through Indigo: formula, mass, isoelectric point, extinction coefficient, hydrophobicity, melting temperature and monomer counts |
-| Expanding monomers to atoms | missing |
+| Expanding monomers to atoms | done: Indigo works out where the atoms go, the canvas draws them as one molecule, and folding them away needs no engine; one command for the whole canvas, not one monomer at a time |
 | 3D viewer | works: turn, zoom, lines, balls and sticks, licorice; Apply keeps the new shape |
 | Structure recognition from images | missing |
 | Languages other than English | missing |

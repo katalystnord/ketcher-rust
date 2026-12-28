@@ -94,6 +94,7 @@ icons! {
     "snake-layout-mode"
     "sequence-layout-mode"
     "calculate-properties"
+    "expand-monomers"
     "antisense-strand"
     "sugar"
     "base"
