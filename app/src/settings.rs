@@ -235,7 +235,8 @@ fn un_hex(text: &str) -> Option<Color> {
     if digits.len() != 6 {
         return None;
     }
-    let part = |at: usize| u8::from_str_radix(&digits[at..at + 2], 16).ok();
+    // `get`, since a letter of several bytes cannot be cut in two.
+    let part = |at: usize| u8::from_str_radix(digits.get(at..at + 2)?, 16).ok();
     Some([part(0)?, part(2)?, part(4)?])
 }
 
@@ -375,6 +376,26 @@ impl Settings {
         choice("miewAtomLabel", &LABEL_3D_WAYS, &mut self.labels_3d);
         let formats = COPY.map(|c| c.0);
         choice("copyFormat", &formats, &mut self.copy_format);
+        self.keep_to_limits();
         Ok(())
+    }
+
+    /// Bring every number within the limits Ketcher has for it. A file may say
+    /// anything, and what it says is kept for the next start.
+    pub fn keep_to_limits(&mut self) {
+        let usual = Settings::default();
+        for (value, usual, least, most) in [
+            (&mut self.rotation_step, usual.rotation_step, 1.0, 90.0),
+            (&mut self.font_size, usual.font_size, 0.1, 96.0),
+            (&mut self.sub_size, usual.sub_size, 0.1, 96.0),
+            (&mut self.bond_spacing, usual.bond_spacing, 1.0, 100.0),
+            (&mut self.bond_thickness, usual.bond_thickness, 0.1, 96.0),
+            (&mut self.stereo_bond_width, usual.stereo_bond_width, 0.1, 96.0),
+            (&mut self.bond_length, usual.bond_length, 0.1, 1000.0),
+            (&mut self.hash_spacing, usual.hash_spacing, 0.1, 1000.0),
+            (&mut self.component_margin, usual.component_margin, 0.1, 1000.0),
+        ] {
+            *value = if value.is_finite() { value.clamp(least, most) } else { usual };
+        }
     }
 }

@@ -772,3 +772,48 @@ fn a_structure_of_your_own_is_kept_as_a_template() {
     again.restore(kept);
     assert_eq!(again.get(0).last().unwrap().name, "My ethanol");
 }
+
+#[test]
+fn a_picture_larger_than_the_graphics_card_takes_is_shown() {
+    let mut h = window();
+    let most = h.ctx.input(|i| i.max_texture_side);
+    let size = [most + 1000, 3];
+    let png = ketcher::files::png(size, &vec![200; size[0] * size[1] * 4], 96.0).unwrap();
+    let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png);
+    let rect = ketcher_core::geom::Rect::centered(ketcher_core::geom::v2(0.0, 0.0), 8.0, 1.0);
+    let picture = ketcher_core::model::Image { format: "image/png".into(), rect, data };
+    h.state_mut().editor.edit(|s| s.images.add(picture.clone()));
+    h.run_steps(5);
+    // Only what is shown got smaller.
+    assert_eq!(h.state().editor.doc.images.values().next(), Some(&picture));
+}
+
+#[test]
+fn a_drawing_with_an_atom_far_away_can_be_opened() {
+    // Any, hydrogen and aromatic bonds are the dashed ones.
+    for kind in [bond_type::ANY, bond_type::HYDROGEN, bond_type::AROMATIC] {
+        for far in [1e6, 1e12, 1e300] {
+            let mut h = window();
+            h.state_mut().editor.edit(|s| {
+                let atom = |x| ketcher_core::model::Atom::new("C", ketcher_core::geom::v2(x, 0.0));
+                let ends = [0.0, far].map(|x| s.atoms.add(atom(x)));
+                s.bonds.add(ketcher_core::model::Bond::new(ends[0], ends[1], kind, 0));
+            });
+            h.run_steps(5);
+        }
+    }
+}
+
+#[test]
+fn a_settings_file_cannot_ask_for_the_impossible() {
+    let mut s = ketcher::settings::Settings::default();
+    let odd = r##"{"bondLength": 1e300, "fontsz": -5, "rotationStep": 0, "hashSpacing": 0,
+        "colorOfAbsoluteCenters": "#a\u00e9a\u00e9"}"##;
+    s.from_file(odd).unwrap();
+    assert_eq!((s.bond_length, s.font_size), (1000.0, 0.1));
+    assert_eq!((s.rotation_step, s.hash_spacing), (1.0, 0.1));
+    assert_eq!(s.color_abs, [255, 0, 0]);
+    s.bond_length = f64::NAN;
+    s.keep_to_limits();
+    assert_eq!(s.bond_length, 40.0);
+}

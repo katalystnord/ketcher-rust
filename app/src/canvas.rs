@@ -97,15 +97,23 @@ impl Pictures {
         (part(0, 256), part(n / 2, n / 2 + 256), part(n.saturating_sub(256), n)).hash(&mut h);
         let texture = self.0.entry((n, h.finish())).or_insert_with(|| {
             let bytes = base64::engine::general_purpose::STANDARD.decode(&m.data).ok()?;
-            let image = if m.format.contains("svg") { svg(&bytes, 1024.0) } else { bitmap(&bytes) };
+            let most = ctx.input(|i| i.max_texture_side);
+            let image =
+                if m.format.contains("svg") { svg(&bytes, 1024.0) } else { bitmap(&bytes, most) };
             Some(ctx.load_texture("picture", image?, egui::TextureOptions::LINEAR))
         });
         texture.as_ref().map(egui::TextureHandle::id)
     }
 }
 
-fn bitmap(bytes: &[u8]) -> Option<egui::ColorImage> {
-    let image = image::load_from_memory(bytes).ok()?.to_rgba8();
+/// A picture to show, made smaller when a side is longer than the graphics card
+/// takes. The document keeps the picture as it is.
+fn bitmap(bytes: &[u8], most: usize) -> Option<egui::ColorImage> {
+    let mut image = image::load_from_memory(bytes).ok()?;
+    if image.width().max(image.height()) as usize > most {
+        image = image.thumbnail(most as u32, most as u32);
+    }
+    let image = image.to_rgba8();
     let size = [image.width() as usize, image.height() as usize];
     Some(egui::ColorImage::from_rgba_unmultiplied(size, &image))
 }
@@ -208,7 +216,14 @@ fn path(painter: &Painter, view: &View, segs: &[Seg], p: &Paint, fade: f32, clip
                 points.push(points[0]);
             }
             let (on, off) = (on as f32 * view.scale, off as f32 * view.scale);
-            painter.extend(Shape::dashed_line(&points, stroke, on, off));
+            // A line to an atom absurdly far away gets longer dashes, or egui
+            // would never come to the end of it.
+            let length: f32 = points.windows(2).map(|w| w[0].distance(w[1])).sum();
+            let most = ketcher_core::scene::MOST_PIECES as f32;
+            let longer = (length / (on + off) / most).max(1.0);
+            if longer.is_finite() {
+                painter.extend(Shape::dashed_line(&points, stroke, on * longer, off * longer));
+            }
         } else if closed {
             painter.add(PathShape::closed_line(points, stroke));
         } else {

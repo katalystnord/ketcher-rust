@@ -386,8 +386,9 @@ impl Ketcher {
         ctx.set_theme(egui::Theme::Light);
         theme::install(ctx);
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
-        let settings: Settings =
+        let mut settings: Settings =
             storage.and_then(|s| eframe::get_value(s, "settings")).unwrap_or_default();
+        settings.keep_to_limits();
         let worker = Worker::new(ctx);
         let (mut library, mut panel) = (Library::get().clone(), Panel::default());
         if let Some(own) = storage.and_then(|s| s.get_string("monomers")) {
