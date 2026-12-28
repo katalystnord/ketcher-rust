@@ -8,6 +8,7 @@ use std::rc::Rc;
 use crate::edit::{End, History, Merge, REACH, Selection, Template};
 use crate::font;
 use crate::geom::{Rect, Vec2, dist_to_segment, in_polygon, snap_angle, v2};
+use crate::haptic::{Haptic, HapticEnd, LENGTH, NOT_HAPTIC, ONLY_HAPTIC, Side};
 use crate::model::*;
 use crate::monomers::{Joint, Kinds, REACH as REACH_OF_MONOMER};
 use crate::scene::{Form, Item, Options, Scene};
@@ -38,6 +39,7 @@ pub enum Tool {
         kind: BondKind,
         stereo: BondStereo,
     },
+    Haptic,
     Chain,
     Charge(i32),
     Template(Rc<Template>),
@@ -95,6 +97,8 @@ pub enum Request {
     Refuse(&'static str),
     /// The structure to change is part of an abbreviation, which would have to go.
     RemoveAbbreviation(Id),
+    /// Deleting this breaks up an attachment group, which would have to go.
+    Split(Selection),
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -172,7 +176,12 @@ pub struct Editor {
     pub requests: Vec<Request>,
     history: History,
     gesture: Option<Gesture>,
+    /// Why what is being drawn cannot stay.
+    refused: Option<&'static str>,
 }
+
+/// How near the middle of an attachment group picks it up.
+const REACH_OF_GROUP: f64 = 0.5;
 
 impl Default for Editor {
     fn default() -> Self {
@@ -228,6 +237,7 @@ impl Editor {
             revision: 0,
             requests: Vec::new(),
             history: History::default(),
+            refused: None,
             gesture: None,
         }
     }
@@ -299,6 +309,7 @@ impl Editor {
         self.marquee.clear();
         self.link = None;
         self.info.clear();
+        self.refused = None;
         self.merge = Merge::default();
     }
 
@@ -307,8 +318,35 @@ impl Editor {
     }
 
     pub fn delete_selection(&mut self) {
-        let sel = std::mem::take(&mut self.selection);
-        self.edit(|s| s.delete(&sel));
+        if self.may_delete(&self.selection.clone()) {
+            let sel = std::mem::take(&mut self.selection);
+            self.edit(|s| s.delete(&sel));
+        }
+    }
+
+    /// Whether this can be deleted right away. If it breaks up an attachment
+    /// group, that is asked first.
+    pub fn may_delete(&mut self, sel: &Selection) -> bool {
+        let whole = self.doc.groups_split(sel).is_empty();
+        if !whole {
+            self.requests.push(Request::Split(sel.clone()));
+        }
+        whole
+    }
+
+    fn group_of(&self, haptic: Id) -> Option<Id> {
+        self.doc.haptics.get(haptic)?.group()
+    }
+
+    /// The attachment group meant by pointing at the near half of its bond.
+    pub fn group_at(&self, item: Item, p: Vec2) -> Item {
+        let Item::Haptic(id) = item else { return item };
+        let near = self.doc.haptics.get(id).and_then(|h| {
+            let other = HapticEnd::Atom(h.atoms().next()?);
+            let (g, group) = (h.group()?, self.doc.group_center(h.group()?)?);
+            (p.dist(group) <= p.dist(self.doc.haptic_pos(other)?)).then_some(g)
+        });
+        near.map_or(item, Item::AttachmentGroup)
     }
 
     pub fn paste(&mut self, other: &Struct) {
@@ -338,6 +376,11 @@ impl Editor {
             .iter()
             .filter_map(|i| if let Item::Bond(b) = i { Some(*b) } else { None })
             .collect();
+        let haptics: Vec<Id> = self
+            .selection
+            .iter()
+            .filter_map(|i| if let Item::Haptic(h) = i { Some(*h) } else { None })
+            .collect();
         match &tool {
             Tool::Erase if !self.selection.is_empty() => return self.delete_selection(),
             Tool::Atom(_) | Tool::Charge(_) if !atoms.is_empty() => {
@@ -347,6 +390,40 @@ impl Editor {
                 self.edit(|s| {
                     for a in atoms {
                         apply_to_atom(s, &tool, a);
+                    }
+                });
+                return self.selection.clear();
+            }
+            Tool::Bond { .. } | Tool::Haptic
+                if haptics.iter().any(|h| self.group_of(*h).is_some()) =>
+            {
+                return;
+            }
+            Tool::Haptic if !(bonds.is_empty() && haptics.is_empty()) => {
+                let ends = |b: &Id| {
+                    let b = self.doc.bonds.get(*b)?;
+                    Some([HapticEnd::Atom(b.begin), HapticEnd::Atom(b.end)])
+                };
+                let ends: Vec<_> = bonds.iter().filter_map(ends).collect();
+                if !ends.iter().all(|e| self.doc.can_be_haptic(*e)) {
+                    return self.requests.push(Request::Refuse(NOT_HAPTIC));
+                }
+                self.edit(|s| ends.iter().for_each(|e| _ = s.add_haptic(*e)));
+                return self.selection.clear();
+            }
+            Tool::Bond { kind, stereo } if !haptics.is_empty() => {
+                let like = Bond::new(0, 0, *kind, *stereo);
+                self.edit(|s| {
+                    for h in &haptics {
+                        let atoms = s.haptics.get(*h).map(|h| h.atoms().collect::<Vec<_>>());
+                        if let Some(&[a, b]) = atoms.as_deref() {
+                            s.add_bond(End::Atom(a), End::Atom(b), &like);
+                        }
+                    }
+                    for b in &bonds {
+                        if let Some(b) = s.bonds.get_mut(*b) {
+                            (b.kind, b.stereo) = (like.kind, like.stereo);
+                        }
                     }
                 });
                 return self.selection.clear();
@@ -397,7 +474,9 @@ impl Editor {
             }
             (Tool::Erase, item) => {
                 let sel = Selection::from([item]);
-                self.edit(|s| s.delete(&sel));
+                if self.may_delete(&sel) {
+                    self.edit(|s| s.delete(&sel));
+                }
             }
             _ => return false,
         }
@@ -435,6 +514,23 @@ impl Editor {
             let inside = |r: &Rect| r.scale(1.0 / scale).contains(p);
             if let Some((id, _)) = self.scene.data.iter().find(|(_, r)| inside(r)) {
                 return Some(Item::SGroupData(*id));
+            }
+        }
+        if wanted(Item::AttachmentGroup(0)) {
+            for id in s.attachment_groups.ids() {
+                if let Some(c) = s.group_center(id) {
+                    offer(c.dist(p), REACH_OF_GROUP, Item::AttachmentGroup(id));
+                }
+            }
+        }
+        if wanted(Item::Haptic(0)) {
+            let half_width = 0.5 * self.options.font_size / scale;
+            for (id, h) in s.haptics.iter() {
+                let [Some(a), Some(z)] = h.ends.map(|e| s.haptic_pos(e)) else { continue };
+                let within = (p - a).dot(z - a) > 0.0 && (p - z).dot(a - z) > 0.0;
+                if within && dist_to_segment(p, a, z) < half_width {
+                    offer(p.dist(a.lerp(z, 0.5)), f64::INFINITY, Item::Haptic(id));
+                }
             }
         }
         if wanted(Item::Atom(0)) {
@@ -680,7 +776,9 @@ impl Editor {
             Tool::Atom(_) | Tool::Template(_) if matches!(item, SGroup(_)) => true,
             Tool::Atom(_) | Tool::Charge(_) | Tool::RGroupLabel => matches!(item, Atom(_)),
             Tool::AttachmentPoint | Tool::Map | Tool::Unmap => matches!(item, Atom(_)),
-            Tool::Bond { .. } => matches!(item, Atom(_) | Bond(_) | SGroup(_)),
+            Tool::Bond { .. } | Tool::Haptic => {
+                matches!(item, Atom(_) | Bond(_) | SGroup(_) | AttachmentGroup(_) | Haptic(_))
+            }
             Tool::Template(_) | Tool::Chain => matches!(item, Atom(_) | Bond(_)),
             Tool::Group { .. } => matches!(item, Atom(_) | SGroup(_)),
             Tool::RGroupFragment => matches!(item, Atom(_) | Bond(_) | RGroup(_)),
@@ -697,7 +795,11 @@ impl Editor {
         let found = self.pick(p, &|i| self.wants(i));
         let attaches = matches!(
             self.tool,
-            Tool::Atom(_) | Tool::Bond { .. } | Tool::Template(_) | Tool::Group { .. }
+            Tool::Atom(_)
+                | Tool::Bond { .. }
+                | Tool::Haptic
+                | Tool::Template(_)
+                | Tool::Group { .. }
         );
         found.filter(|i| match i {
             Item::SGroup(g) if attaches => {
@@ -705,6 +807,14 @@ impl Editor {
             }
             _ => true,
         })
+    }
+
+    /// The end of a haptic bond something can be.
+    fn end_at(&self, item: Option<Item>) -> Option<HapticEnd> {
+        match item {
+            Some(Item::AttachmentGroup(g)) => Some(HapticEnd::Group(g)),
+            _ => self.atom_of(item).map(HapticEnd::Atom),
+        }
     }
 
     /// The atom to attach to: an atom itself, or a collapsed group's.
@@ -721,6 +831,9 @@ impl Editor {
     /// Move without a button down.
     pub fn hover(&mut self, p: &Pointer) {
         self.hover = self.find(p.at);
+        if matches!(self.tool, Tool::Select(_)) {
+            self.hover = self.hover.map(|i| self.group_at(i, p.at));
+        }
         self.ghost = match &self.tool {
             Tool::Monomer(s) => {
                 let mut s = (**s).clone();
@@ -811,11 +924,25 @@ impl Editor {
     fn press_item(&mut self, item: Item, whole: bool, add: bool) {
         let doc = &self.doc;
         let new = match item {
-            Item::Atom(a) if whole => doc.selection_of(&doc.component_of(a)),
+            Item::Atom(a) if whole => doc.selection_of(&doc.whole_of(a)),
             Item::Bond(b) if whole => {
                 let a = doc.bonds.get(b).map_or(0, |b| b.begin);
-                doc.selection_of(&doc.component_of(a))
+                doc.selection_of(&doc.whole_of(a))
             }
+            Item::Haptic(h) if whole => {
+                let a = doc.haptics.get(h).and_then(|h| h.atoms().next());
+                doc.selection_of(&doc.whole_of(a.unwrap_or_default()))
+            }
+            Item::AttachmentGroup(g) if whole => {
+                let a = doc.attachment_groups.get(g).and_then(|g| g.atoms.first().copied());
+                doc.selection_of(&doc.whole_of(a.unwrap_or_default()))
+            }
+            // A click on a group always goes back to that group alone.
+            Item::AttachmentGroup(g) if !add => {
+                self.selection = doc.select_group(g);
+                return;
+            }
+            Item::AttachmentGroup(g) => doc.select_group(g),
             Item::SGroup(_) => doc.selection_of(&doc.atoms_of(&Selection::from([item]))),
             Item::Monomer(m) if whole => doc.select_monomers(&doc.polymer_of(m)),
             // A letter stands for every monomer it is made of.
@@ -919,13 +1046,22 @@ impl Editor {
             s.atoms.ids().filter(|a| inside(self.drawn_pos(*a))).collect();
         if whole || matches!(self.tool, Tool::Select(SelectMode::Structure)) {
             for a in atoms.clone() {
-                atoms.extend(s.component_of(a));
+                atoms.extend(s.whole_of(a));
             }
         }
         let mut out: Selection = atoms.into_iter().map(Item::Atom).collect();
         for (id, b) in s.bonds.iter() {
             if inside(self.drawn_pos(b.begin).lerp(self.drawn_pos(b.end), 0.5)) {
                 out.insert(Item::Bond(id));
+            }
+        }
+        let middle = |g: &Id| s.group_center(*g).is_some_and(inside);
+        out.extend(s.attachment_groups.ids().filter(middle).map(Item::AttachmentGroup));
+        for (id, h) in s.haptics.iter() {
+            if let [Some(a), Some(b)] = h.ends.map(|e| s.haptic_pos(e))
+                && inside(a.lerp(b, 0.5))
+            {
+                out.insert(Item::Haptic(id));
             }
         }
         out.extend(s.arrows.iter().filter(|(_, a)| all(&a.pos)).map(|(i, _)| Item::Arrow(i)));
@@ -964,6 +1100,7 @@ impl Editor {
 
     fn drag_tool(&mut self, g: &Gesture, p: &Pointer) {
         let from = self.atom_of(g.item);
+        self.refused = None;
         match self.tool.clone() {
             Tool::Atom(like) => {
                 if let Some(a) = from {
@@ -974,17 +1111,46 @@ impl Editor {
                 }
             }
             Tool::Bond { kind, stereo } => {
-                if let Some(Item::Bond(_)) = g.item {
+                if let Some(Item::Bond(_) | Item::Haptic(_)) = g.item {
                     return;
                 }
                 let start = from.map_or(g.start, |a| self.doc.pos(a));
-                let over = self.pick(p.at, &|i| matches!(i, Item::Atom(_)));
+                let over =
+                    self.pick(p.at, &|i| matches!(i, Item::Atom(_) | Item::AttachmentGroup(_)));
+                if [g.item, over].iter().any(|i| matches!(i, Some(Item::AttachmentGroup(_)))) {
+                    self.refused = Some(ONLY_HAPTIC);
+                    return;
+                }
                 let over = self.atom_of(over).filter(|a| Some(*a) != from);
                 let end = bond_end(start, p);
                 let to = over.map_or_else(|| End::New(Atom::new("C", end)), End::Atom);
                 let begin = from.map_or_else(|| End::New(Atom::new("C", start)), End::Atom);
                 self.info = degrees((over.map_or(end, |a| self.doc.pos(a)) - start).angle());
                 self.doc.add_bond(begin, to, &Bond::new(0, 0, kind, stereo));
+            }
+            Tool::Haptic => {
+                if let Some(Item::Bond(_) | Item::Haptic(_)) = g.item {
+                    return;
+                }
+                let begin = self.end_at(g.item);
+                let start = begin.and_then(|e| self.doc.haptic_pos(e)).unwrap_or(g.start);
+                // A group is easier to hit than the atoms around it.
+                let group = self.pick(p.at, &|i| matches!(i, Item::AttachmentGroup(_)));
+                let over = group.or_else(|| self.pick(p.at, &|i| matches!(i, Item::Atom(_))));
+                let over = over.filter(|o| self.end_at(Some(*o)) != begin);
+                let to = self.end_at(over);
+                let new = start + (bond_end(start, p) - start) * LENGTH;
+                let end = to.and_then(|e| self.doc.haptic_pos(e)).unwrap_or(new);
+                self.info = degrees((end - start).angle());
+                self.hover = over;
+                let sides =
+                    [begin.map_or(Side::New(start), Side::At), to.map_or(Side::New(end), Side::At)];
+                if !self.doc.draw_haptic(sides, begin.is_some()) {
+                    self.refused = Some(NOT_HAPTIC);
+                    if begin.is_none() {
+                        self.doc = g.base.clone();
+                    }
+                }
             }
             Tool::Chain => {
                 if let Some(Item::Bond(_)) = g.item {
@@ -1078,12 +1244,21 @@ impl Editor {
         self.info.clear();
         self.link = None;
         let area = std::mem::take(&mut self.marquee);
+        if let Some(why) = self.refused.take() {
+            self.doc = g.base.clone();
+            self.requests.push(Request::Refuse(why));
+            self.refresh();
+        }
         let copied = p.ctrl && g.drag == Drag::Move && g.moved;
         match (&g.drag, g.moved) {
             (Drag::Marquee, moved) => match self.tool {
                 Tool::Erase if moved => {
                     let sel = std::mem::take(&mut self.selection);
-                    self.doc.delete(&sel);
+                    if self.may_delete(&sel) {
+                        self.doc.delete(&sel);
+                    } else {
+                        self.selection = sel;
+                    }
                 }
                 Tool::SGroup if moved => {
                     let atoms = self.doc.atoms_of(&self.enclosed(&area, false));
@@ -1133,6 +1308,7 @@ impl Editor {
             tool,
             Tool::Atom(_)
                 | Tool::Bond { .. }
+                | Tool::Haptic
                 | Tool::Charge(_)
                 | Tool::Template(_)
                 | Tool::Chain
@@ -1154,8 +1330,9 @@ impl Editor {
         match tool {
             Tool::Hand | Tool::Select(_) => {}
             Tool::Erase => {
-                if let Some(i) = item {
-                    self.doc.delete(&Selection::from([i]));
+                let sel: Selection = item.into_iter().collect();
+                if self.may_delete(&sel) {
+                    self.doc.delete(&sel);
                 }
             }
             Tool::Atom(like) => match item {
@@ -1175,6 +1352,17 @@ impl Editor {
             Tool::Bond { kind, stereo } => {
                 let like = Bond::new(0, 0, kind, stereo);
                 match (atom, item) {
+                    (_, Some(Item::AttachmentGroup(_))) => {
+                        self.requests.push(Request::Refuse(ONLY_HAPTIC));
+                    }
+                    (_, Some(Item::Haptic(h))) => {
+                        let atoms: Vec<Id> =
+                            self.doc.haptics.get(h).into_iter().flat_map(Haptic::atoms).collect();
+                        match atoms[..] {
+                            [a, b] => drop(self.doc.add_bond(End::Atom(a), End::Atom(b), &like)),
+                            _ => self.requests.push(Request::Refuse(ONLY_HAPTIC)),
+                        }
+                    }
                     (Some(a), _) => {
                         let (there, end) = self.doc.new_bond_end(a, kind);
                         let end = there.map_or_else(|| End::New(Atom::new("C", end)), End::Atom);
@@ -1187,6 +1375,35 @@ impl Editor {
                         let end = |p| End::New(Atom::new("C", p));
                         self.doc.add_bond(end(p.at - half), end(p.at + half), &like);
                     }
+                }
+            }
+            Tool::Haptic => {
+                let ends = match item {
+                    Some(Item::Bond(b)) => self.doc.bonds.get(b).map(|b| [b.begin, b.end]),
+                    _ => None,
+                };
+                let drawn = if let Some([a, b]) = ends {
+                    self.doc.add_haptic([HapticEnd::Atom(a), HapticEnd::Atom(b)]).is_some()
+                } else if let Some(begin) = self.end_at(item) {
+                    let start = self.doc.haptic_pos(begin).unwrap_or(p.at);
+                    let end = match begin {
+                        HapticEnd::Atom(a) => self.doc.new_bond_end(a, BondKind::Single).1,
+                        HapticEnd::Group(_) => start + v2(1.0, 0.0),
+                    };
+                    let end = start + (end - start) * LENGTH;
+                    let there = self.doc.atom_at(end, 0.1, &BTreeSet::new());
+                    let to = there.map_or(Side::New(end), |a| Side::At(HapticEnd::Atom(a)));
+                    let before = self.doc.clone();
+                    let can = self.doc.draw_haptic([Side::At(begin), to], false);
+                    if !can {
+                        self.doc = before;
+                    }
+                    can
+                } else {
+                    matches!(item, Some(Item::Haptic(_)))
+                };
+                if !drawn {
+                    self.requests.push(Request::Refuse(NOT_HAPTIC));
                 }
             }
             Tool::Chain => {

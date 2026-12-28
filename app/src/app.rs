@@ -313,3 +313,8 @@ pub fn screen_of_atom(app: &Ketcher, id: Id) -> Pos2 {
 pub fn screen_of_monomer(app: &Ketcher, id: Id) -> Pos2 {
     app.to_screen(app.editor.doc.monomers.get(id).map_or(v2(0.0, 0.0), |m| m.pos))
 }
+
+/// Where the middle of an attachment group is on the screen, for tests.
+pub fn screen_of_group(app: &Ketcher, id: Id) -> Pos2 {
+    app.to_screen(app.editor.doc.group_center(id).unwrap_or_default())
+}

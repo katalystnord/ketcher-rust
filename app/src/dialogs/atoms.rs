@@ -113,6 +113,9 @@ impl AtomForm {
             let ids = std::mem::take(&mut self.ids);
             app.editor.edit(|s| {
                 for id in &ids {
+                    if !s.label_fits_haptics(*id, &new.label) {
+                        continue;
+                    }
                     if let Some(a) = s.atoms.get_mut(*id) {
                         // Everything the dialog does not show stays.
                         *a = Atom {

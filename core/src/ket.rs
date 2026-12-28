@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 
 use crate::elements::element;
 use crate::geom::{Rect, Vec2, v2};
+use crate::haptic::{AttachmentGroup, Haptic, HapticEnd, is_center};
 use crate::model::*;
 use crate::monomers::{Link, LinkEnd, Monomer};
 
@@ -66,9 +67,12 @@ pub fn read(text: &str) -> Result<Struct, KetError> {
                 for g in def.get("attachmentGroups").and_then(Value::as_array).into_iter().flatten()
                 {
                     let atoms = g["atoms"].as_array().into_iter().flatten();
-                    let atoms = atoms.filter_map(|a| *ids.get(a.as_u64()? as usize)?).collect();
-                    if let Some(id) = g["id"].as_str() {
-                        groups.insert((key.into(), id.into()), atoms);
+                    let atoms: Option<Vec<Id>> =
+                        atoms.map(|a| *ids.get(index(a)?).unwrap_or(&None)).collect();
+                    let atoms = atoms.filter(|a| a.len() >= 2);
+                    if let (Some(id), Some(atoms)) = (name(&g["id"]), atoms) {
+                        let known = groups.entry((key.into(), id));
+                        known.or_insert_with(|| s.attachment_groups.add(AttachmentGroup { atoms }));
                     }
                 }
                 places.insert(key.into(), ids);
@@ -112,7 +116,14 @@ pub fn read(text: &str) -> Result<Struct, KetError> {
             ("connections", Value::Array(a)) => {
                 for c in a {
                     let ends = ["endpoint1", "endpoint2"].map(|e| c.get(e));
-                    let atoms = ends.map(|e| endpoint_atoms(e, &places, &groups));
+                    let kind = c.get("type").or_else(|| c.get("connectionType"));
+                    if kind.and_then(Value::as_str) == Some("haptic") {
+                        if let [Some(a), Some(b)] = ends.map(|e| haptic_end(e?, &places, &groups)) {
+                            s.haptics.add(Haptic { ends: [a, b] });
+                        }
+                        continue;
+                    }
+                    let atoms = ends.map(|e| endpoint_atom(e, &places));
                     let monomer = ends.map(|e| {
                         let e = e?;
                         let id = *monomers.get(e.get("monomerId")?.as_str()?)?;
@@ -154,29 +165,36 @@ fn read_monomer(v: &Value) -> Option<Monomer> {
     Some(Monomer { template, alias, pos, value })
 }
 
-type Groups = BTreeMap<(String, String), Vec<Id>>;
+type Groups = BTreeMap<(String, String), Id>;
 
-fn endpoint_atoms(
-    end: Option<&Value>,
-    places: &BTreeMap<String, Vec<Option<Id>>>,
-    groups: &Groups,
-) -> Vec<Id> {
-    let group = || {
-        let end = end?;
-        let text = |key: &str| Some(end.get(key)?.as_str()?.to_string());
-        groups.get(&(text("moleculeId")?, text("attachmentGroupId")?)).cloned()
-    };
-    if let Some(atoms) = group() {
-        return atoms;
-    }
+fn endpoint_atom(end: Option<&Value>, places: &BTreeMap<String, Vec<Option<Id>>>) -> Vec<Id> {
     let find = || {
         let end = end?;
-        let ids = places.get(end.get("moleculeId")?.as_str()?)?;
-        let atom = end.get("atomId")?;
-        let index = atom.as_u64().or_else(|| atom.as_str()?.parse().ok())?;
-        *ids.get(index as usize)?
+        *places.get(end.get("moleculeId")?.as_str()?)?.get(index(end.get("atomId")?)?)?
     };
     find().into_iter().collect()
+}
+
+fn haptic_end(
+    end: &Value,
+    places: &BTreeMap<String, Vec<Option<Id>>>,
+    groups: &Groups,
+) -> Option<HapticEnd> {
+    if end.get("atomId").is_some() {
+        return endpoint_atom(Some(end), places).first().copied().map(HapticEnd::Atom);
+    }
+    let molecule = end.get("moleculeId")?.as_str()?.to_string();
+    groups.get(&(molecule, name(end.get("attachmentGroupId")?)?)).copied().map(HapticEnd::Group)
+}
+
+/// A position in a list, which files give as a number or as text.
+fn index(v: &Value) -> Option<usize> {
+    v.as_u64().or_else(|| v.as_str()?.parse().ok()).map(|i| i as usize)
+}
+
+/// A name, which files give as text or as a number.
+fn name(v: &Value) -> Option<String> {
+    v.as_str().map(String::from).or_else(|| v.as_u64().map(|n| n.to_string()))
 }
 
 // ---- reading ----
@@ -660,9 +678,11 @@ pub fn write(s: &Struct) -> String {
 
     let mut root = Obj::default();
     root.set("nodes", nodes);
-    if !s.unknown.connections.is_empty() || !s.links.is_empty() {
+    let haptic = haptic_connections(s, &places, &mut defs);
+    if !s.unknown.connections.is_empty() || !s.links.is_empty() || !haptic.is_empty() {
         let own = s.unknown.connections.iter();
-        let mut list: Vec<Value> = own.filter_map(|c| connection(c, &places, &mut defs)).collect();
+        let mut list: Vec<Value> = own.filter_map(|c| connection(c, &places)).collect();
+        list.extend(haptic);
         for l in s.links.values() {
             let atoms = l.ends.each_ref().map(|e| match e {
                 LinkEnd::Monomer(..) => Vec::new(),
@@ -676,7 +696,7 @@ pub fn write(s: &Struct) -> String {
                     value[key]["attachmentPointId"] = point.as_str().into();
                 }
             }
-            list.extend(connection(&Connection { value, ends: atoms }, &places, &mut defs));
+            list.extend(connection(&Connection { value, ends: atoms }, &places));
         }
         root.set("connections", list);
     }
@@ -701,11 +721,7 @@ pub fn write(s: &Struct) -> String {
 
 /// A connection with its atom ends pointing at where those atoms are now, or
 /// nothing if one of them was deleted.
-fn connection(
-    c: &Connection,
-    places: &BTreeMap<Id, (String, usize)>,
-    defs: &mut [(String, Value)],
-) -> Option<Value> {
+fn connection(c: &Connection, places: &BTreeMap<Id, (String, usize)>) -> Option<Value> {
     let mut v = c.value.clone();
     for (key, atoms) in ["endpoint1", "endpoint2"].iter().zip(&c.ends) {
         if v.get(key).is_none_or(|e| e.get("moleculeId").is_none()) {
@@ -713,20 +729,56 @@ fn connection(
         }
         let (molecule, index) = places.get(atoms.first()?)?;
         v[key]["moleculeId"] = molecule.as_str().into();
-        if v[key].get("attachmentGroupId").is_some() {
-            let part = |a: &Id| places.get(a).filter(|p| p.0 == *molecule).map(|p| p.1);
-            let part: Vec<usize> = atoms.iter().filter_map(part).collect();
-            // A bond to a group is gone when the group is no longer whole.
-            if part.len() < 2 || part.len() != atoms.len() {
-                return None;
-            }
-            let (_, body) = defs.iter_mut().find(|d| d.0 == *molecule)?;
-            v[key]["attachmentGroupId"] = attachment_group(body, &part)?.into();
-            continue;
-        }
         v[key]["atomId"] = index.to_string().into();
     }
     Some(v)
+}
+
+/// Write the attachment groups into their molecules, and give the haptic bonds.
+fn haptic_connections(
+    s: &Struct,
+    places: &BTreeMap<Id, (String, usize)>,
+    defs: &mut [(String, Value)],
+) -> Vec<Value> {
+    let mut groups: BTreeMap<Id, (String, String)> = BTreeMap::new();
+    for (id, g) in s.attachment_groups.iter() {
+        let Some((molecule, _)) = g.atoms.first().and_then(|a| places.get(a)) else { continue };
+        let part = |a: &Id| places.get(a).filter(|p| p.0 == *molecule).map(|p| p.1);
+        let Some(atoms) = g.atoms.iter().map(part).collect::<Option<Vec<usize>>>() else {
+            continue;
+        };
+        let Some((_, body)) = defs.iter_mut().find(|d| d.0 == *molecule) else { continue };
+        if let Some(name) = attachment_group(body, &atoms) {
+            groups.insert(id, (molecule.clone(), name));
+        }
+    }
+    let end = |e: HapticEnd| {
+        Some(match e {
+            HapticEnd::Atom(a) => {
+                let (molecule, index) = places.get(&a)?;
+                json!({"moleculeId": molecule, "atomId": index.to_string()})
+            }
+            HapticEnd::Group(g) => {
+                let (molecule, name) = groups.get(&g)?;
+                json!({"moleculeId": molecule, "attachmentGroupId": name})
+            }
+        })
+    };
+    let metal = |e: HapticEnd| match e {
+        HapticEnd::Atom(a) => s.atoms.get(a).is_some_and(|a| is_center(&a.label)),
+        HapticEnd::Group(_) => false,
+    };
+    let write = |h: &Haptic| {
+        // The center comes first: the atom, or the metal of two atoms.
+        let turned = match h.ends {
+            [HapticEnd::Group(_), HapticEnd::Atom(_)] => true,
+            [HapticEnd::Atom(_), HapticEnd::Atom(_)] => !metal(h.ends[0]) && metal(h.ends[1]),
+            _ => false,
+        };
+        let [a, b] = if turned { [h.ends[1], h.ends[0]] } else { h.ends };
+        Some(json!({"type": "haptic", "endpoint1": end(a)?, "endpoint2": end(b)?}))
+    };
+    s.haptics.values().filter_map(write).collect()
 }
 
 /// Id of the attachment group of these atoms, which is added if it is new.

@@ -34,6 +34,14 @@ impl Ketcher {
         } else {
             item.into_iter().collect()
         };
+        // The menu of an attachment group that is not selected is about it alone.
+        if let (Some(Item::AttachmentGroup(g)), false) = (item, part_of_selection) {
+            if ui.button("Remove Attachment Group").clicked() {
+                self.editor.edit(|s| s.remove_attachment_group(g));
+                self.editor.selection.clear();
+            }
+            return;
+        }
         let atoms: Vec<Id> = chosen
             .iter()
             .filter_map(|i| if let Item::Atom(a) = i { Some(*a) } else { None })
@@ -76,6 +84,23 @@ impl Ketcher {
             if ui.button("R-Group Fragment...").clicked() {
                 ask = Some(Request::RGroupFragment(a));
             }
+        }
+        if let Some(g) = self.editor.doc.group_of_selection(&chosen) {
+            if ui.button("Remove Attachment Group").clicked() {
+                self.editor.edit(|s| s.remove_attachment_group(g));
+                self.editor.selection.clear();
+            }
+        } else if atoms.len() > 1 || !atoms.is_empty() && !bonds.is_empty() {
+            let can = self.editor.doc.can_group(&chosen);
+            let create = ui.add_enabled(can, egui::Button::new("Create Attachment Group"));
+            if create.clicked() {
+                let atoms = atoms.iter().copied().collect();
+                self.editor.edit(|s| s.add_attachment_group(&atoms));
+                self.editor.selection.clear();
+            }
+            create.on_disabled_hover_text(
+                "Selection must contain only continuous atoms without extra elements or bonds",
+            );
         }
         let some = self.editor.doc.atoms_of(&chosen);
         if !some.is_empty() && !matches!(item, Some(Item::SGroup(_) | Item::SGroupData(_))) {
@@ -142,7 +167,7 @@ impl Ketcher {
             }
         }
         if !chosen.is_empty() {
-            if ui.button("Delete").clicked() {
+            if ui.button("Delete").clicked() && self.editor.may_delete(&chosen) {
                 self.editor.edit(|s| s.delete(&chosen));
             }
         } else {

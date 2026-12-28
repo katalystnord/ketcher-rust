@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use crate::elements::{by_number, element};
 use crate::geom::{Rect, Vec2, v2};
+use crate::haptic::{AttachmentGroup, Haptic, HapticEnd};
 use crate::monomers::{Link, LinkEnd, Monomer, REACH};
 use crate::scene::{Color, Item};
 
@@ -446,6 +447,9 @@ pub struct Struct {
     pub monomers: Pool<Monomer>,
     /// Bonds of monomers.
     pub links: Pool<Link>,
+    /// Atoms that haptic bonds hold on to together.
+    pub attachment_groups: Pool<AttachmentGroup>,
+    pub haptics: Pool<Haptic>,
     pub notes: Vec<MoleculeNote>,
     pub unknown: Unknown,
     /// Colors behind atoms and bonds. As in Ketcher they are for looking at a
@@ -684,6 +688,22 @@ impl Struct {
                 self.links.add(Link { ends: [a, b], value: l.value.clone() });
             }
         }
+        let mut groups = BTreeMap::new();
+        for (id, g) in other.attachment_groups.iter() {
+            let atoms: Vec<Id> = g.atoms.iter().filter_map(to).collect();
+            if atoms.len() == g.atoms.len() {
+                groups.insert(id, self.attachment_groups.add(AttachmentGroup { atoms }));
+            }
+        }
+        for h in other.haptics.values() {
+            let end = |e: HapticEnd| match e {
+                HapticEnd::Atom(a) => to(&a).map(HapticEnd::Atom),
+                HapticEnd::Group(g) => groups.get(&g).copied().map(HapticEnd::Group),
+            };
+            if let [Some(a), Some(b)] = h.ends.map(end) {
+                self.haptics.add(Haptic { ends: [a, b] });
+            }
+        }
         let u = &other.unknown;
         self.unknown.nodes.extend(u.nodes.iter().cloned());
         self.unknown.root.extend(u.root.iter().cloned());
@@ -721,6 +741,8 @@ impl Struct {
                 groups
             },
             notes: self.notes.clone(),
+            attachment_groups: self.attachment_groups.clone(),
+            haptics: self.haptics.clone(),
             ..Struct::default()
         };
         let mut out = Struct::default();

@@ -146,6 +146,7 @@ pub enum Agreed {
     DeletePreset(String),
     /// Change all monomers of a kind, starting from the first.
     EditMonomers(Id, BTreeSet<Id>),
+    Delete(ketcher_core::edit::Selection),
 }
 
 impl Dialog {
@@ -208,6 +209,13 @@ impl Dialog {
             }
             Request::RemoveAbbreviation(g) => Dialog::Abbreviation(g),
             Request::Joint(a, b) => Dialog::joint(s, a, b)?,
+            Request::Split(sel) => Dialog::Confirm {
+                title: "Warning!".into(),
+                text: "This action will split the attachment group into disconnected fragments. \
+                       The attachment group will be removed. Do you want to continue?"
+                    .into(),
+                change: Agreed::Delete(sel),
+            },
             Request::Refuse(why) => Dialog::message("Error message", why),
             // Handled by the window itself, with a file dialog.
             Request::Image(_) => return None,
@@ -309,6 +317,10 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
             if answer == Answer::Apply {
                 match change {
                     Agreed::Chains(change) => app.change_chains(change),
+                    Agreed::Delete(sel) => {
+                        app.editor.edit(|s| s.delete(sel));
+                        app.editor.selection.clear();
+                    }
                     Agreed::DeletePreset(key) => app.delete_preset(key),
                     Agreed::EditMonomers(first, ids) => app.edit_monomers(*first, ids.clone()),
                 }

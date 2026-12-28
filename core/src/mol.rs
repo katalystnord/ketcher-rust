@@ -544,6 +544,9 @@ fn mass_center(s: &Struct, atoms: &[Id]) -> Vec2 {
 
 /// Write a molfile, or an RG file when there are R-groups.
 pub fn write(s: &Struct) -> Result<String> {
+    if !s.haptics.is_empty() || !s.attachment_groups.is_empty() {
+        return write(&s.with_plain_haptics());
+    }
     if s.rgroups.is_empty() {
         return Ok(format!("{}{}", header(&s.name), write_ctab(s, false)?));
     }
@@ -876,6 +879,9 @@ fn expand_multiple(s: &mut Struct, id: Id) {
 
 /// Write an RXN file: molecules are sorted to either side of the arrow by position.
 pub fn write_rxn(s: &Struct) -> Result<String> {
+    if !s.haptics.is_empty() || !s.attachment_groups.is_empty() {
+        return write_rxn(&s.with_plain_haptics());
+    }
     let arrow = s
         .arrows
         .values()

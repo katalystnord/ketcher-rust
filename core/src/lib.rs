@@ -9,6 +9,7 @@ pub mod expand;
 pub mod font;
 pub mod generics;
 pub mod geom;
+pub mod haptic;
 pub mod ket;
 pub mod kinds;
 pub mod library;

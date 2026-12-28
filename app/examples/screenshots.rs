@@ -46,6 +46,7 @@ fn main() {
         "micro-monomers",
         "micro-expanded",
         "create",
+        "haptic",
     ];
     // Only some of them, if asked.
     let only = std::env::var("VIEWS").unwrap_or_default();
@@ -181,6 +182,25 @@ fn main() {
                 settle(&mut h);
                 h.state_mut().run(&ctx, "expand-monomers");
                 settle(&mut h);
+            }
+            "haptic" => {
+                use ketcher_core::haptic::HapticEnd;
+                use ketcher_core::model::Atom;
+                h.state_mut().run(&ctx, "clear");
+                h.state_mut().read(b"c1ccccc1.c1ccccc1.c1ccccc1", ketcher::worker::Purpose::Open);
+                settle(&mut h);
+                h.state_mut().editor.edit(|s| {
+                    let groups: Vec<_> =
+                        s.components().iter().map(|c| s.add_attachment_group(c)).collect();
+                    let at = s.group_center(groups[0]).unwrap() + ketcher_core::geom::v2(1.5, 3.0);
+                    let cr = HapticEnd::Atom(s.add_atom(Atom::new("Cr", at)));
+                    s.add_haptic([cr, HapticEnd::Group(groups[0])]);
+                    s.add_haptic([cr, HapticEnd::Group(groups[1])]);
+                });
+                let s = &h.state().editor.doc;
+                let group = s.attachment_groups.ids().next().unwrap();
+                h.state_mut().editor.selection = h.state().editor.doc.select_group(group);
+                h.run_steps(3);
             }
             "micro-monomers" => {
                 h.state_mut().run(&ctx, "clear");

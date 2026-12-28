@@ -14,6 +14,8 @@ use ketcher_core::scene::{Color, Form, Item, Options, Paint, Scene, Seg};
 pub const SELECTED: Color32 = Color32::from_rgb(0x57, 0xff, 0x8f);
 pub const HOVERED: Color32 = Color32::from_rgb(0xcc, 0xff, 0xdd);
 pub const HOVER_LINE: Color32 = Color32::from_rgb(0x00, 0x97, 0xa8);
+/// The mark of an attachment group.
+const MARKER: Color32 = Color32::from_rgb(0xb4, 0xb9, 0xd6);
 
 /// From scene coordinates to the screen.
 #[derive(Debug, Clone, Copy)]
@@ -309,6 +311,34 @@ impl Highlights<'_> {
         p * self.options.scale
     }
 
+    /// The marks in the middle of attachment groups. One with a bond shows its
+    /// mark only when it is selected or under the pointer.
+    pub fn markers(&self, painter: &Painter, view: &View, sel: &Selection, hover: Option<Item>) {
+        for id in self.doc.attachment_groups.ids() {
+            let item = Item::AttachmentGroup(id);
+            let (selected, hovered) = (sel.contains(&item), hover == Some(item));
+            let bonded = self.doc.has_haptic(id);
+            let Some(center) = self.doc.group_center(id) else { continue };
+            if bonded && !selected && !hovered {
+                continue;
+            }
+            // Ketcher's drawing of it is 43 units wide.
+            let unit = 2.0 * self.options.font_size as f32 * view.scale / 43.0;
+            let c = view.pos(center * self.options.scale);
+            let fill = if selected { SELECTED } else { Color32::WHITE };
+            let edge = if hovered { Stroke::new(2.0 * unit, HOVER_LINE) } else { Stroke::NONE };
+            painter.circle(c, 20.5 * unit, fill, edge);
+            let color = if selected || hovered { HOVER_LINE } else { MARKER };
+            let line = Stroke::new(if bonded { 2.0 } else { 1.4 } * unit, color);
+            painter.circle_stroke(c, 6.5 * unit, line);
+            // A cross through the circle when there is a bond, else around it.
+            let (from, to) = if bonded { (0.0, 6.5) } else { (3.5, 11.5) };
+            for d in [vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0)] {
+                painter.line_segment([c + d * from * unit, c + d * to * unit], line);
+            }
+        }
+    }
+
     pub fn paint(
         &self,
         painter: &Painter,
@@ -367,7 +397,16 @@ impl Highlights<'_> {
                         painter.rect(rect, 2.0, fill, line, egui::StrokeKind::Middle);
                     }
                 }
-                Item::Decoration => {}
+                // These have marks of their own.
+                Item::Decoration | Item::AttachmentGroup(_) => {}
+                Item::Haptic(id) => {
+                    let ends = self.doc.haptics.get(id).map(|h| h.ends);
+                    let ends = ends.map(|e| e.map(|e| self.doc.haptic_pos(e)));
+                    if let Some([Some(a), Some(b)]) = ends {
+                        let at = |p: Vec2| view.pos(p * self.options.scale);
+                        plate(at(a), at(b), r * 0.55);
+                    }
+                }
                 Item::Monomer(id) => {
                     if let Some(m) = self.doc.monomers.get(id) {
                         let r = 21.0 / 40.0 * self.options.scale as f32 * view.scale;

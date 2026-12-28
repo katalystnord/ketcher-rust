@@ -399,7 +399,7 @@ fn a_haptic_bond_is_drawn() {
     let lines: Vec<&[Seg]> = scene
         .marks
         .iter()
-        .filter(|m| m.item == Item::Decoration)
+        .filter(|m| matches!(m.item, Item::Haptic(_)))
         .filter_map(|m| match &m.form {
             Form::Path(segs, _) => Some(segs.as_slice()),
             _ => None,

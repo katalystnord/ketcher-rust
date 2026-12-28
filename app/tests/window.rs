@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use ketcher::app::{Ketcher, screen_of_atom, screen_of_monomer};
+use ketcher::app::{Ketcher, screen_of_atom, screen_of_group, screen_of_monomer};
 use ketcher::dialogs::Dialog;
 use ketcher::worker::Purpose;
 use ketcher_core::editor::Tool;
@@ -1256,4 +1256,37 @@ fn selected_letters_become_a_monomer_of_the_library() {
     h.get_by_role_and_label(card, "Abu").click();
     h.run_steps(3);
     assert_eq!(names(&h), ["A", "Abu", "Abu", "Abu", "E", "F"]);
+}
+
+#[test]
+fn attachment_groups_are_made_and_removed_from_the_menu() {
+    let mut h = window();
+    run(&mut h, "template-0");
+    click(&mut h, pos2(500.0, 400.0));
+    run(&mut h, "select-all");
+    let some = h.state().editor.doc.atoms.ids().next().unwrap();
+    let at = screen_of_atom(h.state(), some);
+    right_click(&mut h, at);
+    press_button(&mut h, "Create Attachment Group");
+    h.run_steps(3);
+    let groups = |h: &Window| h.state().editor.doc.attachment_groups.len();
+    assert_eq!(groups(&h), 1);
+
+    // An atom on its own breaks no ring, two opposite ones do.
+    let ids: Vec<Id> = h.state().editor.doc.atoms.ids().collect();
+    h.state_mut().editor.selection = [Item::Atom(ids[0]), Item::Atom(ids[3])].into();
+    h.state_mut().editor.delete_selection();
+    h.run_steps(5);
+    press_button(&mut h, "Cancel");
+    h.run_steps(3);
+    assert_eq!((groups(&h), h.state().editor.doc.atoms.len()), (1, 6));
+
+    run(&mut h, "select-rectangle");
+    h.state_mut().editor.selection.clear();
+    let group = h.state().editor.doc.attachment_groups.ids().next().unwrap();
+    let at = screen_of_group(h.state(), group);
+    right_click(&mut h, at);
+    press_button(&mut h, "Remove Attachment Group");
+    h.run_steps(3);
+    assert_eq!((groups(&h), h.state().editor.doc.atoms.len()), (0, 6));
 }

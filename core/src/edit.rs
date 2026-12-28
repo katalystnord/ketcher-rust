@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
 
 use crate::geom::{Rect, Vec2, v2};
+use crate::haptic::{AttachmentGroup, Haptic, HapticEnd};
 use crate::model::*;
 use crate::monomers::{Link, LinkEnd};
 use crate::scene::{Color, Item};
@@ -143,7 +144,7 @@ impl Struct {
     }
 
     /// Put atoms into the S-groups another atom is in.
-    fn join_groups(&mut self, atoms: &[Id], of: Id) {
+    pub(crate) fn join_groups(&mut self, atoms: &[Id], of: Id) {
         for g in self.sgroups.values_mut().filter(|g| g.atoms.contains(&of)) {
             let fixed = matches!(g.context.as_deref(), Some("Atom" | "Bond" | "Group"));
             if g.kind == SGroupKind::Data && fixed || g.is_contracted() {
@@ -178,6 +179,7 @@ impl Struct {
             (None, Some(old)) => self.join_groups(&[a], old),
             _ => {}
         }
+        self.haptics.retain(|_, h| !h.joins(HapticEnd::Atom(a), HapticEnd::Atom(b)));
         let bond = match self.bond_between(a, b) {
             Some(existing) => {
                 let new = Bond { begin: a, end: b, ..like.clone() };
@@ -328,6 +330,9 @@ impl Struct {
 
     /// Give atoms another element or label, dropping what belonged to the old one.
     pub fn set_label(&mut self, id: Id, like: &Atom) {
+        if !self.label_fits_haptics(id, &like.label) {
+            return;
+        }
         if let Some(a) = self.atoms.get_mut(id) {
             a.label = like.label.clone();
             a.atom_list = like.atom_list.clone();
@@ -635,6 +640,9 @@ impl Struct {
         if from == to || !self.atoms.contains(from) || !self.atoms.contains(to) {
             return;
         }
+        if !self.can_merge_haptics(from, to) {
+            return;
+        }
         self.join_groups(&[from], to);
         let near = self.bonds_of(from);
         let lone_star = near.len() == 1;
@@ -669,6 +677,7 @@ impl Struct {
                 p.atom = if p.atom == from { to } else { p.atom };
             }
         }
+        self.merge_haptics(from, to);
         for c in &mut self.unknown.connections {
             c.ends.iter_mut().flatten().filter(|a| **a == from).for_each(|a| *a = to);
         }
@@ -689,6 +698,8 @@ impl Struct {
         out.extend(self.images.ids().map(Item::Image));
         out.extend(self.monomers.ids().map(Item::Monomer));
         out.extend(self.links.ids().map(Item::Link));
+        out.extend(self.attachment_groups.ids().map(Item::AttachmentGroup));
+        out.extend(self.haptics.ids().map(Item::Haptic));
         out
     }
 
@@ -701,6 +712,11 @@ impl Struct {
                 Item::Atom(a) => out.extend(self.atoms.contains(*a).then_some(*a)),
                 Item::Bond(b) => {
                     out.extend(self.bonds.get(*b).into_iter().flat_map(|b| [b.begin, b.end]));
+                }
+                Item::Haptic(h) => out.extend(self.haptics.get(*h).iter().flat_map(|h| h.atoms())),
+                Item::AttachmentGroup(g) => {
+                    let group = self.attachment_groups.get(*g);
+                    out.extend(group.into_iter().flat_map(|g| g.atoms.clone()));
                 }
                 Item::SGroup(g) => {
                     out.extend(self.sgroups.get(*g).into_iter().flat_map(|g| g.atoms.clone()));
@@ -721,10 +737,21 @@ impl Struct {
         let mut out: Selection = atoms.iter().copied().map(Item::Atom).collect();
         let inside = |b: &Bond| atoms.contains(&b.begin) && atoms.contains(&b.end);
         out.extend(self.bonds.iter().filter(|(_, b)| inside(b)).map(|(id, _)| Item::Bond(id)));
+        let held = |g: &Id| {
+            let g = self.attachment_groups.get(*g);
+            g.is_some_and(|g| g.atoms.iter().all(|a| atoms.contains(a)))
+        };
+        out.extend(self.attachment_groups.ids().filter(held).map(Item::AttachmentGroup));
+        for (id, h) in self.haptics.iter() {
+            if h.atoms().all(|a| atoms.contains(&a)) && h.group().iter().all(held) {
+                out.insert(Item::Haptic(id));
+            }
+        }
         out
     }
 
-    pub fn delete(&mut self, sel: &Selection) {
+    /// The atoms that go when a selection is deleted.
+    fn atoms_deleted_with(&self, sel: &Selection) -> BTreeSet<Id> {
         // Of a selected group only a collapsed one takes its atoms along.
         let mut atoms: BTreeSet<Id> = BTreeSet::new();
         for item in sel {
@@ -741,9 +768,27 @@ impl Struct {
                 _ => {}
             }
         }
+        atoms
+    }
+
+    /// The attachment groups that go because deleting this breaks them up.
+    pub fn groups_split(&self, sel: &Selection) -> Vec<Id> {
+        let bonds = sel.iter().filter_map(|i| if let Item::Bond(b) = i { Some(*b) } else { None });
+        let mut split = self.groups_split_by(&self.atoms_deleted_with(sel), &bonds.collect());
+        split.retain(|g| !sel.contains(&Item::AttachmentGroup(*g)));
+        split
+    }
+
+    pub fn delete(&mut self, sel: &Selection) {
+        let atoms = self.atoms_deleted_with(sel);
         let mut touched = Vec::new();
+        for g in self.groups_split(sel) {
+            self.remove_attachment_group(g);
+        }
         for item in sel {
             match item {
+                Item::AttachmentGroup(g) => self.remove_attachment_group(*g),
+                Item::Haptic(h) => drop(self.haptics.remove(*h)),
                 Item::Bond(b) => {
                     touched
                         .extend(self.bonds.remove(*b).into_iter().flat_map(|b| [b.begin, b.end]));
@@ -772,6 +817,7 @@ impl Struct {
             keep
         });
         atoms.iter().for_each(|a| drop(self.atoms.remove(*a)));
+        self.tidy_haptics();
         let monomers = &self.monomers;
         self.links.retain(|_, l| {
             l.ends.iter().all(|e| match e {
@@ -888,7 +934,18 @@ impl Struct {
 
     /// The selected part as a structure of its own.
     pub fn copy(&self, sel: &Selection) -> Struct {
-        let (mut out, map) = self.subset(&self.atoms_of(sel));
+        // A bond to a group is not copied without the atoms of that group.
+        let mut atoms = self.atoms_of(sel);
+        for item in sel {
+            if let Item::Haptic(h) = item
+                && let Some(g) = self.haptics.get(*h).and_then(Haptic::group)
+            {
+                atoms.extend(self.atoms_of(&Selection::from([Item::AttachmentGroup(g)])));
+            }
+        }
+        let (mut out, map) = self.subset(&atoms);
+        out.attachment_groups = Pool::default();
+        out.haptics = Pool::default();
         // A bond that is not selected stays behind unless both its atoms are.
         let kept: Vec<(Id, Id)> = self
             .bonds
@@ -919,6 +976,36 @@ impl Struct {
                 Item::Text(i) => copy_item(&self.texts, *i, &mut out.texts),
                 Item::Image(i) => copy_item(&self.images, *i, &mut out.images),
                 _ => {}
+            }
+        }
+        // Groups and haptic bonds come along when they are selected, with the
+        // group a selected bond ends in.
+        let bonds: Vec<&Haptic> = self
+            .haptics
+            .iter()
+            .filter(|(id, h)| {
+                sel.contains(&Item::Haptic(*id))
+                    || h.atoms().all(|a| sel.contains(&Item::Atom(a)))
+                        && h.group().iter().all(|g| sel.contains(&Item::AttachmentGroup(*g)))
+            })
+            .map(|(_, h)| h)
+            .collect();
+        let mut groups = BTreeMap::new();
+        for (id, g) in self.attachment_groups.iter() {
+            let wanted = sel.contains(&Item::AttachmentGroup(id))
+                || bonds.iter().any(|h| h.group() == Some(id));
+            let atoms: Vec<Id> = g.atoms.iter().filter_map(|a| map.get(a).copied()).collect();
+            if wanted && atoms.len() == g.atoms.len() {
+                groups.insert(id, out.attachment_groups.add(AttachmentGroup { atoms }));
+            }
+        }
+        for h in bonds {
+            let end = |e: HapticEnd| match e {
+                HapticEnd::Atom(a) => map.get(&a).copied().map(HapticEnd::Atom),
+                HapticEnd::Group(g) => groups.get(&g).copied().map(HapticEnd::Group),
+            };
+            if let [Some(a), Some(b)] = h.ends.map(end) {
+                out.haptics.add(Haptic { ends: [a, b] });
             }
         }
         self.copy_monomers(sel, &map, &mut out);

@@ -149,7 +149,8 @@ impl Ketcher {
             return;
         }
         if response.secondary_clicked() {
-            self.context = self.editor.pick(p.at, &|i| i != Item::Decoration);
+            let item = self.editor.pick(p.at, &|i| i != Item::Decoration);
+            self.context = item.map(|i| self.editor.group_at(i, p.at));
             self.context_at = p.at;
         }
         if pressed && over {
@@ -222,6 +223,7 @@ impl Ketcher {
             lights.paint(&painter, &view, &Selection::from([item]), fill, line);
         }
         canvas::paint(&painter, &view, &e.scene, &e.doc, &mut self.pictures, 1.0);
+        lights.markers(&painter, &view, &e.selection, e.hover);
         // What would be joined on letting go.
         let targets = e.merge.atoms.values().map(|to| Item::Atom(*to));
         let targets = targets.chain(e.merge.bonds.values().map(|to| Item::Bond(*to)));

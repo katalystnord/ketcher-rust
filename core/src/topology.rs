@@ -8,6 +8,7 @@ use std::f64::consts::PI;
 
 use crate::elements::element;
 use crate::geom::{Vec2, segments_cross, v2};
+use crate::haptic::is_center;
 use crate::model::{Atom, BondKind, Id, Struct};
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -241,7 +242,10 @@ impl Topology {
     /// Bond orders at an atom, and whether it has an aromatic bond.
     fn connections(&self, s: &Struct, atom: Id) -> (i32, bool) {
         let list = self.neighbors(atom);
-        let mut sum = 0;
+        // A haptic bond counts as a single one, except at the metal.
+        let haptic = s.haptics.values().filter(|h| h.atoms().any(|a| a == atom)).count();
+        let metal = s.atoms.get(atom).is_some_and(|a| is_center(&a.label));
+        let mut sum = if metal { 0 } else { haptic as i32 };
         for h in list {
             let Some(b) = s.bonds.get(self.half_bonds[*h].bond) else {
                 return (-1, false);
@@ -252,7 +256,8 @@ impl Topology {
                 BondKind::Triple => sum += 3,
                 BondKind::Dative | BondKind::Hydrogen => {}
                 BondKind::Aromatic => {
-                    return (if list.len() == 1 { -1 } else { list.len() as i32 }, true);
+                    let near = list.len() + haptic;
+                    return (if near == 1 { -1 } else { near as i32 }, true);
                 }
                 BondKind::SingleOrDouble
                 | BondKind::SingleOrAromatic

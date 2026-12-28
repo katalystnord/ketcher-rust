@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::elements::element;
 use crate::font::{self, Style};
 use crate::geom::{Rect, Vec2, v2};
+use crate::haptic::HapticEnd;
 use crate::model::*;
 use crate::topology::{Topology, ValenceMode};
 
@@ -40,6 +41,9 @@ pub enum Item {
     Monomer(Id),
     /// A bond of a monomer.
     Link(Id),
+    AttachmentGroup(Id),
+    /// A haptic bond.
+    Haptic(Id),
     /// An aromatic ring's circle, or a stereo flag.
     Decoration,
 }
@@ -967,38 +971,23 @@ impl Builder<'_> {
         }
     }
 
-    /// Bonds from an atom to a whole group of atoms, the way ferrocene's iron
-    /// is bonded to each of its rings. Ketcher calls these haptic bonds; they
-    /// are drawn here as the plain lines Ketcher draws, but not edited.
+    /// Haptic bonds are plain lines, which end in the middle of a group.
     fn haptic_bonds(&mut self) {
-        let scale = self.o.scale;
-        let middle = |ids: &[Id]| {
-            let places: Vec<Vec2> =
-                ids.iter().filter_map(|i| self.s.atoms.get(*i)).map(|a| a.pos).collect();
-            let r = Rect::of_points(places)?;
-            Some((r.min + r.max) * 0.5)
-        };
-        for c in &self.s.unknown.connections {
-            // Ketcher writes the kind as "type", and reads either name.
-            let name = |k: &str| c.value.get(k).and_then(|v| v.as_str()).map(String::from);
-            if name("type").or_else(|| name("connectionType")).as_deref() != Some("haptic") {
-                continue;
-            }
-            let [one, two] = &c.ends;
-            let (Some(p1), Some(p2)) = (middle(one), middle(two)) else { continue };
-            let (p1, p2) = (p1 * scale, p2 * scale);
-            let length = Some(p1.dist(p2));
-            if length == Some(0.0) {
+        for (id, h) in self.s.haptics.iter() {
+            let [Some(p1), Some(p2)] = h.ends.map(|e| self.s.haptic_pos(e)) else { continue };
+            let (p1, p2) = (p1 * self.o.scale, p2 * self.o.scale);
+            let length = p1.dist(p2);
+            if length == 0.0 {
                 continue;
             }
             let dir = (p2 - p1).normalized();
             // An end that is one atom starts clear of its label.
-            let end = |ids: &[Id], p: Vec2, dir: Vec2| match ids {
-                [atom] => self.shifted_end(*atom, p, dir, length),
-                _ => p,
+            let end = |e: HapticEnd, p: Vec2, dir: Vec2| match e {
+                HapticEnd::Atom(atom) => self.shifted_end(atom, p, dir, Some(length)),
+                HapticEnd::Group(_) => p,
             };
-            let (a, b) = (end(one, p1, dir), end(two, p2, -dir));
-            self.path(Item::Decoration, BOND, stroke(a, b), self.o.line(BLACK));
+            let (a, b) = (end(h.ends[0], p1, dir), end(h.ends[1], p2, -dir));
+            self.path(Item::Haptic(id), BOND, stroke(a, b), self.o.line(BLACK));
         }
     }
 

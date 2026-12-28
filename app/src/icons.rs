@@ -56,6 +56,7 @@ icons! {
     "bond-double"
     "bond-doublearomatic"
     "bond-down"
+    "bond-haptic"
     "bond-hydrogen"
     "bond-single"
     "bond-singlearomatic"
