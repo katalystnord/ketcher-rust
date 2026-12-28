@@ -397,6 +397,15 @@ struct Ends {
     hb: usize,
 }
 
+/// The most pieces one line is cut into. No real drawing comes near it, but a
+/// damaged file may put an atom so far away that they would fill the memory.
+pub const MOST_PIECES: f64 = 10_000.0;
+
+/// How many whole pieces a line of `n` of them gets.
+fn pieces(n: f64) -> f64 {
+    n.floor().clamp(0.0, MOST_PIECES)
+}
+
 fn stroke(a: Vec2, b: Vec2) -> [Seg; 2] {
     [Seg::Move(a), Seg::Line(b)]
 }
@@ -625,7 +634,7 @@ impl Builder<'_> {
         }
         if a.charge != 0 && self.o.show_charge {
             let sign = if a.charge < 0 { "\u{2013}" } else { "+" };
-            let n = a.charge.abs();
+            let n = a.charge.unsigned_abs();
             let text = if n == 1 { sign.into() } else { format!("{n}{sign}") };
             boxes.push(beside(self, &text, &mut right, 1.0, 0.5, -0.3));
         }
@@ -1020,7 +1029,7 @@ impl Builder<'_> {
                 paint = o.line(color);
                 let lw = o.line_width();
                 let length = length + 0.2;
-                let count = |gap: f64| ((length - lw) / (lw + gap)).floor().max(0.0) + 2.0;
+                let count = |gap: f64| pieces((length - lw) / (lw + gap)) + 2.0;
                 let mut gap = o.hash_spacing * lw;
                 if gap >= length / 3.0 && count(gap) < 4.0 {
                     gap = (length - lw) / 3.0;
@@ -1036,7 +1045,7 @@ impl Builder<'_> {
             (bond_type::SINGLE, stereo::EITHER) => {
                 paint = o.line(color);
                 let lw = o.line_width();
-                let n = ((length - lw) / (1.6 * lw)).floor().max(0.0) + 2.0;
+                let n = pieces((length - lw) / (1.6 * lw)) + 2.0;
                 segs.push(Seg::Move(e.a));
                 for i in 0..n as usize {
                     let side = if i % 2 == 1 { -1.0 } else { 1.0 };
@@ -1100,7 +1109,7 @@ impl Builder<'_> {
                 }
             }
             (bond_type::SINGLE_OR_DOUBLE, _) => {
-                let mut n = (length / (o.bond_space + o.line_width()).round()).floor() as usize;
+                let mut n = pieces(length / (o.bond_space + o.line_width()).round()) as usize;
                 n += usize::from(n.is_multiple_of(2));
                 let side = e.norm * (o.bond_space / 2.0);
                 for i in 0..n {
@@ -1569,10 +1578,13 @@ pub fn query_text(a: &Atom) -> String {
 
 /// Dash, gap, dot, gap: the pattern of "or aromatic" query bonds.
 fn dash_dots(a: Vec2, b: Vec2, scale: f64, out: &mut Vec<Seg>) {
+    const PATTERN: [f64; 4] = [0.125, 0.125, 0.005, 0.125];
     let (length, d) = (a.dist(b), (b - a).normalized());
+    let shortest = length / MOST_PIECES * PATTERN.len() as f64 / PATTERN.iter().sum::<f64>();
+    let scale = scale.max(shortest);
     let mut at = 0.0;
-    for (i, part) in [0.125, 0.125, 0.005, 0.125].iter().cycle().enumerate() {
-        if at >= length {
+    for (i, part) in PATTERN.iter().cycle().enumerate() {
+        if at >= length || !length.is_finite() {
             break;
         }
         let next = at + part * scale;
@@ -1658,7 +1670,7 @@ fn arrow(a: &Arrow, scale: f64) -> Vec<(Vec<Seg>, bool)> {
             parts
         }
         "dashed-open-angle" => {
-            let step = 0.0875 * scale;
+            let step = (0.0875 * scale).max(len / MOST_PIECES);
             let mut parts: Vec<_> = (0..(len / step).ceil() as usize)
                 .step_by(2)
                 .map(|i| i as f64 * step)

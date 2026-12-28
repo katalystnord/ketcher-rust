@@ -588,20 +588,21 @@ impl Struct {
                     let letter = complement(&n.letter, is_dna).filter(|_| has_sense(n));
                     if let (Some(base), Some(letter)) = (n.base, letter) {
                         let key = |of, alias: &str| library.standard(of, alias, is_dna);
-                        let parts = (key(Class::Sugar, sugar), key(Class::Base, letter));
-                        let (Some(s), Some(b)) = parts else { continue };
                         let p = pos(self, n.first, 3.0 * STEP);
-                        let s = library.add(self, &s, p).expect("it is in the library");
-                        let b = library.add(self, &b, p - v2(0.0, STEP)).expect("as well");
+                        let s = key(Class::Sugar, sugar).and_then(|k| library.add(self, &k, p));
+                        let p = p - v2(0.0, STEP);
+                        let b = key(Class::Base, letter).and_then(|k| library.add(self, &k, p));
+                        let (Some(s), Some(b)) = (s, b) else { continue };
                         self.add_link((s, "R3"), (b, "R1"), false);
                         self.add_link((base, ""), (b, ""), true);
                         new.extend([s, b]);
                         let mut start = s;
                         let leads = n.sort == Sort::Nucleotide && ids.contains(&n.last);
-                        if leads || n.sort == Sort::Whole {
-                            let key = key(Class::Phosphate, "P").expect("a phosphate");
-                            let to = pos(self, n.last, 3.0 * STEP);
-                            let p = library.add(self, &key, to).expect("a phosphate");
+                        let to = pos(self, n.last, 3.0 * STEP);
+                        let phosphate = key(Class::Phosphate, "P")
+                            .filter(|_| leads || n.sort == Sort::Whole)
+                            .and_then(|k| library.add(self, &k, to));
+                        if let Some(p) = phosphate {
                             self.add_link((p, "R2"), (s, "R1"), false);
                             new.insert(p);
                             start = p;
@@ -635,12 +636,13 @@ impl Struct {
                             continue;
                         }
                         let to = m.pos + v2(0.0, 3.0 * STEP);
-                        let copy = if kind.class == Class::Phosphate {
-                            let key = library.standard(Class::Phosphate, "P", is_dna);
-                            library.add(self, &key.expect("a phosphate"), to).expect("the same")
-                        } else {
+                        let plain = library
+                            .standard(Class::Phosphate, "P", is_dna)
+                            .filter(|_| kind.class == Class::Phosphate)
+                            .and_then(|k| library.add(self, &k, to));
+                        let copy = plain.unwrap_or_else(|| {
                             self.monomers.add(crate::monomers::Monomer { pos: to, ..m })
-                        };
+                        });
                         new.insert(copy);
                         if let Some(end) = end {
                             self.add_link((end, "R2"), (copy, "R1"), false);
@@ -789,9 +791,11 @@ impl Struct {
         }
         let mut from = a;
         if a_is_bare && b_is_nucleic {
-            let key = library.standard(Class::Phosphate, "P", false).expect("a phosphate");
             let at = self.monomers.get(a).map_or(v2(0.0, 0.0), |m| m.pos);
-            from = library.add(self, &key, at).expect("a phosphate");
+            from = library
+                .standard(Class::Phosphate, "P", false)
+                .and_then(|k| library.add(self, &k, at))
+                .ok_or("There is no such monomer in the library.")?;
             self.add_link((a, "R2"), (from, "R1"), false);
         }
         self.add_link((from, "R2"), (b, "R1"), false);

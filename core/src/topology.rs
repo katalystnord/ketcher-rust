@@ -291,9 +291,15 @@ impl Topology {
     }
 }
 
+/// The charge to count valences with. Beyond any real charge the rules say the
+/// same for all, and a damaged file may hold one that is too large to add to.
+fn charge(atom: &Atom) -> i32 {
+    atom.charge.clamp(-99, 99)
+}
+
 fn valence_without_hydrogens(atom: &Atom, conn: i32) -> i32 {
     let rad = radical_electrons(atom.radical);
-    let q = atom.charge;
+    let q = charge(atom);
     let charge_is_free = match atom.label.as_str() {
         "B" | "Al" | "Ga" | "In" => q == -1 && rad + conn <= 4,
         "N" | "P" | "Sb" | "Bi" | "As" => q == 1 || q == 2,
@@ -308,7 +314,7 @@ fn valence_without_hydrogens(atom: &Atom, conn: i32) -> i32 {
 /// `None` when the label has no valence rules.
 fn default_hydrogens(atom: &Atom, conn: i32, mode: ValenceMode) -> Option<i32> {
     let label = atom.label.as_str();
-    let q = atom.charge;
+    let q = charge(atom);
     let rad = radical_electrons(atom.radical);
     let abs = q.abs();
     let Some(el) = element(label) else {

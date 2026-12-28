@@ -1022,7 +1022,7 @@ impl Struct {
 
     /// The lowest mapping number not in use.
     pub fn next_mapping(&self) -> i32 {
-        self.atoms.values().map(|a| a.aam).max().unwrap_or(0) + 1
+        self.atoms.values().map(|a| a.aam).max().unwrap_or(0).saturating_add(1)
     }
 }
 

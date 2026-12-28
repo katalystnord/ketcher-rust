@@ -78,7 +78,8 @@ fn read_rxn(lines: &[&str]) -> Result<Struct> {
         return Err(MolError::NeedsEngine);
     }
     let counts = lines.get(4).copied().unwrap_or("");
-    let (reactants, products) = (field(counts, 0, 3) as usize, field(counts, 3, 3) as usize);
+    let count = |from: usize| field(counts, from, 3).max(0) as usize;
+    let (reactants, products) = (count(0), count(3));
     let starts: Vec<usize> = (5..lines.len()).filter(|i| lines[*i].starts_with("$MOL")).collect();
     let mut mols = Vec::new();
     for (i, start) in starts.iter().enumerate() {
@@ -405,21 +406,42 @@ fn read_ctab(lines: &[&str]) -> Result<Struct> {
         .filter(|(_, g)| g.group.kind == "GEN")
         .map(|(id, g)| (*id + 1, g.group.atoms.clone()))
         .collect();
+    let mut copies = BTreeMap::new();
     for g in groups.into_values() {
-        finish_group(&mut s, g, &parents);
+        copies.append(&mut finish_group(&mut s, g, &parents));
+    }
+    if !copies.is_empty() {
+        // Groups read before a multiple group may lie over its repeats.
+        let kept = |a: Id| copies.get(&a).copied().unwrap_or(a);
+        for g in s.sgroups.values_mut() {
+            g.atoms.retain(|a| s.atoms.contains(*a));
+            for p in &mut g.attachment_points {
+                p.atom = kept(p.atom);
+                p.leaving = p.leaving.map(kept).filter(|a| s.atoms.contains(*a));
+            }
+            g.attachment_points.retain(|p| s.atoms.contains(p.atom));
+        }
+        s.sgroups.retain(|_, g| !g.atoms.is_empty());
     }
     Ok(s)
 }
 
-fn finish_group(s: &mut Struct, raw: RawGroup, parents: &BTreeMap<i64, Vec<Id>>) {
+/// Add a group. The atoms a multiple group took away come back, each with the
+/// one it repeated.
+fn finish_group(
+    s: &mut Struct,
+    raw: RawGroup,
+    parents: &BTreeMap<i64, Vec<Id>>,
+) -> BTreeMap<Id, Id> {
     let mut g = raw.group;
+    let mut copies = BTreeMap::new();
     match g.kind.as_str() {
         "SUP" => g.name = std::mem::take(&mut g.subscript),
         "MUL" => {
             let mul = int(&g.subscript).max(1) as usize;
             g.mul = Some(mul as u32);
             g.subscript.clear();
-            collapse_multiple(s, &g.atoms, &raw.parent_atoms, mul);
+            copies = collapse_multiple(s, &g.atoms, &raw.parent_atoms, mul);
             if !raw.parent_atoms.is_empty() {
                 g.atoms = raw.parent_atoms;
             }
@@ -444,18 +466,21 @@ fn finish_group(s: &mut Struct, raw: RawGroup, parents: &BTreeMap<i64, Vec<Id>>)
     if !g.atoms.is_empty() {
         s.sgroups.add(g);
     }
+    copies
 }
 
 /// Files spell out every repeat of a multiple group; the editor keeps one.
-fn collapse_multiple(s: &mut Struct, atoms: &[Id], parents: &[Id], mul: usize) {
+fn collapse_multiple(s: &mut Struct, atoms: &[Id], parents: &[Id], mul: usize) -> BTreeMap<Id, Id> {
     if parents.is_empty() {
-        return;
+        return BTreeMap::new();
     }
     let copies: BTreeMap<Id, Id> = atoms
         .iter()
         .enumerate()
-        .filter(|(i, _)| *i >= parents.len() && *i < parents.len() * mul)
+        .filter(|(i, _)| *i >= parents.len() && *i < parents.len().saturating_mul(mul))
         .map(|(i, a)| (*a, parents[i % parents.len()]))
+        // What is repeated stays, even when a damaged file lists it twice.
+        .filter(|(a, _)| !parents.contains(a))
         .collect();
     let inner = |a: &Id| copies.contains_key(a) || parents.contains(a);
     s.bonds.retain(|_, b| {
@@ -469,6 +494,7 @@ fn collapse_multiple(s: &mut Struct, atoms: &[Id], parents: &[Id], mul: usize) {
     copies.keys().for_each(|a| {
         s.atoms.remove(*a);
     });
+    copies
 }
 
 fn mass_center(s: &Struct, atoms: &[Id]) -> Vec2 {
@@ -508,18 +534,27 @@ fn header(name: &str) -> String {
     format!("{}\n  Ketcher                 2D 1   1.00000     0.00000     0\n\n", name.trim())
 }
 
+/// The most atoms or bonds that fit the three columns of a counts line.
+const MOST: usize = 999;
+
 fn write_ctab(s: &Struct, with_logic: bool) -> Result<String> {
     let mut s = s.clone();
     let mut parents: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
     let multiples: Vec<Id> =
         s.sgroups.iter().filter(|(_, g)| g.kind == "MUL").map(|(id, _)| id).collect();
     for id in multiples {
-        let original = s.sgroups.get(id).map(|g| g.atoms.clone()).unwrap_or_default();
+        let Some(g) = s.sgroups.get(id) else { continue };
+        let original = g.atoms.clone();
+        // Looked at before the repeats are written out, as a file may ask for billions.
+        let repeats = g.mul.unwrap_or(1).saturating_sub(1) as usize;
+        if s.atoms.len().saturating_add(original.len().saturating_mul(repeats)) > MOST {
+            return Err(MolError::TooLarge);
+        }
         expand_multiple(&mut s, id);
         parents.insert(id, original);
     }
     let s = &s;
-    if s.atoms.len() > 999 || s.bonds.len() > 999 {
+    if s.atoms.len() > MOST || s.bonds.len() > MOST {
         return Err(MolError::TooLarge);
     }
     let atom: BTreeMap<Id, usize> = s.atoms.ids().zip(1..).collect();
