@@ -132,8 +132,16 @@ pub enum Dialog {
     Confirm {
         title: String,
         text: String,
-        change: ChainChange,
+        change: Agreed,
     },
+}
+
+/// What is done once someone has agreed to it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Agreed {
+    Chains(ChainChange),
+    /// Take a preset out of the library, by its key.
+    DeletePreset(String),
 }
 
 impl Dialog {
@@ -274,7 +282,10 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
                 Answer::Stay
             });
             if answer == Answer::Apply {
-                app.change_chains(change);
+                match change {
+                    Agreed::Chains(change) => app.change_chains(change),
+                    Agreed::DeletePreset(key) => app.delete_preset(key),
+                }
             }
             answer == Answer::Stay
         }

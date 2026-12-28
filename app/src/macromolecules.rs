@@ -6,13 +6,13 @@ use std::rc::Rc;
 use egui::{Color32, Rect, Sense, Stroke, Ui, vec2};
 use ketcher_core::create::Draft;
 use ketcher_core::editor::Tool;
-use ketcher_core::monomers::{Class, Entry, Kind, Library};
+use ketcher_core::monomers::{Class, Entry, Kind, Library, Preset};
 use ketcher_core::scene::monomer_colors;
 
 use crate::app::{Ketcher, chevron};
 use crate::canvas;
 use crate::create::CreateForm;
-use crate::dialogs::Dialog;
+use crate::dialogs::{Agreed, Dialog};
 use crate::theme;
 
 pub const WIDTH: f32 = 262.0;
@@ -45,6 +45,34 @@ pub struct Rna {
     pub name: String,
     /// The name was typed, so it is left alone.
     renamed: bool,
+    /// Whether the phosphate is to go to the left, once someone has said.
+    side: Option<bool>,
+    /// Key of the preset being changed, if it is not a new one.
+    replaces: Option<String>,
+}
+
+impl Rna {
+    fn of(p: Preset, replaces: Option<String>) -> Rna {
+        let side = p.parts[2].is_some().then_some(p.is_left);
+        Rna { editing: true, parts: p.parts, name: p.name, side, replaces, ..Rna::default() }
+    }
+
+    /// Where the phosphate goes, if that is settled.
+    fn is_left(&self, library: &Library) -> Option<bool> {
+        match library.phosphate_sides(&self.parts) {
+            _ if self.parts[2].is_none() => Some(false),
+            [true, true] => self.side,
+            [true, false] => Some(true),
+            [false, true] => Some(false),
+            [false, false] => None,
+        }
+    }
+
+    fn is_ready(&self, library: &Library) -> bool {
+        let [sugar, base, phosphate] = self.parts.each_ref().map(Option::is_some);
+        let is_named = !self.name.trim().is_empty();
+        sugar && (base || phosphate) && is_named && self.is_left(library).is_some()
+    }
 }
 
 const SLOTS: [(&str, &str, Class); 3] = [
@@ -114,8 +142,11 @@ enum Use {
     Take,
     Append,
     Favor,
-    /// Open one of the user's own monomers to change it.
+    /// Open one of the user's own to change it.
     Edit,
+    /// Open a copy of a preset to change it.
+    Duplicate,
+    Delete,
 }
 
 /// What the RNA builder's buttons did.
@@ -242,21 +273,7 @@ impl Ketcher {
                     self.panel.section = 1;
                 }
                 Some(Build::Cancel) => self.panel.rna = Rna::default(),
-                Some(Build::Save) => {
-                    let parts = self.panel.rna.parts.clone();
-                    let keys = parts.each_ref().map(|p| p.as_deref());
-                    let name = self.panel.rna.name.trim().to_string();
-                    if name.is_empty() {
-                        self.say_rna("Give the preset a name.");
-                    } else if self.library.has_preset(&name) {
-                        self.say_rna("A preset of that name is in the library already.");
-                    } else {
-                        self.library.add_preset(&name, keys);
-                        self.worker.set_monomers(self.library.text());
-                        self.panel.rna = Rna::default();
-                        self.panel.section = 0;
-                    }
-                }
+                Some(Build::Save) => self.save_preset(),
                 None => {}
             }
             egui::Frame::new().fill(BACK).inner_margin(8.0).show(ui, |ui| {
@@ -282,6 +299,26 @@ impl Ketcher {
             }
         }
         match how {
+            Use::Edit | Use::Duplicate if entry.is_preset => {
+                let Some(mut preset) = self.library.preset(&key) else { return };
+                let is_copy = matches!(how, Use::Duplicate);
+                while is_copy && self.library.has_preset(&preset.name) {
+                    preset.name += "_Copy";
+                }
+                self.panel.rna = Rna::of(preset, (!is_copy).then_some(key));
+                self.panel.tab = 2;
+                self.panel.section = 1;
+            }
+            Use::Delete => {
+                let text = format!(
+                    "You are about to delete \"{}\" RNA preset. This operation cannot be undone.",
+                    entry.alias
+                );
+                let change = Agreed::DeletePreset(key);
+                self.dialog =
+                    Some(Dialog::Confirm { title: "Delete RNA Preset".into(), text, change });
+            }
+            Use::Duplicate => {}
             Use::Edit => {
                 let Some(template) = self.library.template(&key).cloned() else { return };
                 let Some((draft, about)) = Draft::of_template(&key, &template) else {
@@ -319,6 +356,47 @@ impl Ketcher {
                 }
             }
         }
+    }
+
+    fn save_preset(&mut self) {
+        let rna = &self.panel.rna;
+        let Some(is_left) = rna.is_left(&self.library) else { return };
+        let preset = Preset { name: rna.name.trim().into(), parts: rna.parts.clone(), is_left };
+        let (name, old) = (&preset.name, rna.replaces.clone());
+        let is_plain = |c: char| c.is_ascii_alphanumeric() || "-_*".contains(c);
+        if rna.renamed && !name.chars().all(is_plain) {
+            return self.say_rna(
+                "The preset code must consist only of uppercase and lowercase letters, numbers, \
+                 hyphens (-), underscores (_), and asterisks (*).",
+            );
+        }
+        let same =
+            old.as_ref().and_then(|k| self.library.preset(k)).is_some_and(|p| p.name == *name);
+        if !same && self.library.has_preset(name) {
+            let text =
+                format!("Preset with name \"{name}\" already exists. Please choose another name.");
+            return self.say_rna(&text);
+        }
+        if let Some(old) = &old {
+            self.library.forget_own(old);
+        }
+        let key = self.library.add_preset(&preset);
+        if old.is_some_and(|old| self.panel.favorites.remove(&old)) {
+            self.panel.favorites.insert(key);
+        }
+        self.library_changed();
+    }
+
+    pub(crate) fn delete_preset(&mut self, key: &str) {
+        self.library.forget_own(key);
+        self.panel.favorites.remove(key);
+        self.library_changed();
+    }
+
+    fn library_changed(&mut self) {
+        self.worker.set_monomers(self.library.text());
+        self.panel.rna = Rna::default();
+        self.panel.section = 0;
     }
 
     fn say_rna(&mut self, text: &str) {
@@ -396,12 +474,30 @@ impl Panel {
                     self.section = at + 1;
                 }
             }
+            if self.rna.parts[2].is_some() {
+                let sides = library.phosphate_sides(&self.rna.parts);
+                let now = self.rna.is_left(library);
+                let names = ["Phosphate on the left", "Phosphate on the right"];
+                let needs = [
+                    "Sugar must have R1, and phosphate must have R2.",
+                    "Sugar must have R2, and phosphate must have R1.",
+                ];
+                for (i, is_left) in [true, false].into_iter().enumerate() {
+                    let r = ui.add_enabled_ui(sides[i], |ui| {
+                        theme::radio(ui, now == Some(is_left), names[i])
+                    });
+                    if r.inner.on_disabled_hover_text(needs[i]).clicked() {
+                        self.rna.side = Some(is_left);
+                    }
+                }
+            }
             ui.horizontal(|ui| {
                 if theme::button(ui, "Cancel", false, true).clicked() {
                     done = Some(Build::Cancel);
                 }
-                let ready = self.rna.parts[0].is_some() && self.rna.parts[1].is_some();
-                if theme::button(ui, "Add to presets", true, ready).clicked() && ready {
+                let ready = self.rna.is_ready(library);
+                let name = if self.rna.replaces.is_some() { "Save" } else { "Add to presets" };
+                if theme::button(ui, name, true, ready).clicked() && ready {
                     done = Some(Build::Save);
                 }
             });
@@ -536,17 +632,28 @@ impl Panel {
         if s.clicked() {
             return Some(Use::Favor);
         }
-        let mut edit = false;
-        if own && !e.is_preset {
+        let mut asked = None;
+        if e.is_preset {
+            r.clone().context_menu(|ui| {
+                if ui.button("Duplicate and Edit...").clicked() {
+                    asked = Some(Use::Duplicate);
+                }
+                if ui.add_enabled(own, egui::Button::new("Edit...")).clicked() {
+                    asked = Some(Use::Edit);
+                }
+                if ui.add_enabled(own, egui::Button::new("Delete Preset")).clicked() {
+                    asked = Some(Use::Delete);
+                }
+            });
+        } else if own {
             r.clone().context_menu(|ui| {
                 if ui.button("Edit Monomer...").clicked() {
-                    edit = true;
-                    ui.close();
+                    asked = Some(Use::Edit);
                 }
             });
         }
-        if edit {
-            return Some(Use::Edit);
+        if asked.is_some() {
+            return asked;
         }
         let tip = format!("{}\nDouble-click to add it to the end of the chain", e.kind.name);
         let r = r.on_hover_text(tip);

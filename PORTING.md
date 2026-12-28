@@ -39,6 +39,7 @@ Compared with Ketcher 3.23.0-rc.1.
 | Macromolecules: other attachment points for a bond that is there | missing |
 | Sequence layout: Establish and Remove Hydrogen Bonds | done, from the canvas menu |
 | Sequence layout: Modify in RNA Builder, editing both strands in sync | missing |
-| RNA presets: edit, duplicate and delete from the library's menu | missing |
+| RNA presets: edit, duplicate and delete from the library's menu | done, with the phosphate on either side |
+| RNA presets: the filter by where the phosphate is | missing |
 | Editing one monomer, or all of its kind, on the canvas | missing |
 | Languages other than English | missing |

@@ -11,7 +11,7 @@ use ketcher_core::scene::Item;
 use ketcher_indigo::Action;
 
 use crate::app::Ketcher;
-use crate::dialogs::Dialog;
+use crate::dialogs::{Agreed, Dialog};
 use crate::worker::{Output, Purpose};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -78,6 +78,7 @@ impl Ketcher {
         match ask {
             Some((title, text)) => {
                 let (title, text) = (title.into(), text.into());
+                let change = Agreed::Chains(change);
                 self.dialog = Some(Dialog::Confirm { title, text, change });
             }
             None => self.change_chains(&change),

@@ -951,3 +951,48 @@ fn a_structure_is_picked_from_a_powerpoint_file() {
     h.state_mut().open_slides("talk.pptx", b"not a zip file");
     assert!(matches!(h.state().dialog, Some(Dialog::Message { .. })));
 }
+
+#[test]
+fn presets_are_copied_changed_and_deleted() {
+    let mut h = window();
+    let ctx = h.ctx.clone();
+    h.state_mut().set_macro(&ctx, true);
+    h.state_mut().panel.tab = 2;
+    h.run_steps(3);
+    let menu = |h: &mut Window, card: &str, entry: &str| {
+        let at = h.get_by_label(card).rect().center();
+        right_click(h, at);
+        press_button(h, entry);
+    };
+    menu(&mut h, "A", "Duplicate and Edit...");
+    assert_eq!(h.state().panel.rna.name, "A_Copy");
+    press_button(&mut h, "Phosphate on the left");
+    press_button(&mut h, "Add to presets");
+    assert!(h.state().library.has_preset("A_Copy"));
+
+    // The phosphate leads to the sugar now.
+    press_button(&mut h, "A_Copy");
+    click(&mut h, middle());
+    let doc = &h.state().editor.doc;
+    let at: Vec<f64> = doc.monomers.values().map(|m| m.pos.x).collect();
+    assert!(at.len() == 3 && at[2] < at[0], "{at:?}");
+
+    // Indigo reads the library with the new preset in it.
+    h.state_mut().read(b"PEPTIDE1{A.C}$$$$V2.0", Purpose::Open);
+    wait(&mut h);
+    assert!(h.state().dialog.is_none());
+    assert_eq!(h.state().editor.doc.monomers.len(), 2);
+
+    // Changed, it takes the place of what it was.
+    menu(&mut h, "A_Copy", "Edit...");
+    press_button(&mut h, "Phosphate on the right");
+    press_button(&mut h, "Save");
+    let library = &h.state().library;
+    let key = "monomerGroupTemplate-A_Copy";
+    assert!(!library.preset(key).unwrap().is_left);
+
+    menu(&mut h, "A_Copy", "Delete Preset");
+    press_button(&mut h, "Yes");
+    assert!(!h.state().library.has_preset("A_Copy"));
+    assert!(h.state().library.has_preset("A"));
+}

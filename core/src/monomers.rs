@@ -611,6 +611,16 @@ pub struct Entry {
     pub is_preset: bool,
 }
 
+/// A sugar with a base, a phosphate or both, under a name.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Preset {
+    pub name: String,
+    /// Keys of the sugar, the base and the phosphate.
+    pub parts: [Option<String>; 3],
+    /// The phosphate comes before the sugar, not after it.
+    pub is_left: bool,
+}
+
 #[derive(Clone)]
 pub struct Library {
     all: Map<String, Value>,
@@ -681,22 +691,69 @@ impl Library {
         entries
     }
 
-    /// Make a preset of a sugar, a base and a phosphate, any of which may be
-    /// left out, and put it in the library. Returns its name.
-    pub fn add_preset(&mut self, name: &str, parts: [Option<&str>; 3]) -> String {
-        let refs: Vec<Value> = parts.iter().flatten().map(|k| json!({"$ref": k})).collect();
-        let key = format!("monomerGroupTemplate-{name}");
+    /// Put a preset in the library. Returns its key.
+    pub fn add_preset(&mut self, p: &Preset) -> String {
+        let refs: Vec<Value> = p.parts.iter().flatten().map(|k| json!({"$ref": k})).collect();
+        let key = format!("monomerGroupTemplate-{}", p.name);
+        let bond = |a: &str, p: &str, b: &str, q: &str| {
+            json!({
+                "connectionType": "single",
+                "endpoint1": {"templateId": a, "attachmentPointId": p},
+                "endpoint2": {"templateId": b, "attachmentPointId": q},
+            })
+        };
+        let mut bonds = Vec::new();
+        let [sugar, base, phosphate] = p.parts.each_ref().map(Option::as_deref);
+        if let (Some(base), Some(sugar)) = (base, sugar) {
+            bonds.push(bond(base, "R1", sugar, "R3"));
+        }
+        if let (Some(sugar), Some(phosphate)) = (sugar, phosphate) {
+            let (from, to) = if p.is_left { ("R1", "R2") } else { ("R2", "R1") };
+            bonds.push(bond(sugar, from, phosphate, to));
+        }
         let value = json!({
             "type": "monomerGroupTemplate",
-            "id": name,
-            "name": name,
+            "id": p.name,
+            "name": p.name,
             "class": "RNA",
             "templates": refs,
+            "connections": bonds,
         });
-        self.all.remove(&key);
-        self.own.retain(|k| k != &key);
+        self.forget_own(&key);
         self.add_own(&key, value);
-        name.to_string()
+        key
+    }
+
+    /// The parts of a preset, by its key.
+    pub fn preset(&self, key: &str) -> Option<Preset> {
+        let v = self.all.get(key).filter(|v| v["type"] == "monomerGroupTemplate")?;
+        let refs = v["templates"].as_array()?.iter().map(|r| text(r, "$ref"));
+        let find = |c: Class| {
+            let is = |r: &&str| self.all.get(*r).is_some_and(|t| class_of(t) == c);
+            refs.clone().find(is).map(String::from)
+        };
+        let parts = [Class::Sugar, Class::Base, Class::Phosphate].map(find);
+        let is_left = v["connections"].as_array().into_iter().flatten().any(|c| {
+            let ends = [&c["endpoint1"], &c["endpoint2"]];
+            let at = |part: &Option<String>, point: &str| {
+                ends.iter().any(|e| {
+                    Some(text(e, "templateId")) == part.as_deref()
+                        && text(e, "attachmentPointId") == point
+                })
+            };
+            at(&parts[0], "R1") && at(&parts[2], "R2")
+        });
+        Some(Preset { name: text(v, "name").into(), parts, is_left })
+    }
+
+    /// Whether the phosphate can go to the left and to the right of the sugar.
+    pub fn phosphate_sides(&self, parts: &[Option<String>; 3]) -> [bool; 2] {
+        let has = |part: &Option<String>, point: &str| {
+            let Some(v) = part.as_ref().and_then(|k| self.all.get(k)) else { return true };
+            points(v).iter().any(|p| p == point)
+        };
+        let [sugar, _, phosphate] = parts;
+        [has(sugar, "R1") && has(phosphate, "R2"), has(sugar, "R2") && has(phosphate, "R1")]
     }
 
     /// What a preset of these parts is called: `sugar(base)phosphate`.
@@ -708,7 +765,7 @@ impl Library {
         let [sugar, base, phosphate] = parts.each_ref().map(alias);
         let (sugar, base, phosphate) =
             (sugar.unwrap_or_default(), base.unwrap_or_default(), phosphate.unwrap_or_default());
-        let middle = if base.is_empty() {
+        let middle = if base.is_empty() && (sugar.is_empty() || phosphate.is_empty()) {
             String::new()
         } else if !sugar.is_empty() || !phosphate.is_empty() {
             format!("({base})")
@@ -825,22 +882,25 @@ impl Library {
     /// its base below and its phosphate to the right.
     pub fn piece(&self, entry: &Entry) -> Struct {
         let mut s = Struct::default();
-        let Some(v) = self.all.get(&entry.key) else { return s };
         if !entry.is_preset {
             self.add(&mut s, &entry.key, v2(0.0, 0.0));
             return s;
         }
-        let refs = v["templates"].as_array().into_iter().flatten().map(|r| text(r, "$ref"));
-        let find =
-            |c: Class| refs.clone().find(|r| self.all.get(*r).is_some_and(|t| class_of(t) == c));
-        let Some(sugar) = find(Class::Sugar).and_then(|k| self.add(&mut s, k, v2(0.0, 0.0))) else {
+        let Some(Preset { parts: [sugar, base, phosphate], is_left, .. }) = self.preset(&entry.key)
+        else {
             return s;
         };
-        if let Some(base) = find(Class::Base).and_then(|k| self.add(&mut s, k, v2(0.0, STEP))) {
+        let mut add = |k: Option<String>, x, y| k.and_then(|k| self.add(&mut s, &k, v2(x, y)));
+        let Some(sugar) = add(sugar, 0.0, 0.0) else { return s };
+        let base = add(base, 0.0, STEP);
+        let phosphate = add(phosphate, if is_left { -STEP } else { STEP }, 0.0);
+        if let Some(base) = base {
             s.add_link((sugar, "R3"), (base, "R1"), false);
         }
-        if let Some(p) = find(Class::Phosphate).and_then(|k| self.add(&mut s, k, v2(STEP, 0.0))) {
-            s.add_link((sugar, "R2"), (p, "R1"), false);
+        match phosphate {
+            Some(p) if is_left => drop(s.add_link((p, "R2"), (sugar, "R1"), false)),
+            Some(p) => drop(s.add_link((sugar, "R2"), (p, "R1"), false)),
+            None => {}
         }
         s
     }
