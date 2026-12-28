@@ -747,7 +747,10 @@ fn a_structure_of_your_own_is_kept_as_a_template() {
     let was = h.state_mut().libraries.get(0).len();
 
     let mol = h.state().editor.doc.clone();
-    h.state_mut().libraries.keep("My ethanol", &mol).unwrap();
+    // Placed by its last atom, joined along its last bond.
+    let atom = mol.atoms.ids().last();
+    let bond = mol.bonds.ids().last();
+    h.state_mut().libraries.keep("My ethanol", &mol, atom, bond).unwrap();
     let kept = h.state().libraries.own().to_string();
     assert!(kept.contains("My ethanol"), "{kept}");
 
@@ -758,6 +761,11 @@ fn a_structure_of_your_own_is_kept_as_a_template() {
     assert_eq!(mine.name, "My ethanol");
     assert_eq!(mine.group, "User Templates");
     assert_eq!(mine.mol.atoms.len(), 3);
+    // The atom and bond it is placed by came back with it: the last of each.
+    let last_atom = mine.mol.atoms.ids().last();
+    let last_bond = mine.mol.bonds.ids().last();
+    assert_eq!(mine.atom, last_atom);
+    assert_eq!(mine.bond, last_bond);
 
     // And it comes back from the file it is kept in.
     let mut again = ketcher::dialogs::Libraries::default();

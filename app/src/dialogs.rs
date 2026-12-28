@@ -106,6 +106,9 @@ pub enum Dialog {
     About,
     SaveTemplate {
         name: String,
+        /// The atom a new copy is placed by, and the bond it is joined along.
+        atom: Option<Id>,
+        bond: Option<Id>,
         trouble: Option<String>,
     },
     Message {
@@ -898,13 +901,18 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
             });
             answer == Answer::Stay
         }
-        Dialog::SaveTemplate { name, trouble } => {
+        Dialog::SaveTemplate { name, atom, bond, trouble } => {
             let ready = !name.trim().is_empty();
             let buttons = &["Save", "Cancel"];
+            let mol = app.editor.doc.clone();
+            let options = Options { stereo_flags: false, ..Options::default() };
+            let scene = Scene::new(&mol, &options);
             let answer = window(ctx, "Save to Templates", 420.0, buttons, ready, |ui| {
                 grid(ui, "save-template", |ui| {
                     field(ui, "Template name", name, ready);
                 });
+                ui.label("Click an atom to place new copies by, and a bond to join them along.");
+                attachment_picture(ui, app, &mol, &scene, &options, atom, bond);
                 if let Some(e) = &trouble {
                     ui.colored_label(theme::ERROR, e.as_str());
                 }
@@ -914,8 +922,7 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
             if answer != Answer::Apply {
                 answer == Answer::Stay
             } else {
-                let mol = app.editor.doc.clone();
-                match app.libraries.keep(name, &mol) {
+                match app.libraries.keep(name, &mol, *atom, *bond) {
                     Ok(()) => {
                         let text = format!("\"{}\" is in the structure library now.", name.trim());
                         app.say("Save to Templates", text);
@@ -1692,13 +1699,30 @@ impl Libraries {
         self.forget();
     }
 
-    /// Keep one more, under a name of the user's choosing.
-    pub fn keep(&mut self, name: &str, mol: &Struct) -> Result<(), String> {
+    /// Keep one more, under a name of the user's choosing, placed by an atom
+    /// and joined along a bond if the user picked them.
+    pub fn keep(
+        &mut self,
+        name: &str,
+        mol: &Struct,
+        atom: Option<Id>,
+        bond: Option<Id>,
+    ) -> Result<(), String> {
         let mut text = mol::write(mol).map_err(|e| e.to_string())?;
         // The first line of a molfile is its name.
         let rest = text.find('\n').map(|i| text.split_off(i)).unwrap_or_default();
         text = name.trim().to_string() + &rest;
-        let record = mol::SdfRecord { molfile: text, props: Vec::new() };
+        // A molfile numbers its atoms and bonds in the order they are written.
+        let place =
+            |want: Id, ids: Vec<Id>| ids.iter().position(|id| *id == want).map(|i| i.to_string());
+        let mut props = Vec::new();
+        if let Some(i) = atom.and_then(|a| place(a, mol.atoms.ids().collect())) {
+            props.push(("atomid".to_string(), i));
+        }
+        if let Some(i) = bond.and_then(|b| place(b, mol.bonds.ids().collect())) {
+            props.push(("bondid".to_string(), i));
+        }
+        let record = mol::SdfRecord { molfile: text, props };
         self.own += &mol::write_sdf(&[record]);
         self.forget();
         Ok(())
@@ -1816,6 +1840,54 @@ fn library_group(ui: &mut Ui, name: &str, count: usize, search: bool) -> bool {
     let font = egui::FontId::proportional(14.0);
     p.text(at + vec2(56.0, 0.0), egui::Align2::LEFT_CENTER, text, font, theme::TEXT);
     open
+}
+
+/// The structure, with the atom new copies are placed by and the bond they
+/// are joined along; either can be clicked.
+fn attachment_picture(
+    ui: &mut Ui,
+    app: &mut Ketcher,
+    mol: &Struct,
+    scene: &Scene,
+    o: &Options,
+    atom: &mut Option<Id>,
+    bond: &mut Option<Id>,
+) {
+    let (rect, r) = ui.allocate_exact_size(vec2(388.0, 220.0), egui::Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let stroke = egui::Stroke::new(1.0, theme::LINE);
+    ui.painter().rect(rect, 4.0, Color32::WHITE, stroke, egui::StrokeKind::Inside);
+    let bounds = scene.bounds().unwrap_or(Rect::centered(v2(0.0, 0.0), 1.0, 1.0));
+    let view = View::fit(bounds, rect.shrink(12.0), 1.0);
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let at = |p: Vec2| view.pos(p * o.scale);
+    // What has been chosen, under the structure's own lines.
+    let chosen = theme::PRIMARY.gamma_multiply(0.45);
+    if let Some(b) = bond.and_then(|b| mol.bonds.get(b)) {
+        let (p1, p2) = (at(mol.pos(b.begin)), at(mol.pos(b.end)));
+        painter.line_segment([p1, p2], egui::Stroke::new(7.0, chosen));
+    }
+    if let Some(a) = atom.filter(|a| mol.atoms.contains(*a)) {
+        painter.circle_filled(at(mol.pos(a)), 8.0, chosen);
+    }
+    canvas::paint(&painter, &view, scene, mol, &mut app.pictures, 1.0);
+    // Clicking picks whichever is nearer, an atom or a bond.
+    let Some(p) = r.interact_pointer_pos().filter(|_| r.clicked()) else { return };
+    let p = view.back(p) * (1.0 / o.scale);
+    let near_atom = mol.atoms.iter().map(|(id, a)| (a.pos.dist(p), id));
+    let near_atom = near_atom.min_by(|a, b| a.0.total_cmp(&b.0)).filter(|(d, _)| *d < 0.6);
+    let near_bond = mol.bonds.iter().map(|(id, b)| {
+        (ketcher_core::geom::dist_to_segment(p, mol.pos(b.begin), mol.pos(b.end)), id)
+    });
+    let near_bond = near_bond.min_by(|a, b| a.0.total_cmp(&b.0)).filter(|(d, _)| *d < 0.3);
+    match (near_atom, near_bond) {
+        (Some((da, a)), Some((db, _))) if da <= db => *atom = Some(a),
+        (_, Some((_, b))) => *bond = Some(b),
+        (Some((_, a)), None) => *atom = Some(a),
+        (None, None) => {}
+    }
 }
 
 fn template_cell(ui: &mut Ui, app: &mut Ketcher, tab: usize, i: usize) -> bool {
@@ -2078,7 +2150,8 @@ fn save(app: &mut Ketcher, ctx: &Context, form: &mut SaveForm) -> bool {
     });
     if to_templates {
         let name = form.name.clone();
-        app.dialog = Some(Dialog::SaveTemplate { name, trouble: None });
+        let one = Dialog::SaveTemplate { name, atom: None, bond: None, trouble: None };
+        app.dialog = Some(one);
         return false;
     }
     let (copy, write) = (answer == Answer::Other, answer == Answer::Apply);

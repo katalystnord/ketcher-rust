@@ -18,6 +18,7 @@ fn main() {
         "template-lib",
         "settings",
         "save",
+        "save-template",
         "analyse",
         "check",
         "atom",
@@ -247,6 +248,19 @@ fn main() {
                 h.get_by_label("Snake layout").click();
             }
             "leaving" => h.state_mut().leaving = true,
+            "save-template" => {
+                let name = "Benzoic acid".to_string();
+                let mol = h.state().editor.doc.clone();
+                let atom = mol.atoms.ids().next();
+                let bond = mol.bonds.ids().nth(4);
+                h.state_mut().dialog = Some(ketcher::dialogs::Dialog::SaveTemplate {
+                    name,
+                    atom,
+                    bond,
+                    trouble: None,
+                });
+                h.run_steps(3);
+            }
             "template-lib" => {
                 h.state_mut().run(&ctx, view);
                 h.run_steps(3);
