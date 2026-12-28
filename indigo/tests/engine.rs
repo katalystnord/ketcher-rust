@@ -117,3 +117,32 @@ fn macromolecule_properties() {
     println!("{json}");
     assert!(json.contains("mass"), "{json}");
 }
+
+#[test]
+fn monomers_expand_to_atoms() {
+    let Some(mut e) = engine() else { return };
+    let library = std::fs::read_to_string("../core/data/monomers.ket").unwrap();
+    e.set_monomers(&library);
+    let ket = e.open("PEPTIDE1{A.C}$$$$V2.0", Input::Helm, false, &[]).unwrap();
+    let out = e.transform(&ket, &Action::ExpandMonomers, &[]).unwrap();
+    let before = ket::read(&ket).unwrap();
+    let after = ket::read(&out).unwrap();
+    println!("monomers {} -> {}", before.monomers.len(), after.monomers.len());
+    println!("atoms {} -> {}", before.atoms.len(), after.atoms.len());
+    println!(
+        "sgroups {:?}",
+        after
+            .sgroups
+            .values()
+            .map(|g| (g.kind.clone(), g.name.clone(), g.expanded, g.atoms.len()))
+            .collect::<Vec<_>>()
+    );
+    println!("--- ket out ---\n{}", &out[..out.len().min(900)]);
+    let mol = e.convert(&out, Input::Auto, ketcher_indigo::Format::MolV3000, &[]).unwrap();
+    println!("--- molfile head ---\n{}", mol.lines().take(12).collect::<Vec<_>>().join("\n"));
+    let direct = e.convert(&ket, Input::Auto, ketcher_indigo::Format::MolV3000, &[]).unwrap();
+    println!(
+        "--- without expanding ---\n{}",
+        direct.lines().take(12).collect::<Vec<_>>().join("\n")
+    );
+}

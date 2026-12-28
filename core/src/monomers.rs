@@ -126,23 +126,28 @@ fn class(template: &Value) -> Class {
 }
 
 fn points(template: &Value) -> Vec<String> {
-    let mut side = 2;
-    let list = template["attachmentPoints"].as_array().into_iter().flatten().enumerate();
-    let mut out: Vec<String> = list
-        .map(|(i, p)| match (p["label"].as_str(), text(p, "type")) {
-            (Some(label), _) => label.into(),
-            (_, "left") => "R1".into(),
-            (_, "right") => "R2".into(),
-            (_, "side") => {
-                side += 1;
-                format!("R{side}")
-            }
-            _ => format!("R{}", i + 1),
-        })
-        .collect();
+    let mut out = point_names(template);
     out.sort_by_key(|p| (p.len(), p.clone()));
     out.dedup();
     out
+}
+
+/// What each attachment point of a template is called, in the order they are
+/// written there.
+pub fn point_names(template: &Value) -> Vec<String> {
+    let mut side = 2;
+    let list = template["attachmentPoints"].as_array().into_iter().flatten().enumerate();
+    list.map(|(i, p)| match (p["label"].as_str(), text(p, "type")) {
+        (Some(label), _) => label.into(),
+        (_, "left") => "R1".into(),
+        (_, "right") => "R2".into(),
+        (_, "side") => {
+            side += 1;
+            format!("R{side}")
+        }
+        _ => format!("R{}", i + 1),
+    })
+    .collect()
 }
 
 /// Ids of the templates a mixture or a choice is made of, sorted.

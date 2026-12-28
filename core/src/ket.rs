@@ -211,7 +211,7 @@ fn point_pair(v: Option<&Value>) -> Option<[Vec2; 2]> {
 }
 
 /// The molecule and, for each entry of `atoms`, the id it got.
-fn read_molecule(v: &Value, rgroup: Option<u32>) -> Option<(Struct, Vec<Option<Id>>)> {
+pub(crate) fn read_molecule(v: &Value, rgroup: Option<u32>) -> Option<(Struct, Vec<Option<Id>>)> {
     let mut s = Struct::default();
     let mut ids = Vec::new();
     let list = |key: &str| v.get(key).and_then(Value::as_array).into_iter().flatten();

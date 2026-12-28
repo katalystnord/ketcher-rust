@@ -1,0 +1,73 @@
+//! Monomers shown as the atoms they are made of.
+
+use ketcher_core::model::Struct;
+use ketcher_core::monomers::{Class, Library};
+
+fn piece(alias: &str, class: Class) -> Struct {
+    let l = Library::get();
+    let find = |e: &&ketcher_core::monomers::Entry| {
+        e.alias == alias && e.kind.class == class && !e.is_preset && e.kind.choices == 0
+    };
+    l.piece(l.entries.iter().find(find).unwrap())
+}
+
+fn peptide(letters: &str) -> Struct {
+    let mut s = Struct::default();
+    for c in letters.chars() {
+        s.append(&piece(&c.to_string(), Class::Peptide), None);
+    }
+    s
+}
+
+#[test]
+fn a_monomer_is_made_of_the_atoms_of_its_template() {
+    let s = peptide("A");
+    let id = s.monomers.ids().next().unwrap();
+    assert!(!s.is_expanded(id));
+    let drawn = s.monomer_atoms(id).expect("alanine has atoms");
+    // Alanine: N, C, H, C, O, O, C, and nothing has been taken away.
+    assert_eq!(drawn.atoms.atoms.len(), 7);
+    assert_eq!(drawn.atoms.bonds.len(), 6);
+    let names: Vec<&str> = drawn.points.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["R1", "R2"]);
+    assert!(drawn.points.iter().all(|p| !p.leaving.is_empty()));
+}
+
+#[test]
+fn a_bond_takes_the_leaving_groups_away() {
+    let s = peptide("AA");
+    let ids: Vec<_> = s.monomers.ids().collect();
+    let first = s.monomer_atoms(ids[0]).unwrap();
+    let second = s.monomer_atoms(ids[1]).unwrap();
+    // The bond between them uses R2 of the first and R1 of the second, so the
+    // leaving group of each goes: alanine loses an OH, and the next one an H.
+    assert_eq!(s.points_in_use(ids[0]), ["R2"]);
+    assert_eq!(s.points_in_use(ids[1]), ["R1"]);
+    assert_eq!(first.atoms.atoms.len(), 6);
+    assert_eq!(second.atoms.atoms.len(), 6);
+    // Each sits where its monomer is.
+    let near = |s: &Struct, drawn: &ketcher_core::expand::Drawn, id| {
+        let at = s.monomers.get(id).unwrap().pos;
+        drawn.atoms.atoms.values().all(|a| (a.pos - at).len() < 3.0)
+    };
+    assert!(near(&s, &first, ids[0]) && near(&s, &second, ids[1]));
+}
+
+#[test]
+fn the_flag_says_which_monomers_are_drawn_out() {
+    let mut s = peptide("AC");
+    let ids: Vec<_> = s.monomers.ids().collect();
+    assert!(s.expanded_monomers().is_empty());
+    s.set_monomer_expanded(ids[1], true);
+    assert!(s.is_expanded(ids[1]) && !s.is_expanded(ids[0]));
+    let shown = s.expanded_monomers();
+    assert_eq!(shown.len(), 1);
+    assert!(shown.contains_key(&ids[1]));
+    // It survives being written to a file and read back.
+    let text = ketcher_core::ket::write(&s);
+    let back = ketcher_core::ket::read(&text).unwrap();
+    let ids: Vec<_> = back.monomers.ids().collect();
+    assert!(back.is_expanded(ids[1]) && !back.is_expanded(ids[0]));
+    s.set_monomer_expanded(ids[1], false);
+    assert!(s.expanded_monomers().is_empty());
+}

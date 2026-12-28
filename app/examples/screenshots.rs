@@ -42,6 +42,7 @@ fn main() {
         "macro-properties",
         "macro-properties-rna",
         "macro-side",
+        "micro-monomers",
         "create",
     ];
     // Only some of them, if asked.
@@ -167,6 +168,12 @@ fn main() {
                         form.draft.toggle(id);
                     }
                 }
+            }
+            "micro-monomers" => {
+                h.state_mut().run(&ctx, "clear");
+                let text = b"PEPTIDE1{A.C.D}$$$$V2.0";
+                h.state_mut().read(text, ketcher::worker::Purpose::Open);
+                settle(&mut h);
             }
             "macro-side" => {
                 h.state_mut().run(&ctx, "clear");

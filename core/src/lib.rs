@@ -5,6 +5,7 @@ pub mod create;
 pub mod edit;
 pub mod editor;
 pub mod elements;
+pub mod expand;
 pub mod font;
 pub mod generics;
 pub mod geom;
