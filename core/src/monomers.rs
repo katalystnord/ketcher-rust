@@ -114,7 +114,7 @@ fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or_default()
 }
 
-fn class(template: &Value) -> Class {
+pub fn class_of(template: &Value) -> Class {
     match text(template, "class") {
         "AminoAcid" | "D-AminoAcid" => Class::Peptide,
         "Sugar" => Class::Sugar,
@@ -184,7 +184,7 @@ fn kind(template: &Value, find: &dyn Fn(&str) -> Option<Kind>) -> Kind {
     let (analog, long) = (text(template, "naturalAnalogShort"), text(template, "naturalAnalog"));
     let plain = alias.strip_suffix('*').unwrap_or(alias);
     Kind {
-        class: class(template),
+        class: class_of(template),
         name: Some(text(template, "fullName")).filter(|n| !n.is_empty()).unwrap_or(alias).into(),
         points: points(template),
         analog: analog.into(),
@@ -517,6 +517,26 @@ impl Struct {
         }
     }
 
+    /// Put a new version of a template in the place of an old one, and point
+    /// every monomer made from it at the new one. Used when a monomer of the
+    /// user's own is changed.
+    pub fn replace_template(&mut self, old: &str, key: &str, value: &Value) {
+        let was = old.strip_prefix("monomerTemplate-").unwrap_or(old);
+        let now = key.strip_prefix("monomerTemplate-").unwrap_or(key);
+        self.unknown.defs.retain(|d| d.0 != old);
+        self.unknown.templates.retain(|t| t["$ref"] != old);
+        let used = self.monomers.values().any(|m| m.template == was);
+        if !used {
+            return;
+        }
+        self.add_template(key, value);
+        let alias = value["alias"].as_str().unwrap_or_default().to_string();
+        for m in self.monomers.values_mut().filter(|m| m.template == was) {
+            m.template = now.to_string();
+            m.alias = alias.clone();
+        }
+    }
+
     /// Add a piece from the library to the end of a chain: the chain of the
     /// given monomer, or else the one drawn last. Returns the new monomers.
     pub fn append(&mut self, piece: &Struct, to: Option<Id>) -> BTreeSet<Id> {
@@ -677,6 +697,26 @@ impl Library {
     }
 
     /// Add a template of the user's.
+    /// Is this one the user's own, and so theirs to change?
+    pub fn is_own(&self, key: &str) -> bool {
+        self.own.iter().any(|k| k == key)
+    }
+
+    /// One template, as it is written in the library.
+    pub fn template(&self, key: &str) -> Option<&Value> {
+        self.all.get(key)
+    }
+
+    /// Take one of the user's own away, when it is replaced by another.
+    pub fn forget_own(&mut self, key: &str) {
+        self.all.remove(key);
+        self.own.retain(|k| k != key);
+        if let Some(list) = self.all["root"]["templates"].as_array_mut() {
+            list.retain(|r| r["$ref"] != key);
+        }
+        self.entries = Library::list(&self.all);
+    }
+
     pub fn add_own(&mut self, key: &str, template: Value) {
         if self.all.insert(key.into(), template).is_none() {
             self.own.push(key.into());
@@ -736,13 +776,22 @@ impl Library {
     }
 
     pub fn has(&self, key: &str, wanted: &str, of: Class) -> bool {
+        self.has_but(None, key, wanted, of)
+    }
+
+    /// The same, but blind to one template: the one being changed.
+    pub fn has_but(&self, but: Option<&str>, key: &str, wanted: &str, of: Class) -> bool {
         let polymer = |c: Class| match c {
             Class::Peptide => 0,
             Class::Chem => 1,
             _ => 2,
         };
-        let same = |v: &&Value| v["type"] == "monomerTemplate" && polymer(class(v)) == polymer(of);
-        self.all.values().filter(same).any(|v| v[key] == wanted)
+        let same = |(k, v): &(&String, &Value)| {
+            v["type"] == "monomerTemplate"
+                && polymer(class_of(v)) == polymer(of)
+                && Some(k.as_str()) != but
+        };
+        self.all.iter().filter(same).any(|(_, v)| v[key] == wanted)
     }
 
     /// An entry as something to put on the canvas: a monomer, or a sugar with
@@ -756,7 +805,7 @@ impl Library {
         }
         let refs = v["templates"].as_array().into_iter().flatten().map(|r| text(r, "$ref"));
         let find =
-            |c: Class| refs.clone().find(|r| self.all.get(*r).is_some_and(|t| class(t) == c));
+            |c: Class| refs.clone().find(|r| self.all.get(*r).is_some_and(|t| class_of(t) == c));
         let Some(sugar) = find(Class::Sugar).and_then(|k| self.add(&mut s, k, v2(0.0, 0.0))) else {
             return s;
         };

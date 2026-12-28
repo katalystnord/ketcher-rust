@@ -4,12 +4,15 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use egui::{Color32, Rect, Sense, Stroke, Ui, vec2};
+use ketcher_core::create::Draft;
 use ketcher_core::editor::Tool;
 use ketcher_core::monomers::{Class, Entry, Kind, Library};
 use ketcher_core::scene::monomer_colors;
 
 use crate::app::{Ketcher, chevron};
 use crate::canvas;
+use crate::create::CreateForm;
+use crate::dialogs::Dialog;
 use crate::theme;
 
 pub const WIDTH: f32 = 262.0;
@@ -111,6 +114,8 @@ enum Use {
     Take,
     Append,
     Favor,
+    /// Open one of the user's own monomers to change it.
+    Edit,
 }
 
 /// What the RNA builder's buttons did.
@@ -277,6 +282,16 @@ impl Ketcher {
             }
         }
         match how {
+            Use::Edit => {
+                let Some(template) = self.library.template(&key).cloned() else { return };
+                let Some((draft, about)) = Draft::of_template(&key, &template) else {
+                    let text = "This monomer cannot be opened to be changed.";
+                    return self.say("Edit Monomer", text);
+                };
+                let mut form = CreateForm::new(draft);
+                form.about = about;
+                self.dialog = Some(Dialog::Create(Box::new(form)));
+            }
             Use::Favor => {
                 if !self.panel.favorites.remove(&key) {
                     self.panel.favorites.insert(key);
@@ -417,7 +432,7 @@ impl Panel {
             ui.label(text);
         }
         if self.tab != 2 {
-            return self.groups(ui, &found);
+            return self.groups(ui, &found, library);
         }
         let mut used = None;
         for (n, name) in SECTIONS.iter().enumerate() {
@@ -442,14 +457,19 @@ impl Panel {
                 self.section = if self.section == n { SECTIONS.len() } else { n };
             }
             if open {
-                used = self.groups(ui, &part).or(used);
+                used = self.groups(ui, &part, library).or(used);
             }
         }
         used
     }
 
     /// Cards under the letter of the natural monomer they come from.
-    fn groups(&self, ui: &mut Ui, found: &[(usize, &Entry)]) -> Option<(usize, Use)> {
+    fn groups(
+        &self,
+        ui: &mut Ui,
+        found: &[(usize, &Entry)],
+        library: &Library,
+    ) -> Option<(usize, Use)> {
         let mut used = None;
         for part in found.chunk_by(|a, b| a.1.kind.analog == b.1.kind.analog) {
             let letter = &part[0].1.kind.analog;
@@ -460,7 +480,7 @@ impl Panel {
             for row in part.chunks(3) {
                 ui.horizontal(|ui| {
                     for (i, e) in row {
-                        if let Some(how) = self.card(ui, e) {
+                        if let Some(how) = self.card(ui, e, library.is_own(&e.key)) {
                             used = Some((*i, how));
                         }
                     }
@@ -470,7 +490,7 @@ impl Panel {
         used
     }
 
-    fn card(&self, ui: &mut Ui, e: &Entry) -> Option<Use> {
+    fn card(&self, ui: &mut Ui, e: &Entry, own: bool) -> Option<Use> {
         let (rect, r) = ui.allocate_exact_size(vec2(self.card_width, 48.0), Sense::click());
         let on = self.chosen.as_ref() == Some(&e.key);
         r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, on, &e.alias));
@@ -515,6 +535,18 @@ impl Panel {
         }
         if s.clicked() {
             return Some(Use::Favor);
+        }
+        let mut edit = false;
+        if own && !e.is_preset {
+            r.clone().context_menu(|ui| {
+                if ui.button("Edit Monomer...").clicked() {
+                    edit = true;
+                    ui.close();
+                }
+            });
+        }
+        if edit {
+            return Some(Use::Edit);
         }
         let tip = format!("{}\nDouble-click to add it to the end of the chain", e.kind.name);
         let r = r.on_hover_text(tip);

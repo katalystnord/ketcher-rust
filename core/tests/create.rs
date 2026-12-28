@@ -147,3 +147,44 @@ fn a_monomer_says_how_it_was_modified() {
     let (_, plain) = d.template(&about("Mine")).unwrap();
     assert!(plain.get("modificationTypes").is_none());
 }
+
+/// A monomer of your own can be opened again and changed.
+#[test]
+fn a_monomer_of_your_own_can_be_changed() {
+    let (s, _) = alanine();
+    let mut library = Library::get().clone();
+    let mut d = Draft::new(&s, &Selection::new()).unwrap();
+    let ids: Vec<Id> = d.part.atoms.ids().collect();
+    d.toggle(ids[0]);
+    d.toggle(ids[3]);
+    let mut first = about("Mine");
+    first.modifications = vec!["Inversion".into()];
+    let (key, template) = d.template(&first).unwrap();
+    library.add_own(&key, template.clone());
+    assert!(library.is_own(&key));
+
+    // Opened again, it says everything it was made with.
+    let (again, mine) = Draft::of_template(&key, &template).unwrap();
+    assert_eq!(mine.code, "Mine");
+    assert_eq!(mine.name, "Test one");
+    assert_eq!(mine.class, Some(Class::Peptide));
+    assert_eq!(mine.analog, "A");
+    assert_eq!(mine.modifications, vec!["Inversion".to_string()]);
+    assert_eq!(again.editing.as_deref(), Some(key.as_str()));
+    assert_eq!(again.points.len(), d.points.len());
+    assert_eq!(again.part.atoms.len(), d.part.atoms.len());
+    // Its own code is not held against it, though another's still is.
+    assert_eq!(again.problems(&mine, &library), Vec::<&str>::new());
+    assert!(!again.problems(&about("A"), &library).is_empty());
+
+    // Changed and saved, it takes the old one's place on the canvas.
+    let mut doc = Struct::default();
+    let placed = d.replace(&mut doc, &key, &template);
+    assert_eq!(doc.monomers.get(placed).unwrap().alias, "Mine");
+    let mut next = mine.clone();
+    next.code = "Mine2".into();
+    let (key2, second) = again.template(&next).unwrap();
+    doc.replace_template(&key, &key2, &second);
+    assert_eq!(doc.monomers.get(placed).unwrap().alias, "Mine2");
+    assert_eq!(doc.monomers.len(), 1, "it was not placed a second time");
+}

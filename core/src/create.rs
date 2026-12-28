@@ -36,6 +36,9 @@ pub struct Draft {
     pub points: Vec<Point>,
     /// The atoms it is made from.
     atoms: BTreeSet<Id>,
+    /// The library template this one replaces, when an existing monomer is
+    /// being changed rather than a new one made.
+    pub editing: Option<String>,
 }
 
 /// What the user says about the monomer.
@@ -156,7 +159,7 @@ impl Draft {
         let (mut part, map) = s.subset(&atoms);
         // Only the chemistry counts, abbreviations show their atoms.
         part.sgroups.retain(|_, _| false);
-        let mut out = Draft { part, points: Vec::new(), atoms };
+        let mut out = Draft { part, points: Vec::new(), atoms, editing: None };
 
         // R-groups give their numbers, with hydrogens in their places.
         let near = neighbors(&out.part);
@@ -185,6 +188,41 @@ impl Draft {
             out.add_hydrogen(inside, pos, number, Some(outside));
         }
         Some(out)
+    }
+
+    /// A monomer the library already holds, opened so it can be changed: the
+    /// atoms of its template, with an attachment point wherever it has one.
+    pub fn of_template(key: &str, template: &Value) -> Option<(Draft, About)> {
+        if template["type"] != "monomerTemplate" {
+            return None;
+        }
+        let (part, places) = crate::ket::read_molecule(template, None)?;
+        let at = |i: usize| places.get(i).copied().flatten();
+        let mut points = Vec::new();
+        let listed = template["attachmentPoints"].as_array().into_iter().flatten();
+        for (i, p) in listed.enumerate() {
+            let name = p["label"].as_str().unwrap_or_default();
+            let number = name.strip_prefix('R').and_then(|n| n.parse().ok());
+            let number = number.unwrap_or(i as u8 + 1);
+            let atom = at(p["attachmentAtom"].as_u64()? as usize)?;
+            let leaving = p["leavingGroup"]["atoms"].as_array()?.first()?;
+            let leaving = at(leaving.as_u64()? as usize)?;
+            points.push(Point { number, atom, leaving, outside: None, is_added: false });
+        }
+        let atoms = part.atoms.ids().collect();
+        let draft = Draft { part, points, atoms, editing: Some(key.to_string()) };
+        let text = |k: &str| template[k].as_str().unwrap_or_default().to_string();
+        let kinds = template["modificationTypes"].as_array().into_iter().flatten();
+        let about = About {
+            class: Some(crate::monomers::class_of(template)),
+            code: text("alias"),
+            name: text("fullName"),
+            analog: text("naturalAnalogShort"),
+            helm: text("aliasHELM"),
+            biln: text("aliasBILN"),
+            modifications: kinds.filter_map(|k| Some(k.as_str()?.to_string())).collect(),
+        };
+        Some((draft, about))
     }
 
     /// The first free number from here on, or before it if there is none.
@@ -300,10 +338,12 @@ impl Draft {
             );
         }
         if let Some(class) = about.class {
-            if !code.is_empty() && library.has("alias", code, class) {
+            let held =
+                |key: &str, text: &str| library.has_but(self.editing.as_deref(), key, text, class);
+            if !code.is_empty() && held("alias", code) {
                 out.push("The code must be unique amongst peptide, RNA, or CHEM monomers.");
             }
-            let taken = |key: &str, t: &str| !t.is_empty() && library.has(key, t, class);
+            let taken = |key: &str, t: &str| !t.is_empty() && held(key, t);
             if taken("aliasHELM", about.helm.trim()) {
                 out.push("The HELM alias must be unique amongst peptide or RNA monomers.");
             }

@@ -36,7 +36,8 @@ impl CreateForm {
     }
 
     pub fn show(&mut self, app: &mut Ketcher, ctx: &Context) -> bool {
-        let answer = window(ctx, "Create Monomer", 700.0, &["Submit", "Discard"], true, |ui| {
+        let title = if self.draft.editing.is_some() { "Edit Monomer" } else { "Create Monomer" };
+        let answer = window(ctx, title, 700.0, &["Submit", "Discard"], true, |ui| {
             ui.horizontal_top(|ui| {
                 self.picture(ui, app);
                 ui.vertical(|ui| {
@@ -66,6 +67,17 @@ impl CreateForm {
             return true;
         }
         let Some((key, template)) = self.draft.template(&self.about) else { return true };
+        // One that is being changed takes the place of the old one, wherever
+        // it already stands; a new one is put where its atoms were.
+        if let Some(old) = self.draft.editing.clone() {
+            if old != key {
+                app.library.forget_own(&old);
+            }
+            app.library.add_own(&key, template.clone());
+            app.worker.set_monomers(app.library.text());
+            app.editor.edit(|s| s.replace_template(&old, &key, &template));
+            return false;
+        }
         app.library.add_own(&key, template.clone());
         app.worker.set_monomers(app.library.text());
         app.editor.edit(|s| {
