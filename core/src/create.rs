@@ -199,9 +199,12 @@ impl Draft {
         let (part, places) = crate::ket::read_molecule(template, None)?;
         let at = |i: usize| places.get(i).copied().flatten();
         let mut points = Vec::new();
+        // The same reading of the names as everywhere else: some templates
+        // label their points, others only say which side they are on.
+        let names = crate::monomers::point_names(template);
         let listed = template["attachmentPoints"].as_array().into_iter().flatten();
         for (i, p) in listed.enumerate() {
-            let name = p["label"].as_str().unwrap_or_default();
+            let name = names.get(i).map(String::as_str).unwrap_or_default();
             let number = name.strip_prefix('R').and_then(|n| n.parse().ok());
             let number = number.unwrap_or(i as u8 + 1);
             let atom = at(p["attachmentAtom"].as_u64()? as usize)?;

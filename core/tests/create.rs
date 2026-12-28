@@ -188,3 +188,41 @@ fn a_monomer_of_your_own_can_be_changed() {
     assert_eq!(doc.monomers.get(placed).unwrap().alias, "Mine2");
     assert_eq!(doc.monomers.len(), 1, "it was not placed a second time");
 }
+
+/// Every monomer the library ships can be opened to be changed, and says the
+/// same about itself as the library does.
+#[test]
+fn the_whole_library_opens_for_changing() {
+    let library = Library::get().clone();
+    let mut seen = 0;
+    for entry in &library.entries {
+        if entry.is_preset {
+            continue;
+        }
+        let Some(template) = library.template(&entry.key) else { continue };
+        if template["type"] != "monomerTemplate" {
+            continue;
+        }
+        let key = entry.key.clone();
+        let Some((draft, about)) = Draft::of_template(&key, &template.clone()) else {
+            panic!("{key} cannot be opened");
+        };
+        seen += 1;
+        assert_eq!(about.code, entry.alias, "{key}");
+        assert_eq!(about.class, Some(entry.kind.class), "{key}");
+        assert_eq!(draft.points.len(), entry.kind.points.len(), "{key} points");
+        // The numbers are the library's own names for them.
+        let names: Vec<String> = draft.points.iter().map(|p| format!("R{}", p.number)).collect();
+        let mut wanted = entry.kind.points.clone();
+        wanted.sort();
+        let mut found = names.clone();
+        found.sort();
+        assert_eq!(found, wanted, "{key} point names");
+        // Each one hangs off an atom of the structure.
+        for p in &draft.points {
+            assert!(draft.part.atoms.contains(p.atom), "{key} attachment atom");
+            assert!(draft.part.atoms.contains(p.leaving), "{key} leaving atom");
+        }
+    }
+    assert!(seen > 400, "the whole library was walked, not a corner of it: {seen}");
+}
