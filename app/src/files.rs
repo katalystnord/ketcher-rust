@@ -116,6 +116,7 @@ pub enum Save {
     Engine(Format),
     Svg,
     Png,
+    Pdf,
 }
 
 /// Formats to choose from when opening text.
@@ -163,6 +164,7 @@ pub const SAVES: &[(&str, &str, Save)] = &[
     ("BILN", "biln", Save::Engine(Format::Biln)),
     ("SVG Document", "svg", Save::Svg),
     ("PNG Image", "png", Save::Png),
+    ("PDF Document", "pdf", Save::Pdf),
 ];
 
 /// The ending a file gets: reactions have their own in the molfile family.
@@ -238,6 +240,14 @@ pub fn picture(
         p[3] = 255;
     }
     Some((size, data))
+}
+
+/// A PDF page as large as the drawing, which stays lines and letters.
+pub fn pdf(s: &Struct, o: &ketcher_core::scene::Options) -> Option<Vec<u8>> {
+    let svg = svg::export(s, o, 10.0);
+    let tree = usvg::Tree::from_data(svg.as_bytes(), svg_options()).ok()?;
+    let page = svg2pdf::PageOptions { dpi: 96.0 };
+    svg2pdf::to_pdf(&tree, svg2pdf::ConversionOptions::default(), page).ok()
 }
 
 /// A PNG file that says how large it is on paper.

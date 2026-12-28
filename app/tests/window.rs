@@ -1571,3 +1571,25 @@ fn a_label_is_typed_on_an_atom() {
     let names: Vec<&str> = doc.sgroups.values().map(|g| g.name.as_str()).collect();
     assert_eq!(names, ["Boc"]);
 }
+
+#[test]
+fn a_pdf_has_the_size_of_the_drawing() {
+    use ketcher::settings::{JOURNAL_STYLES, Settings};
+    let mut h = window();
+    h.state_mut().read(b"CCO", ketcher::worker::Purpose::Open);
+    wait(&mut h);
+    let mut widths = Vec::new();
+    for style in &JOURNAL_STYLES {
+        let mut set = Settings::default();
+        set.set_style(style);
+        let pdf = ketcher::files::pdf(&h.state().editor.doc, &set.options()).unwrap();
+        assert!(pdf.starts_with(b"%PDF"));
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/FontFile"), "letters stay letters");
+        let page = text.split("/MediaBox [").nth(1).unwrap().split(']').next().unwrap();
+        widths.push(page.split_whitespace().nth(2).unwrap().parse::<f64>().unwrap());
+    }
+    // Two bonds of 14.4 points are 25 wide; the rest is letters and margin.
+    assert!((25.0..75.0).contains(&widths[0]), "{widths:?}");
+    assert!(widths[1] < widths[0] && widths[0] < widths[2], "{widths:?}");
+}

@@ -28,7 +28,8 @@ pub(super) fn save(app: &mut Ketcher, ctx: &Context, form: &mut SaveForm) -> boo
     let mut to_templates = false;
     let buttons = &["Save to File...", "Cancel", "<Copy to Clipboard"];
     let ending = files::ending(form.format, app.editor.doc.is_reaction());
-    let binary = matches!(files::SAVES[form.format].2, files::Save::Png);
+    let how = files::SAVES[form.format].2;
+    let binary = matches!(how, files::Save::Png | files::Save::Pdf);
     let answer = window(ctx, "Save Structure", 560.0, buttons, ready, |ui| {
         grid(ui, "save", |ui| {
             let named = !form.name.is_empty();
@@ -53,6 +54,9 @@ pub(super) fn save(app: &mut Ketcher, ctx: &Context, form: &mut SaveForm) -> boo
                     let edit = egui::TextEdit::multiline(&mut t).code_editor();
                     ui.add(edit.desired_width(600.0).desired_rows(14));
                 });
+            }
+            Some(Ok(_)) if how == files::Save::Pdf => {
+                ui.label("A page of the size of the drawing, sharp at any size.");
             }
             Some(Ok(_)) => {
                 let dpi = app.settings.image_dpi();

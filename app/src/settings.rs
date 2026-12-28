@@ -197,20 +197,80 @@ impl Settings {
 
     /// The style journals of the American Chemical Society ask for, with
     /// Ketcher's numbers, which are in points.
-    pub fn set_acs(&mut self) {
+    /// Take on a journal's drawing style.
+    pub fn set_style(&mut self, style: &JournalStyle) {
         let points = 96.0 / 72.0;
         self.atom_coloring = false;
-        self.font_size = 10.0 * points;
-        self.sub_size = 10.0 * points;
-        self.component_margin = 1.6 * points;
+        self.font_size = style.label_size * points;
+        self.sub_size = style.label_size * points;
+        self.component_margin = style.margin_width * points;
         self.high_resolution = true;
-        self.bond_length = 14.4 * points;
-        self.bond_spacing = 18.0;
-        self.bond_thickness = 0.6 * points;
-        self.stereo_bond_width = 2.0 * points;
-        self.hash_spacing = 2.5 * points;
+        self.bond_length = style.bond_length * points;
+        self.bond_spacing = style.bond_spacing;
+        self.bond_thickness = style.line_width * points;
+        self.stereo_bond_width = style.bold_width * points;
+        self.hash_spacing = style.hash_spacing * points;
     }
 }
+
+/// Drawing settings of a journal, in points.
+pub struct JournalStyle {
+    pub name: &'static str,
+    label_size: f64,
+    margin_width: f64,
+    bond_length: f64,
+    /// Percentage of the bond length.
+    bond_spacing: f64,
+    line_width: f64,
+    bold_width: f64,
+    hash_spacing: f64,
+}
+
+/// ACS is Ketcher's own. The others are those of the ChemDraw 17.1 user guide,
+/// "Document Settings"; for RSC, the label size is that of the current author
+/// guidelines on rsc.org.
+pub const JOURNAL_STYLES: [JournalStyle; 4] = [
+    JournalStyle {
+        name: "ACS",
+        label_size: 10.0,
+        margin_width: 1.6,
+        bond_length: 14.4,
+        bond_spacing: 18.0,
+        line_width: 0.6,
+        bold_width: 2.0,
+        hash_spacing: 2.5,
+    },
+    JournalStyle {
+        name: "RSC",
+        label_size: 7.0,
+        margin_width: 1.25,
+        bond_length: 12.2,
+        bond_spacing: 20.0,
+        line_width: 0.5,
+        bold_width: 1.6,
+        hash_spacing: 1.76,
+    },
+    JournalStyle {
+        name: "Wiley",
+        label_size: 12.0,
+        margin_width: 2.0,
+        bond_length: 17.0,
+        bond_spacing: 18.0,
+        line_width: 0.75,
+        bold_width: 2.6,
+        hash_spacing: 2.6,
+    },
+    JournalStyle {
+        name: "Thieme",
+        label_size: 10.0,
+        margin_width: 1.3,
+        bond_length: 17.0,
+        bond_spacing: 18.0,
+        line_width: 0.8,
+        bold_width: 2.0,
+        hash_spacing: 2.5,
+    },
+];
 
 // ---- settings as a file ----
 //

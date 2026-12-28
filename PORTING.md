@@ -66,3 +66,5 @@ Compared with Ketcher 3.23.0-rc.1.
   is: an element with its charge, `OH` or `NH2`, or a group such as `Ph` or `Boc`.
 - **Align.** The menu of a selection puts whole molecules, arrows and texts in line,
   or at even distances.
+- **Journal styles.** Settings have those of RSC, Wiley and Thieme next to ACS.
+- **PDF.** Save writes a page of the size of the drawing, as lines and letters.

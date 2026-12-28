@@ -4,7 +4,7 @@ use egui::{Context, Ui, vec2};
 
 use super::parts::{APPLY, Answer, combo, grid, row, window};
 use crate::app::Ketcher;
-use crate::settings::{self, Settings};
+use crate::settings::{self, JOURNAL_STYLES, Settings};
 use crate::theme;
 use crate::view3d;
 
@@ -101,9 +101,13 @@ fn settings_form(ui: &mut Ui, s: &mut Settings, tab: &mut usize, trouble: &mut O
         });
     });
     ui.horizontal(|ui| {
-        if theme::button(ui, "Set ACS Settings", false, true).clicked() {
-            s.set_acs();
-        }
+        ui.menu_button("Journal Style", |ui| {
+            for style in &JOURNAL_STYLES {
+                if ui.button(style.name).clicked() {
+                    s.set_style(style);
+                }
+            }
+        });
         if theme::button(ui, "Reset to Default", false, true).clicked() {
             *s = Settings::default();
         }

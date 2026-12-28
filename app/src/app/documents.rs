@@ -112,7 +112,9 @@ impl Ketcher {
         let Some(path) = picked else { return false };
         let how = files::SAVES[format].2;
         let bytes = match how {
-            Save::Png | Save::Engine(ketcher_indigo::Format::CdxBase64) => files::from_base64(text),
+            Save::Png | Save::Pdf | Save::Engine(ketcher_indigo::Format::CdxBase64) => {
+                files::from_base64(text)
+            }
             _ => Some(text.as_bytes().to_vec()),
         };
         let result = bytes.ok_or_else(|| "it could not be encoded".to_string());
@@ -145,6 +147,9 @@ impl Ketcher {
                     .map(|b| files::to_base64(&b))
                     .ok_or_else(|| "The image could not be made.".into())
             }
+            Save::Pdf => files::pdf(doc, &self.editor.options)
+                .map(|b| files::to_base64(&b))
+                .ok_or_else(|| "The PDF could not be made.".into()),
             how => {
                 let own = if how == Save::Mol { files::write_mol(doc) } else { None };
                 if let Some(text) = own {

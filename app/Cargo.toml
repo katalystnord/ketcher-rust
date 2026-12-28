@@ -32,6 +32,8 @@ base64 = "0.22"
 cfb = "0.17"
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 resvg = "0.45"
+# Of the same family, and of the version that goes with that resvg.
+svg2pdf = "0.13"
 
 # GNOME on Wayland draws no window frames; this makes winit draw one.
 [target.'cfg(target_os = "linux")'.dependencies]
