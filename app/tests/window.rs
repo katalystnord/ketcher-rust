@@ -1232,7 +1232,10 @@ fn the_ruler_sets_how_many_go_in_a_row() {
 }
 
 fn press_key(h: &mut Window, key: Key) {
-    let modifiers = Modifiers::NONE;
+    press_key_with(h, Modifiers::NONE, key);
+}
+
+fn press_key_with(h: &mut Window, modifiers: Modifiers, key: Key) {
     h.event(Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
     h.run_steps(3);
 }
@@ -1402,4 +1405,53 @@ fn query_properties_are_set_from_the_menu() {
     assert_eq!(atom(&h).query.chirality.as_deref(), Some("clockwise"));
     choose(&mut h, "Chirality", "none");
     assert_eq!(atom(&h).query.chirality, None);
+}
+
+#[test]
+fn letters_are_selected_with_shift_and_arrows() {
+    let mut h = window();
+    let ctx = h.ctx.clone();
+    h.state_mut().set_macro(&ctx, true);
+    h.run_steps(3);
+    press_button(&mut h, "Sequence layout");
+    for letter in ["a", "c", "g"] {
+        type_key(&mut h, letter);
+        h.run_steps(2);
+    }
+    let count = |h: &Window| {
+        let chosen = h.state().editor.selection.iter();
+        chosen.filter(|i| matches!(i, Item::Monomer(_))).count()
+    };
+    // The caret is at the end. G has no phosphate after it, C has.
+    let mut counts = Vec::new();
+    let left = Key::ArrowLeft;
+    for key in [left, left, Key::ArrowRight, Key::ArrowRight, left, left, left] {
+        press_key_with(&mut h, Modifiers::SHIFT, key);
+        counts.push(count(&h));
+    }
+    assert_eq!(counts, [2, 5, 2, 0, 2, 5, 8]);
+    assert_eq!(h.state().sequencing.caret, 0);
+    press_key(&mut h, Key::ArrowRight);
+    assert_eq!((h.state().sequencing.caret, count(&h)), (1, 0));
+}
+
+#[test]
+fn a_haptic_bond_of_atoms_gets_another_type() {
+    let mut h = window();
+    h.state_mut().editor.edit(|s| {
+        let mut atom = |label: &str, x| {
+            s.atoms.add(ketcher_core::model::Atom::new(label, ketcher_core::geom::v2(x, 0.0)))
+        };
+        let ends = [atom("Fe", 0.0), atom("C", 1.5)].map(ketcher_core::haptic::HapticEnd::Atom);
+        s.add_haptic(ends).unwrap();
+    });
+    h.run_steps(3);
+    let [a, b] = atoms(&h)[..] else { panic!("two atoms") };
+    let place = screen_of_atom(h.state(), a).lerp(screen_of_atom(h.state(), b), 0.5);
+    right_click(&mut h, place);
+    press_button(&mut h, "Bond Type \u{23f5}");
+    press_button(&mut h, "Double");
+    let doc = &h.state().editor.doc;
+    let kinds: Vec<BondKind> = doc.bonds.values().map(|b| b.kind).collect();
+    assert_eq!((kinds, doc.haptics.len()), (vec![BondKind::Double], 0));
 }

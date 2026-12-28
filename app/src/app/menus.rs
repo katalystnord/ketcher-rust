@@ -54,17 +54,21 @@ impl Ketcher {
         if !atoms.is_empty() && ui.button("Edit Atom...").clicked() {
             ask = Some(Request::Atoms(atoms.clone()));
         }
-        if !bonds.is_empty() {
-            if ui.button("Edit Bond...").clicked() {
-                ask = Some(Request::Bonds(bonds.clone()));
-            }
+        if !bonds.is_empty() && ui.button("Edit Bond...").clicked() {
+            ask = Some(Request::Bonds(bonds.clone()));
+        }
+        // Haptic bonds of two atoms can become others, those of groups cannot.
+        let is_free = |i: &&Item| match i {
+            Item::Bond(_) => true,
+            Item::Haptic(h) => self.editor.doc.haptics.get(*h).is_some_and(|h| h.group().is_none()),
+            _ => false,
+        };
+        let typed: Selection = chosen.iter().filter(is_free).copied().collect();
+        if !typed.is_empty() {
             ui.menu_button("Bond Type", |ui| {
                 for (name, kind, stereo) in dialogs::BONDS {
                     if ui.button(name).clicked() {
-                        let before = std::mem::replace(
-                            &mut self.editor.selection,
-                            bonds.iter().map(|b| Item::Bond(*b)).collect(),
-                        );
+                        let before = std::mem::replace(&mut self.editor.selection, typed.clone());
                         self.editor.choose(Tool::Bond { kind, stereo });
                         self.editor.selection = before;
                     }

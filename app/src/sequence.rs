@@ -283,6 +283,29 @@ impl Ketcher {
         self.sequencing.caret = at.clamp(0, last as i64) as usize;
     }
 
+    /// Select what is in this place, on both strands, or not any more.
+    fn turn_selection(&mut self, slot: usize) {
+        let Some(slot) = self.sequencing.slots.get(slot) else { return };
+        let here = |l: &&Letter| l.block == slot.block && Some(l.index) == slot.column;
+        let letters: Vec<&Letter> = self.sequencing.letters.iter().filter(here).collect();
+        let Some(upper) = letters.iter().find(|l| l.row == 0) else { return };
+        let is_on = self.editor.selection.contains(&Item::Monomer(upper.node.first));
+        let monomers = letters.iter().flat_map(|l| &l.node.monomers);
+        let selected = self.editor.selection.iter().filter_map(|i| match i {
+            Item::Monomer(m) => Some(*m),
+            _ => None,
+        });
+        let mut ids: BTreeSet<Id> = selected.collect();
+        for id in monomers {
+            if is_on {
+                ids.remove(id)
+            } else {
+                ids.insert(*id)
+            };
+        }
+        self.editor.selection = self.editor.doc.select_monomers(&ids);
+    }
+
     /// Up and down go to the row above or below, keeping the column.
     fn caret_row(&mut self, down: bool) {
         let slots = &self.sequencing.slots;
@@ -311,6 +334,21 @@ impl Ketcher {
         self.layout_now();
         let plain = Modifiers::NONE;
         let mut used = false;
+        // With Shift, what the caret passes is selected. These come first, as
+        // the others do not mind Shift.
+        for key in [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown] {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, key)) {
+                let from = self.sequencing.caret;
+                match key {
+                    Key::ArrowLeft => self.step_caret(-1),
+                    Key::ArrowRight => self.step_caret(1),
+                    _ => self.caret_row(key == Key::ArrowDown),
+                }
+                let to = self.sequencing.caret;
+                (from.min(to)..from.max(to)).for_each(|slot| self.turn_selection(slot));
+                used = true;
+            }
+        }
         for (key, by) in [(Key::ArrowLeft, -1), (Key::ArrowRight, 1)] {
             if ctx.input_mut(|i| i.consume_key(plain, key)) {
                 self.step_caret(by);
