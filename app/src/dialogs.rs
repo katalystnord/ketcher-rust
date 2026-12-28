@@ -144,6 +144,8 @@ pub enum Agreed {
     Chains(ChainChange),
     /// Take a preset out of the library, by its key.
     DeletePreset(String),
+    /// Change all monomers of a kind, starting from the first.
+    EditMonomers(Id, BTreeSet<Id>),
 }
 
 impl Dialog {
@@ -308,6 +310,7 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
                 match change {
                     Agreed::Chains(change) => app.change_chains(change),
                     Agreed::DeletePreset(key) => app.delete_preset(key),
+                    Agreed::EditMonomers(first, ids) => app.edit_monomers(*first, ids.clone()),
                 }
             }
             answer == Answer::Stay

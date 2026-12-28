@@ -12,6 +12,7 @@ use ketcher_core::strands::Node;
 use ketcher_indigo::Action;
 
 use crate::app::Ketcher;
+use crate::create::CreateForm;
 use crate::dialogs::{Agreed, Dialog};
 use crate::macromolecules::Rna;
 use crate::worker::{Output, Purpose};
@@ -73,7 +74,12 @@ impl Ketcher {
         if !types.is_empty() {
             ui.menu_button("Modify Amino Acids", |ui| {
                 for how in types {
-                    if ui.button(&how).clicked() {
+                    let r = ui.button(&how);
+                    if r.hovered() {
+                        let changed = self.editor.doc.modified(&ids, &how, &self.library);
+                        self.lit = changed.into_iter().map(Item::Monomer).collect();
+                    }
+                    if r.clicked() {
                         let cuts = self.editor.doc.modifying_cuts(&ids, &how, &self.library);
                         let text = "Some side chain connections will be deleted during \
                                     replacement. Do you want to proceed?";
@@ -88,6 +94,65 @@ impl Ketcher {
             if ui.add_enabled(self.can_arrange_ring(), ring).clicked() {
                 self.arrange_ring();
             }
+        }
+    }
+
+    /// Changing single monomers, and in molecules mode drawing them out.
+    pub(crate) fn monomer_menu(&mut self, ui: &mut Ui, chosen: &Selection) {
+        let ids = monomers(chosen);
+        let Some(first) = ids.first().copied() else { return };
+        let doc = &self.editor.doc;
+        if !self.is_macro {
+            let many = if ids.len() > 1 { "s" } else { "" };
+            let able: Vec<Id> =
+                ids.iter().copied().filter(|id| doc.monomer_atoms(*id).is_some()).collect();
+            let open = ids.iter().filter(|id| doc.is_expanded(**id)).count();
+            let mut change = None;
+            if open < ids.len() {
+                let button = Button::new(format!("Expand monomer{many}"));
+                if ui.add_enabled(!able.is_empty(), button).clicked() {
+                    change = Some(true);
+                }
+            }
+            if open > 0 && ui.button(format!("Collapse monomer{many}")).clicked() {
+                change = Some(false);
+            }
+            if let Some(open) = change {
+                self.editor.edit(|s| able.iter().for_each(|id| s.unfold(*id, open)));
+            }
+            let button = Button::new("Remove Grouping");
+            if ui.add_enabled(self.editor.doc.can_edit_monomer(first), button).clicked() {
+                self.editor.edit(|s| able.iter().for_each(|id| s.ungroup_monomer(*id)));
+                self.editor.selection.clear();
+                return;
+            }
+        }
+        let doc = &self.editor.doc;
+        let same = doc.same_monomers(first);
+        let is_one_kind = ids.is_subset(&same) && doc.can_edit_monomer(first);
+        let only = !chosen.iter().any(|i| matches!(i, Item::Atom(_)));
+        let button = Button::new("Edit Monomer...");
+        if ui.add_enabled(is_one_kind && only && ids.len() == 1, button).clicked() {
+            return self.edit_monomers(first, ids);
+        }
+        let all = if ids.len() > 1 { ids } else { same };
+        let code = doc.monomers.get(first).map_or("", |m| m.alias.as_str());
+        let button = Button::new(format!("Edit All {code} ({})...", all.len()));
+        let r = ui.add_enabled(is_one_kind && only, button);
+        if r.clicked() {
+            let text = format!("You are going to edit {} monomers. Are you sure?", all.len());
+            let change = Agreed::EditMonomers(first, all);
+            self.dialog = Some(Dialog::Confirm { title: "Editing monomers".into(), text, change });
+        } else if r.hovered() && is_one_kind && only {
+            self.lit = all.into_iter().map(Item::Monomer).collect();
+        }
+    }
+
+    pub(crate) fn edit_monomers(&mut self, first: Id, ids: BTreeSet<Id>) {
+        self.dialog = CreateForm::of_instances(&self.editor.doc, first, ids)
+            .map(|form| Dialog::Create(Box::new(form)));
+        if self.dialog.is_none() {
+            self.say("Edit Monomer", "This monomer cannot be opened to be changed.");
         }
     }
 

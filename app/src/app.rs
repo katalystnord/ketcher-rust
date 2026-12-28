@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use egui::{Color32, Context, Pos2, Rect, Ui, vec2};
+use ketcher_core::edit::Selection;
 use ketcher_core::editor::{Editor, Pointer, Request};
 use ketcher_core::geom::{Vec2, v2};
 use ketcher_core::library;
@@ -64,6 +65,8 @@ pub struct Ketcher {
     /// What the canvas menu is for, and where it was asked for.
     context: Option<Item>,
     context_at: Vec2,
+    /// What to light up while the pointer is on an entry of a menu.
+    pub(crate) lit: Selection,
     pub(crate) center_soon: bool,
     path: Option<PathBuf>,
     saved: Struct,
@@ -95,6 +98,9 @@ impl Ketcher {
         }
         if let Some(kept) = storage.and_then(|s| eframe::get_value(s, "favorites")) {
             panel.favorites = kept;
+        }
+        if let Some(kept) = storage.and_then(|s| eframe::get_value(s, "phosphates")) {
+            panel.phosphates = kept;
         }
         let mut editor = Editor::new(Struct::default(), settings.options());
         editor.rotation_step = settings.rotation_step;
@@ -134,6 +140,7 @@ impl Ketcher {
             pointer: Pointer::default(),
             context: None,
             context_at: Vec2::default(),
+            lit: Selection::new(),
             center_soon: true,
             path: None,
             saved: Struct::default(),
@@ -281,6 +288,7 @@ impl eframe::App for Ketcher {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, "settings", &self.settings);
         eframe::set_value(storage, "favorites", &self.panel.favorites);
+        eframe::set_value(storage, "phosphates", &self.panel.phosphates);
         storage.set_string("monomers", self.library.own());
         storage.set_string("templates", self.libraries.own().to_string());
     }

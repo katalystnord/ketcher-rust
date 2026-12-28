@@ -4,7 +4,7 @@
 //! `expandMonomers` sets. The atoms themselves are not written out: they come
 //! from the monomer's template, which the document carries with it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
@@ -50,6 +50,14 @@ impl Part {
     }
 }
 
+/// Something that hangs on a monomer.
+struct Branch {
+    /// The attachment point it hangs on.
+    point: String,
+    monomers: Vec<Id>,
+    atoms: Vec<Id>,
+}
+
 /// A monomer drawn out: its atoms, its bonds, and its attachment points.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Drawn {
@@ -71,7 +79,7 @@ impl Struct {
     }
 
     /// The template a monomer is made from.
-    fn template_of(&self, id: Id) -> Option<&Value> {
+    pub fn template_of(&self, id: Id) -> Option<&Value> {
         let m = self.monomers.get(id)?;
         let key = format!("monomerTemplate-{}", m.template);
         let find = |k: &String| *k == key || *k == m.template;
@@ -128,6 +136,175 @@ impl Struct {
         let sel = gone.into_iter().map(Item::Atom).collect();
         atoms.delete(&sel);
         Some(Drawn { atoms, points })
+    }
+
+    /// Show one monomer as atoms, or as itself again, and make room for it as
+    /// Ketcher does: what hangs on it moves aside, along the line for
+    /// monomers next to it, and up or down for those above and below.
+    pub fn unfold(&mut self, id: Id, expanded: bool) {
+        if self.is_expanded(id) == expanded {
+            return;
+        }
+        if let (Some(drawn), Some(center)) =
+            (self.monomer_atoms(id), self.monomers.get(id).map(|m| m.pos))
+        {
+            self.make_room(id, &drawn, center, if expanded { 1.0 } else { -1.0 });
+        }
+        self.set_monomer_expanded(id, expanded);
+    }
+
+    fn make_room(&mut self, id: Id, drawn: &Drawn, center: Vec2, sign: f64) {
+        let size = |s: &Struct| s.bounds().map_or(Vec2::default(), |b| b.max - b.min);
+        let own = size(&drawn.atoms);
+        let branches = self.branches(id);
+        let place = |m: &Id| self.monomers.get(*m).map(|m| m.pos - center);
+        // Those in line with it, and those on a single bond just off the line.
+        let mut line: BTreeSet<Id> = BTreeSet::new();
+        for m in branches.iter().flat_map(|b| &b.monomers) {
+            let Some(at) = place(m) else { continue };
+            let near = || {
+                let is_it = |e: &LinkEnd| matches!(e, LinkEnd::Monomer(o, _) if o == m);
+                let mut own = self.links.values().filter(|l| l.ends.iter().any(is_it));
+                let only = own.next().filter(|_| own.next().is_none());
+                let on_line = |e: &LinkEnd| matches!(e, LinkEnd::Monomer(o, _) if line.contains(o));
+                only.is_some_and(|l| l.ends.iter().any(on_line))
+            };
+            if at.y.abs() < 0.5 || at.y.abs() < 2.0 && near() {
+                line.insert(*m);
+            }
+        }
+        let open = line.iter().filter(|m| self.is_expanded(**m));
+        let tallest = open.filter_map(|m| Some(size(&self.monomer_atoms(*m)?.atoms).y));
+        let tall = tallest.fold(0.0, f64::max);
+        let (across, down) = (own.x / 2.0, ((own.y - tall) / 2.0).max(0.0));
+        let toward = |d: f64| if d == 0.0 { 0.0 } else { d.signum() };
+        let mut moves: Vec<(Item, Vec2)> = Vec::new();
+        for b in &branches {
+            for m in &b.monomers {
+                let Some(at) = place(m) else { continue };
+                let by = if line.contains(m) {
+                    v2(toward(at.x) * across, 0.0)
+                } else {
+                    v2(0.0, toward(at.y) * down)
+                };
+                moves.push((Item::Monomer(*m), by));
+            }
+            // Atoms alone keep their bond as it is; others go along.
+            let point = drawn.points.iter().find(|p| p.name == b.point);
+            let by = match point.and_then(|p| drawn.atoms.atoms.get(p.atom)) {
+                Some(a) if b.monomers.is_empty() => a.pos - center,
+                _ => {
+                    let sum = b.atoms.iter().fold(Vec2::default(), |s, a| s + self.pos(*a));
+                    let mean = sum * (1.0 / b.atoms.len().max(1) as f64) - center;
+                    let far = mean.len().max(1e-9);
+                    v2(mean.x / far * own.x / 2.0, mean.y / far * own.y / 2.0)
+                }
+            };
+            moves.extend(b.atoms.iter().map(|a| (Item::Atom(*a), by)));
+        }
+        for (item, by) in moves {
+            match item {
+                Item::Monomer(m) => {
+                    if let Some(m) = self.monomers.get_mut(m) {
+                        m.pos = m.pos + by * sign;
+                    }
+                }
+                Item::Atom(a) => {
+                    if let Some(a) = self.atoms.get_mut(a) {
+                        a.pos = a.pos + by * sign;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// What hangs on a monomer, one part for each bond unless they meet again.
+    fn branches(&self, id: Id) -> Vec<Branch> {
+        let mut near: BTreeMap<Item, Vec<Item>> = BTreeMap::new();
+        let mut join = |a: Item, b: Item| {
+            near.entry(a).or_default().push(b);
+            near.entry(b).or_default().push(a);
+        };
+        for b in self.bonds.values() {
+            join(Item::Atom(b.begin), Item::Atom(b.end));
+        }
+        let items = |e: &LinkEnd| match e {
+            LinkEnd::Monomer(m, _) => vec![Item::Monomer(*m)],
+            LinkEnd::Atoms(atoms) => atoms.iter().map(|a| Item::Atom(*a)).collect(),
+        };
+        let mut starts = Vec::new();
+        for l in self.links.values() {
+            let [a, b] = &l.ends;
+            for (one, other) in [(a, b), (b, a)] {
+                if let LinkEnd::Monomer(m, point) = one
+                    && *m == id
+                {
+                    starts.push((point.clone(), items(other)));
+                }
+            }
+            for a in items(a) {
+                items(b).into_iter().for_each(|b| join(a, b));
+            }
+        }
+        let mut seen = BTreeSet::from([Item::Monomer(id)]);
+        let mut out = Vec::new();
+        for (point, start) in starts {
+            let mut branch = Branch { point, monomers: Vec::new(), atoms: Vec::new() };
+            let mut queue = std::collections::VecDeque::from(start);
+            while let Some(i) = queue.pop_front() {
+                if !seen.insert(i) {
+                    continue;
+                }
+                match i {
+                    Item::Monomer(m) => branch.monomers.push(m),
+                    Item::Atom(a) => branch.atoms.push(a),
+                    _ => {}
+                }
+                queue.extend(near.get(&i).into_iter().flatten().copied());
+            }
+            out.push(branch);
+        }
+        out
+    }
+
+    /// Turn a monomer into plain atoms and bonds for good.
+    pub fn ungroup_monomer(&mut self, id: Id) {
+        self.unfold(id, true);
+        let Some(drawn) = self.monomer_atoms(id) else { return };
+        let map = self.merge(&drawn.atoms);
+        let at = |name: &str| {
+            let p = drawn.points.iter().find(|p| p.name == name)?;
+            map.get(&p.atom).copied()
+        };
+        for link in self.links.ids().collect::<Vec<_>>() {
+            let Some(l) = self.links.get_mut(link) else { continue };
+            let mut is_lost = false;
+            for end in &mut l.ends {
+                if let LinkEnd::Monomer(m, point) = end
+                    && *m == id
+                {
+                    match at(point) {
+                        Some(atom) => *end = LinkEnd::Atoms(vec![atom]),
+                        None => is_lost = true,
+                    }
+                }
+            }
+            let plain = match &l.ends {
+                [LinkEnd::Atoms(a), LinkEnd::Atoms(b)] => match (&a[..], &b[..]) {
+                    ([a], [b]) => Some((*a, *b)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if is_lost || plain.is_some() {
+                self.links.remove(link);
+            }
+            if let Some((a, b)) = plain {
+                self.bonds.add(Bond::new(a, b, BondKind::Single, BondStereo::None));
+            }
+        }
+        self.monomers.remove(id);
     }
 
     /// Which attachment points of a monomer have a bond on them.

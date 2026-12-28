@@ -1076,3 +1076,61 @@ fn a_bond_moves_to_other_attachment_points() {
     run(&mut h, "undo");
     assert_eq!(ends(&h), [end(0, "R2"), end(1, "R1")]);
 }
+
+#[test]
+fn monomers_on_the_canvas_are_edited() {
+    let mut h = window();
+    let ids = with_peptides(&mut h, "ACA", false);
+    h.state_mut().editor.selection.clear();
+    let at = screen_of_monomer(h.state(), ids[0]);
+    right_click(&mut h, at);
+    press_button(&mut h, "Edit All A (2)...");
+    press_button(&mut h, "Yes");
+    press_button(&mut h, "Submit");
+    let names = |h: &Window| -> Vec<String> {
+        h.state().editor.doc.monomers.values().map(|m| m.alias.clone()).collect()
+    };
+    assert_eq!(names(&h), ["A_Copy", "C", "A_Copy"]);
+    assert_eq!(h.state().editor.doc.links.len(), 2);
+
+    // One alone, drawn out in molecules mode.
+    let ctx = h.ctx.clone();
+    h.state_mut().set_macro(&ctx, false);
+    h.run_steps(3);
+    let at = screen_of_monomer(h.state(), ids[1]);
+    right_click(&mut h, at);
+    press_button(&mut h, "Expand monomer");
+    let open = |h: &Window| ids.iter().map(|i| h.state().editor.doc.is_expanded(*i)).collect();
+    let now: Vec<bool> = open(&h);
+    assert_eq!(now, [false, true, false]);
+}
+
+#[test]
+fn presets_are_filtered_by_their_phosphate() {
+    let mut h = window();
+    let ctx = h.ctx.clone();
+    h.state_mut().set_macro(&ctx, true);
+    h.state_mut().panel.tab = 2;
+    h.run_steps(3);
+    let library = h.state().library.clone();
+    let sides = |wanted: Option<bool>| {
+        let all = library.entries.iter().filter(|e| e.is_preset);
+        let side = |e: &Entry| {
+            let p = library.preset(&e.key).unwrap();
+            p.parts[2].is_some().then_some(p.is_left)
+        };
+        all.filter(|e| side(e) == wanted).count()
+    };
+    let (right, none) = (sides(Some(false)), sides(None));
+    assert!(right > 0);
+    press_button(&mut h, "Filter presets");
+    h.get_by_label("3'-phosphate").click();
+    h.run_steps(3);
+    h.get_by_label(&format!("Presets ({right})"));
+    h.get_by_label("No phosphate group").click();
+    h.run_steps(3);
+    h.get_by_label(&format!("Presets ({})", right + none));
+    press_button(&mut h, "Reset all");
+    let all = library.entries.iter().filter(|e| e.is_preset).count();
+    h.get_by_label(&format!("Presets ({all})"));
+}

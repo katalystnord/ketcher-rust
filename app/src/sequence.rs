@@ -1,6 +1,7 @@
 //! The sequence layout: the caret, typing, and strands that pair.
 
 use egui::{Color32, Key, Modifiers, Pos2, Stroke, Ui};
+use ketcher_core::edit::Selection;
 use ketcher_core::geom::v2;
 use ketcher_core::model::Id;
 use ketcher_core::monomers::Kinds;
@@ -273,14 +274,15 @@ impl Ketcher {
     }
 
     /// The caret, and the boxes behind what is selected.
-    pub fn paint_sequence(&mut self, ui: &Ui, painter: &egui::Painter) {
+    pub fn paint_sequence(&mut self, ui: &Ui, painter: &egui::Painter, lit: &Selection) {
         self.layout_now();
         let view = self.view();
         let scale = self.editor.options.scale as f32 / 40.0;
         let at = |p: ketcher_core::geom::Vec2| view.pos(p * f64::from(scale));
         for l in &self.sequencing.letters {
             let on = self.editor.selection.contains(&Item::Monomer(l.node.first));
-            let over = self.editor.hover == Some(Item::Monomer(l.node.first));
+            let first = Item::Monomer(l.node.first);
+            let over = self.editor.hover == Some(first) || lit.contains(&first);
             if !on && !over {
                 continue;
             }

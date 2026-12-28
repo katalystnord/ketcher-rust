@@ -565,6 +565,47 @@ impl Struct {
         }
     }
 
+    /// Whether a monomer can be opened to be changed: its atoms are known,
+    /// and it is not a choice of several.
+    pub fn can_edit_monomer(&self, id: Id) -> bool {
+        self.template_of(id).is_some_and(|t| t["unresolved"] != true)
+            && self.monomer_atoms(id).is_some()
+    }
+
+    /// The monomers of the same class and code as this one, itself included.
+    pub fn same_monomers(&self, id: Id) -> BTreeSet<Id> {
+        let what = |id: Id| Some((class_of(self.template_of(id)?), &self.monomers.get(id)?.alias));
+        let Some(wanted) = what(id) else { return BTreeSet::new() };
+        self.monomers.ids().filter(|m| what(*m).as_ref() == Some(&wanted)).collect()
+    }
+
+    /// Make these monomers from another template. They stay where they are;
+    /// bonds on attachment points it does not have go away.
+    pub fn use_template(&mut self, ids: &BTreeSet<Id>, key: &str, value: &Value) {
+        self.add_template(key, value);
+        let alias = value["alias"].as_str().unwrap_or_default().to_string();
+        let mut old = BTreeSet::new();
+        for id in ids {
+            if let Some(m) = self.monomers.get_mut(*id) {
+                let now = key.strip_prefix("monomerTemplate-").unwrap_or(key).to_string();
+                old.insert(std::mem::replace(&mut m.template, now));
+                m.alias = alias.clone();
+            }
+        }
+        let names = point_names(value);
+        self.links.retain(|_, l| {
+            l.is_hydrogen()
+                || l.ends.iter().all(|e| match e {
+                    LinkEnd::Monomer(m, point) => !ids.contains(m) || names.contains(point),
+                    LinkEnd::Atoms(_) => true,
+                })
+        });
+        old.retain(|t| !self.monomers.values().any(|m| m.template == *t));
+        let is_old = |k: &str| old.contains(k.strip_prefix("monomerTemplate-").unwrap_or(k));
+        self.unknown.defs.retain(|d| !is_old(&d.0));
+        self.unknown.templates.retain(|t| !t["$ref"].as_str().is_some_and(is_old));
+    }
+
     /// Add a piece from the library to the end of a chain: the chain of the
     /// given monomer, or else the one drawn last. Returns the new monomers.
     pub fn append(&mut self, piece: &Struct, to: Option<Id>) -> BTreeSet<Id> {

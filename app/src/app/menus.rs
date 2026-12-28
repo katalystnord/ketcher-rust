@@ -129,6 +129,7 @@ impl Ketcher {
                 self.dialog = window;
             }
         }
+        self.monomer_menu(ui, &chosen);
         if self.is_macro {
             self.chain_menu(ui, &chosen);
         }

@@ -68,6 +68,11 @@ impl Struct {
         out
     }
 
+    /// Which of these monomers would change.
+    pub fn modified(&self, ids: &BTreeSet<Id>, how: &str, library: &Library) -> BTreeSet<Id> {
+        self.replacements(ids, how, library).into_iter().map(|r| r.0).collect()
+    }
+
     /// What each of these monomers becomes: the key of a template.
     fn replacements(
         &self,

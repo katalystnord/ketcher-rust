@@ -101,6 +101,8 @@ pub struct Panel {
     section: usize,
     /// Keys of the favorites.
     pub favorites: BTreeSet<String>,
+    /// Which presets to show: phosphate on the left, on the right, or none.
+    pub phosphates: [bool; 3],
     card_width: f32,
     /// The one in hand.
     chosen: Option<String>,
@@ -116,6 +118,7 @@ impl Default for Panel {
             layout: 0,
             section: 0,
             favorites: BTreeSet::new(),
+            phosphates: [false; 3],
             card_width: 71.0,
             chosen: None,
             rna: Rna::default(),
@@ -614,11 +617,15 @@ impl Panel {
                 0 => self.favorites.contains(&e.key),
                 t => place(e).0 == t,
             })
+            .filter(|(_, e)| self.tab != 2 || self.has_phosphate(e, library))
             .filter(|(_, e)| {
                 e.alias.to_lowercase().contains(&wanted)
                     || e.kind.name.to_lowercase().contains(&wanted)
             })
             .collect();
+        if self.tab == 2 {
+            self.phosphate_filter(ui);
+        }
         if found.is_empty() {
             let text = if self.tab == 0 && wanted.is_empty() {
                 "Click the star of a monomer to keep it here."
@@ -657,6 +664,40 @@ impl Panel {
             }
         }
         used
+    }
+
+    /// Whether the filter lets a preset through; all on is the same as all off.
+    fn has_phosphate(&self, e: &Entry, library: &Library) -> bool {
+        let wanted = self.phosphates;
+        if !e.is_preset || wanted == [wanted[0]; 3] {
+            return true;
+        }
+        let Some(preset) = library.preset(&e.key) else { return true };
+        match (&preset.parts[2], preset.is_left) {
+            (None, _) => wanted[2],
+            (Some(_), true) => wanted[0],
+            (Some(_), false) => wanted[1],
+        }
+    }
+
+    fn phosphate_filter(&mut self, ui: &mut Ui) {
+        let count = self.phosphates.iter().filter(|on| **on).count();
+        let title =
+            if count > 0 { format!("Filter presets ({count})") } else { "Filter presets".into() };
+        let button = egui::containers::menu::MenuButton::new(title);
+        let stay = egui::PopupCloseBehavior::CloseOnClickOutside;
+        let config = egui::containers::menu::MenuConfig::new().close_behavior(stay);
+        button.config(config).ui(ui, |ui| {
+            let names = ["5'-phosphate", "3'-phosphate", "No phosphate group"];
+            for (on, name) in self.phosphates.iter_mut().zip(names) {
+                ui.checkbox(on, name);
+            }
+            ui.separator();
+            if ui.button("Reset all").clicked() {
+                self.phosphates = [false; 3];
+                ui.close();
+            }
+        });
     }
 
     /// Cards under the letter of the natural monomer they come from.

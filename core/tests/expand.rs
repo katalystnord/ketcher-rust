@@ -104,3 +104,52 @@ fn a_monomer_shown_as_atoms_is_picked_up_by_its_atoms() {
     e.release(&p);
     assert!(e.selection.contains(&Item::Monomer(ids[0])));
 }
+
+#[test]
+fn neighbors_make_room_for_a_monomer_and_come_back() {
+    let mut s = peptide("AFA");
+    let ids: Vec<_> = s.monomers.ids().collect();
+    let before = s.clone();
+    let x = |s: &Struct, i: usize| s.monomers.get(ids[i]).unwrap().pos.x;
+    s.unfold(ids[1], true);
+    assert!(s.is_expanded(ids[1]) && !s.is_expanded(ids[0]));
+    let (left, right) = (x(&before, 0) - x(&s, 0), x(&s, 2) - x(&before, 2));
+    assert!(left > 0.5 && (left - right).abs() < 1e-9, "{left} {right}");
+    assert_eq!(x(&s, 1), x(&before, 1));
+    s.unfold(ids[1], false);
+    for i in 0..3 {
+        assert!((x(&s, i) - x(&before, i)).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn a_monomer_becomes_plain_atoms() {
+    let mut s = peptide("AAA");
+    let ids: Vec<_> = s.monomers.ids().collect();
+    s.ungroup_monomer(ids[1]);
+    assert_eq!((s.monomers.len(), s.links.len()), (2, 2));
+    // Without the hydrogen and the hydroxyl that the two bonds replace.
+    assert_eq!(s.atoms.len(), 5);
+    s.ungroup_monomer(ids[0]);
+    s.ungroup_monomer(ids[2]);
+    assert_eq!((s.monomers.len(), s.links.len()), (0, 0));
+    // One molecule: a tree has one bond less than it has atoms.
+    assert_eq!(s.bonds.len() + 1, s.atoms.len());
+}
+
+#[test]
+fn monomers_change_to_another_template_where_they_are() {
+    let mut s = peptide("ACA");
+    let ids: Vec<_> = s.monomers.ids().collect();
+    let same = s.same_monomers(ids[0]);
+    assert_eq!(same.iter().copied().collect::<Vec<_>>(), [ids[0], ids[2]]);
+    let mut value = s.template_of(ids[0]).unwrap().clone();
+    value["alias"] = "A_Copy".into();
+    // It has lost R2, so the first bond goes and the second stays.
+    value["attachmentPoints"].as_array_mut().unwrap().truncate(1);
+    s.use_template(&same, "monomerTemplate-A_Copy", &value);
+    let names: Vec<_> = s.monomers.values().map(|m| m.alias.as_str()).collect();
+    assert_eq!(names, ["A_Copy", "C", "A_Copy"]);
+    assert_eq!(s.links.len(), 1);
+    assert_eq!(s.unknown.defs.iter().filter(|d| d.0.starts_with("monomerTemplate-A")).count(), 1);
+}

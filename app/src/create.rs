@@ -1,8 +1,11 @@
 //! The Create Monomer dialog.
 
+use std::collections::BTreeSet;
+
 use egui::{Color32, Context, Stroke, vec2};
 use ketcher_core::create::{About, Draft, MOST_MODIFICATIONS, POINTS};
 use ketcher_core::geom::{Rect, v2};
+use ketcher_core::model::{Id, Struct};
 use ketcher_core::monomers::{Class, Library};
 use ketcher_core::scene::{Options, Scene};
 
@@ -28,15 +31,38 @@ pub struct CreateForm {
     pub about: About,
     /// Say what is wrong only after the first try.
     is_tried: bool,
+    /// The monomers on the canvas that are being changed, if any.
+    instances: BTreeSet<Id>,
 }
 
 impl CreateForm {
     pub fn new(draft: Draft) -> CreateForm {
-        CreateForm { draft, about: About::default(), is_tried: false }
+        CreateForm { draft, about: About::default(), is_tried: false, instances: BTreeSet::new() }
+    }
+
+    /// Change monomers on the canvas: they become a new monomer, for which
+    /// Ketcher proposes the old names with "_Copy".
+    pub fn of_instances(s: &Struct, first: Id, instances: BTreeSet<Id>) -> Option<CreateForm> {
+        let (mut draft, mut about) = Draft::of_template("", s.template_of(first)?)?;
+        draft.editing = None;
+        if about.name.is_empty() {
+            about.name = about.code.clone();
+        }
+        about.modifications.clear();
+        for text in [&mut about.code, &mut about.name, &mut about.helm, &mut about.biln] {
+            if !text.is_empty() {
+                text.push_str("_Copy");
+            }
+        }
+        Some(CreateForm { draft, about, is_tried: false, instances })
     }
 
     pub fn show(&mut self, app: &mut Ketcher, ctx: &Context) -> bool {
-        let title = if self.draft.editing.is_some() { "Edit Monomer" } else { "Create Monomer" };
+        let title = if self.draft.editing.is_some() || !self.instances.is_empty() {
+            "Edit Monomer"
+        } else {
+            "Create Monomer"
+        };
         let answer = window(ctx, title, 700.0, &["Submit", "Discard"], true, |ui| {
             ui.horizontal_top(|ui| {
                 self.picture(ui, app);
@@ -80,6 +106,10 @@ impl CreateForm {
         }
         app.library.add_own(&key, template.clone());
         app.worker.set_monomers(app.library.text());
+        if !self.instances.is_empty() {
+            app.editor.edit(|s| s.use_template(&self.instances, &key, &template));
+            return false;
+        }
         app.editor.edit(|s| {
             self.draft.replace(s, &key, &template);
         });

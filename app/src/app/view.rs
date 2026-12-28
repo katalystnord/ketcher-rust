@@ -194,10 +194,15 @@ impl Ketcher {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, theme::CANVAS);
         let view = self.view();
+        let lit = std::mem::take(&mut self.lit);
+        if !lit.is_empty() {
+            // It goes out again when the pointer leaves the entry.
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
         let e = &self.editor;
         let lights = Highlights { doc: &e.doc, scene: &e.scene, options: &e.options };
         if self.is_sequence() {
-            self.paint_sequence(ui, &painter);
+            self.paint_sequence(ui, &painter, &lit);
             let e = &self.editor;
             canvas::paint(&painter, &view, &e.scene, &e.doc, &mut self.pictures, 1.0);
             return;
@@ -207,6 +212,9 @@ impl Ketcher {
             lights.paint(&painter, &view, &Selection::from([*item]), fill, Stroke::NONE);
         }
         lights.paint(&painter, &view, &e.selection, canvas::SELECTED, Stroke::NONE);
+        // What the entry under the pointer in a menu is about.
+        let line = Stroke::new(1.2, canvas::HOVER_LINE);
+        lights.paint(&painter, &view, &lit, canvas::HOVERED, line);
         if let Some(item) = e.hover {
             let on = e.selection.contains(&item);
             let fill = if on { canvas::HOVERED } else { Color32::TRANSPARENT };

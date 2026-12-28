@@ -28,12 +28,12 @@ Compared with Ketcher 3.23.0-rc.1.
 | Antisense strands | done, through the canvas menu |
 | RNA builder | presets of a sugar, a base and a phosphate; saved to the library |
 | Macromolecules: calculated properties | done through Indigo: formula, mass, isoelectric point, extinction coefficient, hydrophobicity, melting temperature and monomer counts |
-| Expanding monomers to atoms | done: Indigo works out where the atoms go, the canvas draws them as one molecule, and folding them away needs no engine; one command for the whole canvas, not one monomer at a time |
+| Expanding monomers to atoms | done: Indigo works out where the atoms go, the canvas draws them as one molecule, and folding them away needs no engine; or a few at a time from the canvas menu, where their neighbors make room as in Ketcher; Remove Grouping turns them into plain atoms |
 | 3D viewer | works: turn, zoom, lines, balls and sticks, licorice; Apply keeps the new shape |
 | Structure recognition from images | not in Ketcher Desktop either: Ketcher needs a server for it |
 | Highlighting atoms and bonds in color | done, from the canvas menu; as in Ketcher the colors are not saved |
 | Opening the structures in a PowerPoint file | done: pick one of its ChemDraw structures from a list, as in Ketcher |
-| Macromolecules: Modify Amino Acids | done, from the canvas menu; the monomers it would change are not lit up while the menu is open |
+| Macromolecules: Modify Amino Acids | done, from the canvas menu |
 | Macromolecules: Arrange as a Ring | done, from the top bar, the canvas menu and Shift+Alt+C |
 | Macromolecules: the ruler for the length of rows | missing |
 | Macromolecules: other attachment points for a bond that is there | done, from the canvas menu |
@@ -42,6 +42,6 @@ Compared with Ketcher 3.23.0-rc.1.
 | Sequence layout: editing both strands in sync | done for typing, deleting and the RNA builder; the caret cannot go in the lower strand on its own yet, and Space and minus do not break a strand |
 | Sequence layout: replacing the selected letters by a monomer of the library | missing |
 | RNA presets: edit, duplicate and delete from the library's menu | done, with the phosphate on either side |
-| RNA presets: the filter by where the phosphate is | missing |
-| Editing one monomer, or all of its kind, on the canvas | missing |
+| RNA presets: the filter by where the phosphate is | done |
+| Editing one monomer, or all of its kind, on the canvas | done, from the canvas menu; making one new monomer out of several is missing |
 | Languages other than English | missing |
