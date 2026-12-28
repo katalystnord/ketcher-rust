@@ -54,6 +54,6 @@ Compared with Ketcher 3.23.0-rc.1.
   and stand across the chain on those two bonds. Clicking a bracket with the tool
   gives it the other shape; a double click with a selection tool opens the usual
   S-group window. Molfiles keep the shape in their own field for it (`SBT`), and
-  through that V3000 and ChemDraw files get it. In KET files it is a field of ours,
-  `brackets`, that Ketcher passes over: there the group looks like any other SRU
-  polymer. S-groups made the usual way look as they do in Ketcher.
+  through that V3000 and ChemDraw files get it. In KET files it is
+  written the way Indigo does from 1.52 on (`brackets`); Ketcher 3.23 passes over it
+  and shows the group like any other SRU polymer. S-groups made the usual way look as they do in Ketcher.

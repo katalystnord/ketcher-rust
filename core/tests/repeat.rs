@@ -144,6 +144,12 @@ fn the_shape_is_kept_in_files() {
         let mut s = chain(6);
         s.add_unit(&BTreeSet::from([2, 3]), shape);
         assert_eq!(units(&ket::read(&ket::write(&s)).unwrap()), units(&s));
+        // The way Indigo 1.52 reads and writes them; it refuses any other.
+        let v: serde_json::Value = serde_json::from_str(&ket::write(&s)).unwrap();
+        let name = if shape == Brackets::Round { "parenthetic" } else { "square" };
+        let one = serde_json::json!({ "type": name });
+        let both = serde_json::json!({ "opening": one, "closing": one });
+        assert_eq!(v["mol0"]["sgroups"][0]["brackets"], both);
         let text = mol::write(&s).unwrap();
         let n = i32::from(shape == Brackets::Round);
         assert!(text.contains(&format!("M  SBT  1   1   {n}\n")), "{text}");

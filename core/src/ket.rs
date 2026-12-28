@@ -30,6 +30,16 @@ fn err<T>(what: impl Into<String>) -> Result<T, KetError> {
     Err(KetError(what.into()))
 }
 
+/// The shape of a group's brackets, when both have the same. For one evening
+/// this program wrote it as a single word.
+fn brackets(v: &Value) -> Option<Brackets> {
+    let one = |key: &str| v.get(key)?.get("type")?.as_str();
+    match v.as_str().or_else(|| one("opening").filter(|a| one("closing") == Some(*a)))? {
+        "parenthetic" | "round" => Some(Brackets::Round),
+        _ => Some(Brackets::Square),
+    }
+}
+
 pub fn read(text: &str) -> Result<Struct, KetError> {
     let ket: Value = serde_json::from_str(text).map_err(|e| KetError(e.to_string()))?;
     let Some(root) = ket.get("root").and_then(Value::as_object) else {
@@ -297,11 +307,7 @@ pub(crate) fn read_molecule(v: &Value, rgroup: Option<u32>) -> Option<(Struct, V
             field_name: text("fieldName").unwrap_or_default(),
             field_value: text("fieldData").unwrap_or_default(),
             label_pos: None,
-            brackets: match text("brackets").as_deref() {
-                Some("round") => Some(Brackets::Round),
-                Some("square") => Some(Brackets::Square),
-                _ => None,
-            },
+            brackets: g.get("brackets").and_then(brackets),
         });
     }
     let note = |key: &str| v.get(key).filter(|v| !v.is_null()).cloned();
@@ -908,9 +914,10 @@ fn molecule(s: &Struct, atoms: &BTreeSet<Id>, body: &mut Obj) {
             _ => {}
         }
         if let Some(shape) = g.brackets.filter(|_| g.has_brackets()) {
-            // Ours alone: Ketcher and Indigo pass over it.
-            let name = if shape == Brackets::Round { "round" } else { "square" };
-            o.set("brackets", name);
+            // As Indigo writes it from 1.52 on, which leaves square ones out.
+            let name = if shape == Brackets::Round { "parenthetic" } else { "square" };
+            let one = json!({ "type": name });
+            o.set("brackets", json!({ "opening": one, "closing": one }));
         }
         groups.push(o.0.into());
     }
