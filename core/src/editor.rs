@@ -525,7 +525,20 @@ impl Editor {
             }
         }
         if wanted(Item::Monomer(0)) {
-            for (id, m) in s.monomers.iter() {
+            let expanded: BTreeSet<Id> = s.monomers.ids().filter(|id| s.is_expanded(*id)).collect();
+            // One shown as atoms is picked up anywhere on those atoms.
+            if !expanded.is_empty() {
+                for mark in &self.scene.marks {
+                    let Item::Monomer(id) = mark.item else { continue };
+                    let Some(r) = mark.form.bounds().filter(|_| expanded.contains(&id)) else {
+                        continue;
+                    };
+                    if r.scale(1.0 / scale).expand(0.1, 0.1).contains(p) {
+                        offer(0.05, REACH, Item::Monomer(id));
+                    }
+                }
+            }
+            for (id, m) in s.monomers.iter().filter(|(id, _)| !expanded.contains(id)) {
                 let d = m.pos.dist(p);
                 if d < REACH_OF_MONOMER {
                     // They are large, and cover what is under them.

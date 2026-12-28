@@ -71,3 +71,36 @@ fn the_flag_says_which_monomers_are_drawn_out() {
     s.set_monomer_expanded(ids[1], false);
     assert!(s.expanded_monomers().is_empty());
 }
+
+#[test]
+fn a_monomer_shown_as_atoms_is_picked_up_by_its_atoms() {
+    use ketcher_core::editor::{Editor, Pointer, SelectMode, Tool};
+    use ketcher_core::scene::Item;
+
+    let mut e = Editor::default();
+    e.edit(|s| *s = peptide("AC"));
+    e.choose(Tool::Select(SelectMode::Rectangle));
+    let ids: Vec<_> = e.doc.monomers.ids().collect();
+    e.edit(|s| s.set_monomer_expanded(ids[0], true));
+    e.refresh();
+
+    // An atom away from the middle of the monomer still picks the monomer.
+    let drawn = e.doc.monomer_atoms(ids[0]).unwrap();
+    let far = drawn
+        .atoms
+        .atoms
+        .values()
+        .max_by(|a, b| {
+            let of = |p: ketcher_core::geom::Vec2| p.dist(e.doc.monomers.get(ids[0]).unwrap().pos);
+            of(a.pos).total_cmp(&of(b.pos))
+        })
+        .unwrap()
+        .pos;
+    assert!(far.dist(e.doc.monomers.get(ids[0]).unwrap().pos) > 1.0, "an atom out on its own");
+    let p = Pointer { at: far, ..Default::default() };
+    e.hover(&p);
+    assert_eq!(e.hover, Some(Item::Monomer(ids[0])));
+    e.press(&p);
+    e.release(&p);
+    assert!(e.selection.contains(&Item::Monomer(ids[0])));
+}

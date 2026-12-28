@@ -32,6 +32,22 @@ pub struct Part {
     pub owner: BTreeMap<Id, Id>,
     /// Links that are bonds in here, and so are not drawn on their own.
     pub joined: Vec<Id>,
+    /// Where each attachment point of each monomer ended up.
+    pub points: BTreeMap<(Id, String), Id>,
+}
+
+impl Part {
+    /// Where a bond to this attachment point should end.
+    pub fn point_at(&self, monomer: Id, name: &str) -> Option<Vec2> {
+        let atom = self.points.get(&(monomer, name.to_string()))?;
+        Some(self.atoms.atoms.get(*atom)?.pos)
+    }
+
+    /// The atoms of one monomer.
+    pub fn atoms_of(&self, monomer: Id) -> impl Iterator<Item = Vec2> + '_ {
+        let mine = self.owner.iter().filter(move |(_, m)| **m == monomer);
+        mine.filter_map(|(a, _)| Some(self.atoms.atoms.get(*a)?.pos))
+    }
 }
 
 /// A monomer drawn out: its atoms, its bonds, and its attachment points.
@@ -167,6 +183,6 @@ impl Struct {
                 joined.push(link);
             }
         }
-        Some(Part { atoms: whole, owner, joined })
+        Some(Part { atoms: whole, owner, joined, points })
     }
 }

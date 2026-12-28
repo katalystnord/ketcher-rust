@@ -228,6 +228,7 @@ impl Scene {
 
     pub fn with_topology(s: &Struct, t: &Topology, o: &Options) -> Scene {
         let hidden = hidden_atoms(s);
+        let part = s.expanded_part();
         let mut b = Builder {
             s,
             t,
@@ -237,6 +238,7 @@ impl Scene {
             visible: BTreeSet::new(),
             flags: stereo_flags(s),
             hidden,
+            part,
         };
         b.images_and_shapes();
         for (id, atom) in s.atoms.iter() {
@@ -260,11 +262,11 @@ impl Scene {
         } else {
             b.monomers()
         }
-        let mut scene = b.scene;
+        let (mut scene, part) = (b.scene, b.part);
         // Monomers shown as atoms are drawn as the molecule they make, but
         // every mark belongs to the monomer it came from, which is still one
         // thing to pick up and move.
-        if let Some(part) = s.expanded_part() {
+        if let Some(part) = &part {
             let inside = Scene::new(&part.atoms, o);
             let owner = |a: Id| part.owner.get(&a).copied();
             let of = |mut m: Mark| {
@@ -376,6 +378,8 @@ struct Builder<'a> {
     visible: BTreeSet<Id>,
     flags: Flags,
     hidden: BTreeMap<Id, Id>,
+    /// The monomers that are shown as the atoms they are made of.
+    part: Option<crate::expand::Part>,
 }
 
 const BOND: u8 = 1;
