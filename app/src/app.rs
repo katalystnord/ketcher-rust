@@ -404,7 +404,13 @@ impl Ketcher {
             settings,
             dialog: None,
             worker,
-            libraries: Libraries::default(),
+            libraries: {
+                let mut libraries = Libraries::default();
+                if let Some(own) = storage.and_then(|s| s.get_string("templates")) {
+                    libraries.restore(own);
+                }
+                libraries
+            },
             pictures: Pictures::default(),
             own_checks: Vec::new(),
             active: "select-rectangle".into(),
@@ -456,7 +462,7 @@ impl Ketcher {
         self.view().back(p) * (1.0 / self.settings.bond_length)
     }
 
-    fn say(&mut self, title: &str, text: impl Into<String>) {
+    pub(crate) fn say(&mut self, title: &str, text: impl Into<String>) {
         self.dialog = Some(Dialog::message(title, text));
     }
 
@@ -1897,6 +1903,7 @@ impl eframe::App for Ketcher {
         eframe::set_value(storage, "settings", &self.settings);
         eframe::set_value(storage, "favorites", &self.panel.favorites);
         storage.set_string("monomers", self.library.own());
+        storage.set_string("templates", self.libraries.own().to_string());
     }
 }
 

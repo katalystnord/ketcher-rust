@@ -11,6 +11,7 @@ use ketcher_core::generics::GENERICS;
 use ketcher_core::geom::{Rect, Vec2, v2};
 use ketcher_core::library;
 use ketcher_core::model::*;
+use ketcher_core::mol;
 use ketcher_core::monomers::Kinds;
 use ketcher_core::scene::{Options, Scene, text_size};
 use ketcher_indigo::{Action, Properties};
@@ -103,6 +104,10 @@ pub enum Dialog {
     },
     Save(SaveForm),
     About,
+    SaveTemplate {
+        name: String,
+        trouble: Option<String>,
+    },
     Message {
         title: String,
         text: String,
@@ -893,6 +898,36 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
             });
             answer == Answer::Stay
         }
+        Dialog::SaveTemplate { name, trouble } => {
+            let ready = !name.trim().is_empty();
+            let buttons = &["Save", "Cancel"];
+            let answer = window(ctx, "Save to Templates", 420.0, buttons, ready, |ui| {
+                grid(ui, "save-template", |ui| {
+                    field(ui, "Template name", name, ready);
+                });
+                if let Some(e) = &trouble {
+                    ui.colored_label(theme::ERROR, e.as_str());
+                }
+                ui.label("It goes in the structure library, under Template Library.");
+                Answer::Stay
+            });
+            if answer != Answer::Apply {
+                answer == Answer::Stay
+            } else {
+                let mol = app.editor.doc.clone();
+                match app.libraries.keep(name, &mol) {
+                    Ok(()) => {
+                        let text = format!("\"{}\" is in the structure library now.", name.trim());
+                        app.say("Save to Templates", text);
+                        false
+                    }
+                    Err(e) => {
+                        *trouble = Some(e);
+                        true
+                    }
+                }
+            }
+        }
         Dialog::Message { title, text } => {
             let answer = window(ctx, title, 420.0, &["Close"], true, |ui| {
                 egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| ui.label(&*text));
@@ -1627,15 +1662,52 @@ fn periodic(
 pub struct Libraries {
     all: BTreeMap<usize, Vec<Rc<Template>>>,
     scenes: HashMap<(usize, usize), (Struct, Scene)>,
+    /// The templates the user has saved, as the file they are kept in.
+    own: String,
 }
 
 impl Libraries {
     pub fn get(&mut self, tab: usize) -> &[Rc<Template>] {
+        let own = self.own.clone();
         self.all.entry(tab).or_insert_with(|| {
-            library::read(
+            let mut all = library::read(
                 [library::STRUCTURES, library::FUNCTIONAL_GROUPS, library::SALTS_AND_SOLVENTS][tab],
-            )
+            );
+            // The user's own go in the first tab, as their own group.
+            if tab == 0 {
+                all.extend(library::read(&own));
+            }
+            all
         })
+    }
+
+    /// The templates the user has saved, as a file.
+    pub fn own(&self) -> &str {
+        &self.own
+    }
+
+    /// Take them back from a file, at the start.
+    pub fn restore(&mut self, text: String) {
+        self.own = text;
+        self.forget();
+    }
+
+    /// Keep one more, under a name of the user's choosing.
+    pub fn keep(&mut self, name: &str, mol: &Struct) -> Result<(), String> {
+        let mut text = mol::write(mol).map_err(|e| e.to_string())?;
+        // The first line of a molfile is its name.
+        let rest = text.find('\n').map(|i| text.split_off(i)).unwrap_or_default();
+        text = name.trim().to_string() + &rest;
+        let record = mol::SdfRecord { molfile: text, props: Vec::new() };
+        self.own += &mol::write_sdf(&[record]);
+        self.forget();
+        Ok(())
+    }
+
+    /// Read the libraries again, next time they are asked for.
+    fn forget(&mut self) {
+        self.all.clear();
+        self.scenes.clear();
     }
 
     fn drawing(&mut self, tab: usize, i: usize, o: &Options) -> &(Struct, Scene) {
@@ -1962,6 +2034,10 @@ fn save(app: &mut Ketcher, ctx: &Context, form: &mut SaveForm) -> bool {
         app.start_preview(form);
     }
     let ready = matches!(form.text, Some(Ok(_)));
+    // A template is one structure, drawn out: not a reaction, and not empty.
+    let doc = &app.editor.doc;
+    let keepable = !doc.atoms.is_empty() && !doc.is_reaction();
+    let mut to_templates = false;
     let buttons = &["Save to File...", "Cancel", "<Copy to Clipboard"];
     let ending = files::ending(form.format, app.editor.doc.is_reaction());
     let binary = matches!(files::SAVES[form.format].2, files::Save::Png);
@@ -1995,8 +2071,16 @@ fn save(app: &mut Ketcher, ctx: &Context, form: &mut SaveForm) -> bool {
                 ui.label(format!("An image on white, at {dpi} dots per inch."));
             }
         }
+        if theme::button(ui, "Save to Templates", false, keepable).clicked() && keepable {
+            to_templates = true;
+        }
         Answer::Stay
     });
+    if to_templates {
+        let name = form.name.clone();
+        app.dialog = Some(Dialog::SaveTemplate { name, trouble: None });
+        return false;
+    }
     let (copy, write) = (answer == Answer::Other, answer == Answer::Apply);
     if copy && binary {
         app.copy_image();

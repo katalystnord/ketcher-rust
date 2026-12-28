@@ -732,3 +732,35 @@ fn monomers_expand_to_atoms_and_fold_back() {
     h.state_mut().editor.undo();
     assert!(h.state().editor.doc.expanded_part().is_some(), "folding can be undone");
 }
+
+/// A structure of your own can be kept in the library and used again.
+#[test]
+fn a_structure_of_your_own_is_kept_as_a_template() {
+    let mut h = window();
+    wait(&mut h);
+    h.state_mut().read(b"CCO", Purpose::Open);
+    wait(&mut h);
+    if h.state().editor.doc.atoms.is_empty() {
+        eprintln!("SKIPPED: no engine to read with");
+        return;
+    }
+    let was = h.state_mut().libraries.get(0).len();
+
+    let mol = h.state().editor.doc.clone();
+    h.state_mut().libraries.keep("My ethanol", &mol).unwrap();
+    let kept = h.state().libraries.own().to_string();
+    assert!(kept.contains("My ethanol"), "{kept}");
+
+    // It is in the first tab of the library, in a group of its own.
+    let now = h.state_mut().libraries.get(0);
+    assert_eq!(now.len(), was + 1);
+    let mine = now.last().unwrap();
+    assert_eq!(mine.name, "My ethanol");
+    assert_eq!(mine.group, "User Templates");
+    assert_eq!(mine.mol.atoms.len(), 3);
+
+    // And it comes back from the file it is kept in.
+    let mut again = ketcher::dialogs::Libraries::default();
+    again.restore(kept);
+    assert_eq!(again.get(0).last().unwrap().name, "My ethanol");
+}

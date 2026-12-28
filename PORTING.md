@@ -8,7 +8,7 @@ Compared with Ketcher 3.23.0-rc.1.
 | Periodic table, extended table, atom lists | done |
 | Atom and bond properties, query features, custom queries | done |
 | Selecting (rectangle, lasso, whole structures, which Ketcher calls fragment selection), moving, rotating, flipping, joining | done |
-| Template library, functional groups, salts and solvents | done; saving your own is missing |
+| Template library, functional groups, salts and solvents | done, saving your own included: the Save window keeps the drawing under a name of your choosing, and it comes back in the first tab under User Templates; picking the attachment atom and bond, as Ketcher's own window lets you, is missing |
 | S-groups, data groups, abbreviations | done |
 | R-groups, logic, attachment points | done |
 | Reactions: arrows, multi-tailed arrows, plus, mapping, auto-mapping | done |
