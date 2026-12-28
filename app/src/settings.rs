@@ -162,6 +162,7 @@ impl Settings {
             },
             snake: false,
             sequence: false,
+            line: ketcher_core::scene::LINE,
         }
     }
 

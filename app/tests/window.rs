@@ -1,5 +1,7 @@
 //! The real window, driven with clicks and keys but without a screen.
 
+use std::collections::BTreeSet;
+
 use std::io::{Cursor, Write};
 use std::time::{Duration, Instant};
 
@@ -1133,4 +1135,32 @@ fn presets_are_filtered_by_their_phosphate() {
     press_button(&mut h, "Reset all");
     let all = library.entries.iter().filter(|e| e.is_preset).count();
     h.get_by_label(&format!("Presets ({all})"));
+}
+
+#[test]
+fn the_ruler_sets_how_many_go_in_a_row() {
+    let mut h = window();
+    with_peptides(&mut h, "ACDEFGHIKLMN", false);
+    press_button(&mut h, "Snake layout");
+    let rows = |h: &Window| {
+        let all = h.state().editor.doc.monomers.values();
+        let ys: BTreeSet<i64> = all.map(|m| (m.pos.y * 100.0) as i64).collect();
+        ys.len()
+    };
+    let handle = h.get_by_label("Row length").rect().center();
+    // A row less by five monomers.
+    let step = 60.0 * h.state().zoom;
+    let now = h.state().per_row();
+    drag(&mut h, handle, handle - vec2(5.0 * step, 0.0));
+    h.run_steps(3);
+    assert_eq!(h.state().panel.rows[0], now - 5);
+    assert_eq!(rows(&h), 12usize.div_ceil(now - 5));
+
+    // The sequence layout has a length of its own, in tens.
+    press_button(&mut h, "Sequence layout");
+    h.state_mut().set_row_length(12);
+    h.run_steps(3);
+    assert_eq!(h.state().panel.rows, [now - 5, 10]);
+    let ys: BTreeSet<i64> = h.state().letter_rows();
+    assert_eq!(ys.len(), 2);
 }

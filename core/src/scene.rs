@@ -153,6 +153,8 @@ pub struct Options {
     pub snake: bool,
     /// Chains are drawn as rows of letters.
     pub sequence: bool,
+    /// How many letters fit in a row of the sequence layout.
+    pub line: usize,
 }
 
 impl Default for Options {
@@ -185,6 +187,7 @@ impl Default for Options {
             valence_mode: ValenceMode::Default,
             snake: false,
             sequence: false,
+            line: LINE,
         }
     }
 }

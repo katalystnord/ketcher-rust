@@ -7,7 +7,7 @@ use super::*;
 use crate::monomers::Kinds;
 use crate::strands::{Block, Cell, Node, Sort};
 
-/// How many letters fit in a row.
+/// How many letters fit in a row, unless it is changed.
 pub const LINE: usize = 30;
 /// Space between letters, and the extra gap every ten of them.
 const STEP: f64 = 20.0;
@@ -54,13 +54,13 @@ pub struct Slot {
 
 /// Lay the blocks out, in pixels at Ketcher's scale, with every place a letter
 /// sits or could, the empty one at the end of each chain included.
-pub fn layout(blocks: &[Block]) -> (Vec<Letter>, Vec<Slot>) {
+pub fn layout(blocks: &[Block], line: usize) -> (Vec<Letter>, Vec<Slot>) {
     let (mut out, mut cells) = (Vec::new(), Vec::new());
     let mut y = START.y;
     for (b, block) in blocks.iter().enumerate() {
         // One more cell at the end, to type into.
         let count = block.columns.len() + 1;
-        for part in (0..count).collect::<Vec<usize>>().chunks(LINE) {
+        for part in (0..count).collect::<Vec<usize>>().chunks(line.max(1)) {
             for (i, c) in part.iter().enumerate() {
                 let x = START.x + i as f64 * STEP + (i / EVERY) as f64 * GAP;
                 let column = (*c < block.columns.len()).then_some(*c);
@@ -91,7 +91,7 @@ impl Builder<'_> {
         let s = self.s;
         let kinds = Kinds::of(s);
         let k = self.o.scale / 40.0;
-        let (letters, cells) = layout(&s.blocks(&kinds));
+        let (letters, cells) = layout(&s.blocks(&kinds), self.o.line);
         let numbers = numbering(&letters);
         for (i, l) in letters.iter().enumerate() {
             let item = Item::Monomer(l.node.first);

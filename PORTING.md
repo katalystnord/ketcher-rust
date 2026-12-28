@@ -35,7 +35,7 @@ Compared with Ketcher 3.23.0-rc.1.
 | Opening the structures in a PowerPoint file | done: pick one of its ChemDraw structures from a list, as in Ketcher |
 | Macromolecules: Modify Amino Acids | done, from the canvas menu |
 | Macromolecules: Arrange as a Ring | done, from the top bar, the canvas menu and Shift+Alt+C |
-| Macromolecules: the ruler for the length of rows | missing |
+| Macromolecules: the ruler for the length of rows | done |
 | Macromolecules: other attachment points for a bond that is there | done, from the canvas menu |
 | Sequence layout: Establish and Remove Hydrogen Bonds | done, from the canvas menu |
 | Sequence layout: Modify in RNA Builder | done |

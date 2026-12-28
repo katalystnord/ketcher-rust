@@ -101,6 +101,9 @@ pub struct Panel {
     section: usize,
     /// Keys of the favorites.
     pub favorites: BTreeSet<String>,
+    /// How long rows are in the snake and in the sequence layout; 0 in the
+    /// first is as many as fit the canvas.
+    pub rows: [usize; 2],
     /// Which presets to show: phosphate on the left, on the right, or none.
     pub phosphates: [bool; 3],
     card_width: f32,
@@ -118,6 +121,7 @@ impl Default for Panel {
             layout: 0,
             section: 0,
             favorites: BTreeSet::new(),
+            rows: [0, ketcher_core::scene::LINE],
             phosphates: [false; 3],
             card_width: 71.0,
             chosen: None,
@@ -173,6 +177,7 @@ impl Ketcher {
         self.is_macro = on;
         self.editor.options.snake = self.is_snake();
         self.editor.options.sequence = self.is_sequence();
+        self.editor.options.line = self.panel.rows[1];
         self.editor.refresh();
         self.panel.chosen = None;
         self.editor.cancel();
@@ -219,7 +224,10 @@ impl Ketcher {
         self.center_soon = true;
     }
 
-    pub(crate) fn per_row(&self) -> usize {
+    pub fn per_row(&self) -> usize {
+        if self.panel.rows[0] > 0 {
+            return self.panel.rows[0];
+        }
         ((self.canvas_width() / 60.0) as usize).saturating_sub(2).max(1)
     }
 

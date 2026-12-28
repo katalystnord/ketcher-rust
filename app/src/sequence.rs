@@ -1,5 +1,7 @@
 //! The sequence layout: the caret, typing, and strands that pair.
 
+use std::collections::BTreeSet;
+
 use egui::{Color32, Key, Modifiers, Pos2, Stroke, Ui};
 use ketcher_core::edit::Selection;
 use ketcher_core::geom::v2;
@@ -49,12 +51,23 @@ impl Ketcher {
     }
 
     /// Bring the places of the letters up to date.
+    /// How high each row of letters is, for tests.
+    pub fn letter_rows(&self) -> BTreeSet<i64> {
+        self.sequencing.letters.iter().map(|l| l.at.y as i64).collect()
+    }
+
+    /// Rows have another length now.
+    pub(crate) fn lay_out_letters_again(&mut self) {
+        self.sequencing.shown = self.editor.revision.wrapping_sub(1);
+        self.layout_now();
+    }
+
     fn layout_now(&mut self) {
         if self.sequencing.shown == self.editor.revision {
             return;
         }
         let kinds = Kinds::of(&self.editor.doc);
-        let (letters, slots) = layout(&self.editor.doc.blocks(&kinds));
+        let (letters, slots) = layout(&self.editor.doc.blocks(&kinds), self.panel.rows[1]);
         self.sequencing.shown = self.editor.revision;
         self.sequencing.letters = letters;
         self.sequencing.slots = slots;
@@ -133,7 +146,7 @@ impl Ketcher {
         let [left, right] = self.under();
         let under = if back { left } else { right };
         let under = under.into_iter().flat_map(|n| n.monomers);
-        let ids: std::collections::BTreeSet<Id> = node.monomers.into_iter().chain(under).collect();
+        let ids: BTreeSet<Id> = node.monomers.into_iter().chain(under).collect();
         let library = self.library.clone();
         self.editor.edit(|s| s.cut_out(&ids, &library));
         self.arrange();
@@ -240,7 +253,7 @@ impl Ketcher {
 
     pub fn delete_selected_letters(&mut self) {
         let chosen = self.editor.selection.clone();
-        let ids: std::collections::BTreeSet<Id> = chosen
+        let ids: BTreeSet<Id> = chosen
             .iter()
             .filter_map(|i| if let Item::Monomer(m) = i { Some(*m) } else { None })
             .collect();
@@ -323,7 +336,7 @@ impl Ketcher {
 
     /// Make the strand that pairs with what is selected.
     pub fn create_antisense(&mut self, is_dna: bool) {
-        let chosen: std::collections::BTreeSet<Id> = self
+        let chosen: BTreeSet<Id> = self
             .editor
             .selection
             .iter()
@@ -339,7 +352,7 @@ impl Ketcher {
 
     /// Whether an antisense strand can be made for what is selected.
     pub fn can_antisense(&self) -> bool {
-        let chosen: std::collections::BTreeSet<Id> = self
+        let chosen: BTreeSet<Id> = self
             .editor
             .selection
             .iter()

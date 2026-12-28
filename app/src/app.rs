@@ -99,6 +99,11 @@ impl Ketcher {
         if let Some(kept) = storage.and_then(|s| eframe::get_value(s, "favorites")) {
             panel.favorites = kept;
         }
+        if let Some([snake, line]) =
+            storage.and_then(|s| eframe::get_value::<[usize; 2]>(s, "rows"))
+        {
+            panel.rows = [snake, crate::ruler::whole_line(line)];
+        }
         if let Some(kept) = storage.and_then(|s| eframe::get_value(s, "phosphates")) {
             panel.phosphates = kept;
         }
@@ -161,6 +166,7 @@ impl Ketcher {
         self.editor.options = s.options();
         self.editor.options.snake = self.is_snake();
         self.editor.options.sequence = self.is_sequence();
+        self.editor.options.line = self.panel.rows[1];
         self.editor.rotation_step = s.rotation_step;
         self.settings = s;
         self.editor.refresh();
@@ -245,7 +251,11 @@ impl Ketcher {
                 });
             });
         }
-        egui::CentralPanel::no_frame().show(ui, |ui| self.canvas_ui(ui));
+        egui::CentralPanel::no_frame().show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            self.ruler(ui);
+            self.canvas_ui(ui);
+        });
         // The line below the toolbar, fading out over the canvas.
         for (i, gray) in [235, 239, 242, 246, 248, 250, 251].into_iter().enumerate() {
             let y = under.bottom() + i as f32;
@@ -288,6 +298,7 @@ impl eframe::App for Ketcher {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, "settings", &self.settings);
         eframe::set_value(storage, "favorites", &self.panel.favorites);
+        eframe::set_value(storage, "rows", &self.panel.rows);
         eframe::set_value(storage, "phosphates", &self.panel.phosphates);
         storage.set_string("monomers", self.library.own());
         storage.set_string("templates", self.libraries.own().to_string());

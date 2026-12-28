@@ -10,6 +10,7 @@ pub mod icons;
 pub mod macromolecules;
 pub mod properties;
 pub mod rich;
+pub mod ruler;
 pub mod sequence;
 pub mod settings;
 pub mod slides;
