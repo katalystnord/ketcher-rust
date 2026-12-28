@@ -19,7 +19,7 @@ Compared with Ketcher 3.23.0-rc.1.
 | SVG and PNG | written here |
 | Layout, clean up, aromatize, CIP, hydrogens, check, calculated values | through Indigo |
 | Settings, ACS preset | done, including saving and loading a settings file with Ketcher's own names |
-| Haptic bonds | missing; kept in KET files, not shown |
+| Haptic bonds | drawn, as the plain lines Ketcher draws, from the atom to the middle of the group it is bonded to; kept in KET files; drawing a new one is missing |
 | Macromolecules: monomer library, drawing, placing, bonds, selecting, moving, copying | done |
 | HELM, sequences, FASTA, IDT, AxoLabs, BILN | through Indigo |
 | Snake layout | done, double strands lined up, side chains read after the chain they leave; their bonds are drawn straight, not routed around |

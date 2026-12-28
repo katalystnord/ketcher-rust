@@ -369,3 +369,46 @@ fn structure_selection_takes_whole_molecules() {
     drag(&mut e, at(-3.0, -2.0), at(11.0, 0.1));
     assert_eq!(atoms(&e), 12);
 }
+
+#[test]
+fn a_haptic_bond_is_drawn() {
+    use ketcher_core::scene::{Form, Item, Options, Scene, Seg};
+
+    let atom = |l: &str, x: f64| serde_json::json!({"label": l, "location": [x, 0.0, 0.0]});
+    let ket = serde_json::json!({
+        "root": {
+            "nodes": [{"$ref": "mol0"}, {"$ref": "mol1"}],
+            "connections": [{
+                "type": "haptic",
+                "endpoint1": {"moleculeId": "mol0", "atomId": "0"},
+                "endpoint2": {"moleculeId": "mol1", "attachmentGroupId": "0"},
+            }],
+        },
+        "mol0": {"type": "molecule", "atoms": [atom("Fe", 0.0)]},
+        "mol1": {
+            "type": "molecule",
+            "atoms": [atom("C", 2.0), atom("C", 3.0), atom("C", 4.0)],
+            "bonds": [{"type": 1, "atoms": [0, 1]}, {"type": 1, "atoms": [1, 2]}],
+            "attachmentGroups": [{"id": "0", "atoms": [1, 2]}],
+        },
+    });
+    let s = ketcher_core::ket::read(&ket.to_string()).unwrap();
+    let o = Options::default();
+    let scene = Scene::new(&s, &o);
+    let lines: Vec<&[Seg]> = scene
+        .marks
+        .iter()
+        .filter(|m| m.item == Item::Decoration)
+        .filter_map(|m| match &m.form {
+            Form::Path(segs, _) => Some(segs.as_slice()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lines.len(), 1, "one line, to the group");
+    let [Seg::Move(a), Seg::Line(b)] = lines[0] else { panic!("a line of two points") };
+    // It runs from the iron, clear of its label, to the middle of the two
+    // atoms of the group: from about 0 to 3.5 bond lengths along.
+    assert!((a.y - b.y).abs() < 0.01, "level: {a:?} {b:?}");
+    assert!(a.x > 0.0 && a.x < 0.6 * o.scale, "starts clear of Fe: {a:?}");
+    assert!((b.x - 3.5 * o.scale).abs() < 0.01, "ends in the middle: {b:?}");
+}
