@@ -8,10 +8,12 @@ use ketcher_core::edit::Selection;
 use ketcher_core::ket;
 use ketcher_core::model::Id;
 use ketcher_core::scene::Item;
+use ketcher_core::strands::Node;
 use ketcher_indigo::Action;
 
 use crate::app::Ketcher;
 use crate::dialogs::{Agreed, Dialog};
+use crate::macromolecules::Rna;
 use crate::worker::{Output, Purpose};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -23,6 +25,12 @@ pub enum ChainChange {
     },
     AddHydrogenBonds(Vec<[Id; 2]>),
     RemoveHydrogenBonds(Vec<Id>),
+    /// What the RNA builder has for the letters of a sequence.
+    Rebuild {
+        letters: Vec<Node>,
+        parts: [Option<String>; 3],
+        in_sync: bool,
+    },
 }
 
 fn monomers(chosen: &Selection) -> BTreeSet<Id> {
@@ -52,6 +60,15 @@ impl Ketcher {
                 self.change_or_ask(ask, ChainChange::RemoveHydrogenBonds(bonds));
             }
         }
+        if self.is_sequence() {
+            let letters = self.editor.doc.letters_of(&ids);
+            let modify = Button::new("Modify in RNA Builder...");
+            if letters.nodes.iter().any(Node::is_nucleic)
+                && ui.add_enabled(letters.is_only_nucleic, modify).clicked()
+            {
+                self.modify_letters(letters.nodes);
+            }
+        }
         let types = self.editor.doc.modifications(&ids, &self.library);
         if !types.is_empty() {
             ui.menu_button("Modify Amino Acids", |ui| {
@@ -74,7 +91,7 @@ impl Ketcher {
         }
     }
 
-    fn change_or_ask(&mut self, ask: Option<(&str, &str)>, change: ChainChange) {
+    pub(crate) fn change_or_ask(&mut self, ask: Option<(&str, &str)>, change: ChainChange) {
         match ask {
             Some((title, text)) => {
                 let (title, text) = (title.into(), text.into());
@@ -91,6 +108,9 @@ impl Ketcher {
         self.editor.edit(|s| {
             match change {
                 ChainChange::Modify { ids, how } => s.modify_amino_acids(ids, how, &library),
+                ChainChange::Rebuild { letters, parts, in_sync } => {
+                    s.rebuild(letters, parts, *in_sync, &library);
+                }
                 ChainChange::AddHydrogenBonds(pairs) => {
                     for [a, b] in pairs {
                         s.add_link((*a, ""), (*b, ""), true);
@@ -104,6 +124,9 @@ impl Ketcher {
                 s.arrange_in_rows(n);
             }
         });
+        if matches!(change, ChainChange::Rebuild { .. }) {
+            self.panel.rna = Rna::default();
+        }
     }
 
     /// A ring has to be selected, and nothing but monomers.

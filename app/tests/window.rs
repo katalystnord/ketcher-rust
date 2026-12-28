@@ -996,3 +996,63 @@ fn presets_are_copied_changed_and_deleted() {
     assert!(!h.state().library.has_preset("A_Copy"));
     assert!(h.state().library.has_preset("A"));
 }
+
+#[test]
+fn both_strands_are_edited_and_rebuilt_together() {
+    let mut h = window();
+    let ctx = h.ctx.clone();
+    h.state_mut().set_macro(&ctx, true);
+    h.run_steps(3);
+    press_button(&mut h, "Sequence layout");
+    for letter in ["a", "c", "g"] {
+        type_key(&mut h, letter);
+        h.run_steps(2);
+    }
+    run(&mut h, "select-all");
+    h.state_mut().create_antisense(false);
+    h.state_mut().editor.selection.clear();
+    h.run_steps(3);
+    let rows = |h: &Window| {
+        let doc = &h.state().editor.doc;
+        let blocks = doc.blocks(&ketcher_core::monomers::Kinds::of(doc));
+        [0, 1].map(|row| {
+            let letters = blocks[0].columns.iter().filter_map(|c| c[row].node());
+            letters.map(|n| n.letter.as_str()).collect::<String>()
+        })
+    };
+    assert_eq!(rows(&h), ["ACG", "UGC"]);
+    h.state_mut().sequencing.caret = 1;
+    type_key(&mut h, "u");
+    h.run_steps(3);
+    assert_eq!(rows(&h), ["AUCG", "UAGC"]);
+    let modifiers = Modifiers::NONE;
+    let key = Key::Backspace;
+    h.event(Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
+    h.run_steps(3);
+    assert_eq!(rows(&h), ["ACG", "UGC"]);
+
+    // On its own, a strand leaves the other alone.
+    press_button(&mut h, "Sync");
+    type_key(&mut h, "u");
+    h.run_steps(3);
+    assert_eq!(rows(&h), ["AUCG", "UGC"]);
+    run(&mut h, "undo");
+    press_button(&mut h, "Sync");
+
+    // The first letter gets another base, and so does the one below it.
+    let doc = &h.state().editor.doc;
+    let first = doc.sequences(&ketcher_core::monomers::Kinds::of(doc))[0][0].clone();
+    h.state_mut().modify_letters(vec![first]);
+    h.run_steps(3);
+    press_button(&mut h, "Base: A");
+    // The heading above the card says the same.
+    let card = egui::accesskit::Role::Button;
+    h.get_by_role_and_label(card, "G").scroll_to_me();
+    h.run_steps(20);
+    h.get_by_role_and_label(card, "G").click();
+    h.run_steps(3);
+    press_button(&mut h, "Update");
+    press_button(&mut h, "Yes");
+    assert_eq!(rows(&h), ["GCG", "CGC"]);
+    assert!(!h.state().panel.rna.editing);
+}

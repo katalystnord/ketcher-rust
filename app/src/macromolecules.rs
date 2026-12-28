@@ -6,11 +6,14 @@ use std::rc::Rc;
 use egui::{Color32, Rect, Sense, Stroke, Ui, vec2};
 use ketcher_core::create::Draft;
 use ketcher_core::editor::Tool;
+use ketcher_core::model::Id;
 use ketcher_core::monomers::{Class, Entry, Kind, Library, Preset};
 use ketcher_core::scene::monomer_colors;
+use ketcher_core::strands::{Node, Sort};
 
 use crate::app::{Ketcher, chevron};
 use crate::canvas;
+use crate::chains::ChainChange;
 use crate::create::CreateForm;
 use crate::dialogs::{Agreed, Dialog};
 use crate::theme;
@@ -49,6 +52,9 @@ pub struct Rna {
     side: Option<bool>,
     /// Key of the preset being changed, if it is not a new one.
     replaces: Option<String>,
+    /// Letters of a sequence being changed, instead of a preset, and what
+    /// their parts are called.
+    letters: Option<(Vec<Node>, [String; 3])>,
 }
 
 impl Rna {
@@ -69,6 +75,9 @@ impl Rna {
     }
 
     fn is_ready(&self, library: &Library) -> bool {
+        if self.letters.is_some() {
+            return self.parts.iter().any(Option::is_some);
+        }
         let [sugar, base, phosphate] = self.parts.each_ref().map(Option::is_some);
         let is_named = !self.name.trim().is_empty();
         sugar && (base || phosphate) && is_named && self.is_left(library).is_some()
@@ -288,9 +297,12 @@ impl Ketcher {
         if self.panel.rna.editing && matches!(how, Use::Take) {
             let slot = SLOTS.iter().position(|s| s.2 == entry.kind.class);
             if let Some(slot) = slot {
+                if let Some(why) = self.cannot_use(entry) {
+                    return self.say_rna(why);
+                }
                 self.panel.rna.parts[slot] = Some(key);
                 self.panel.rna.slot = slot;
-                if !self.panel.rna.renamed {
+                if !self.panel.rna.renamed && self.panel.rna.letters.is_none() {
                     let parts = self.panel.rna.parts.clone();
                     self.panel.rna.name =
                         self.library.preset_name(parts.each_ref().map(|p| p.as_deref()));
@@ -358,7 +370,85 @@ impl Ketcher {
         }
     }
 
+    /// Open the letters of a sequence in the builder.
+    pub fn modify_letters(&mut self, nodes: Vec<Node>) {
+        let doc = &self.editor.doc;
+        let alias = |id: Option<Id>| {
+            id.and_then(|id| doc.monomers.get(id)).map_or(String::new(), |m| m.alias.clone())
+        };
+        let mut names: [BTreeSet<String>; 3] = Default::default();
+        for (i, n) in nodes.iter().enumerate() {
+            if n.is_nucleic() {
+                names[0].insert(alias(Some(n.first)));
+                names[1].insert(alias(n.base));
+            }
+            let leads = n.sort == Sort::Nucleoside
+                && nodes.get(i + 1).is_some_and(|n| n.sort == Sort::Phosphate);
+            if !leads {
+                let bare = n.sort == Sort::Nucleoside;
+                names[2].insert(alias((!bare).then_some(n.last)));
+            }
+        }
+        let names = names.map(|n| match n.len() {
+            0 | 1 => n.into_iter().next().unwrap_or_default(),
+            _ => "[multiple]".into(),
+        });
+        let count = nodes.iter().filter(|n| n.is_nucleic()).count();
+        let name = match count {
+            1 => format!("{}({}){}", names[0], names[1], names[2]),
+            n => format!("{n} nucleotides"),
+        };
+        let letters = Some((nodes, names));
+        self.panel.rna = Rna { editing: true, name, letters, ..Rna::default() };
+        self.panel.is_hidden = false;
+        self.panel.tab = 2;
+        self.panel.section = 1;
+    }
+
+    /// Why a monomer cannot go in the letters being changed.
+    fn cannot_use(&self, entry: &Entry) -> Option<&'static str> {
+        let (nodes, _) = self.panel.rna.letters.as_ref()?;
+        let doc = &self.editor.doc;
+        let ids = nodes.iter().map(|n| n.first).collect();
+        if entry.kind.class == Class::Base
+            && self.sequencing.in_sync
+            && doc.letters_of(&ids).has_pairs
+        {
+            return Some(
+                "Modification of bases is disabled in sync mode when both the sense and \
+                 antisense strands are selected. Go to non-sync mode for base modification.",
+            );
+        }
+        let fits = doc.part_fits(nodes, entry);
+        (!fits).then_some("This monomer lacks attachment points that are in use.")
+    }
+
+    fn update_letters(&mut self) {
+        let Some((nodes, _)) = &self.panel.rna.letters else { return };
+        let parts = self.panel.rna.parts.clone();
+        let count = nodes.iter().filter(|n| n.is_nucleic()).count();
+        let across = if self.sequencing.in_sync {
+            self.editor.doc.mirrored(nodes, parts[1].as_deref(), &self.library)
+        } else {
+            0
+        };
+        let text = match across {
+            0 => format!("You are going to modify {count} nucleotides. Are you sure?"),
+            n => format!(
+                "You are going to modify {count} nucleotides, and that will change {n} \
+                 additional nucleotides. Are you sure?"
+            ),
+        };
+        let in_sync = self.sequencing.in_sync;
+        let change = ChainChange::Rebuild { letters: nodes.clone(), parts, in_sync };
+        let ask = (count > 1 || across > 0).then_some(("Update sequence", text.as_str()));
+        self.change_or_ask(ask, change);
+    }
+
     fn save_preset(&mut self) {
+        if self.panel.rna.letters.is_some() {
+            return self.update_letters();
+        }
         let rna = &self.panel.rna;
         let Some(is_left) = rna.is_left(&self.library) else { return };
         let preset = Preset { name: rna.name.trim().into(), parts: rna.parts.clone(), is_left };
@@ -424,15 +514,21 @@ impl Panel {
                 }
                 return;
             }
-            let field = theme::line(&mut self.rna.name).hint_text("Name your structure");
-            if ui.add(field.desired_width(ui.available_width())).changed() {
-                self.rna.renamed = true;
+            if self.rna.letters.is_some() {
+                ui.label(theme::bold(&self.rna.name));
+            } else {
+                let field = theme::line(&mut self.rna.name).hint_text("Name your structure");
+                if ui.add(field.desired_width(ui.available_width())).changed() {
+                    self.rna.renamed = true;
+                }
             }
             for (at, (icon, name, class)) in SLOTS.iter().enumerate() {
                 let chosen = self.rna.parts[at]
                     .as_ref()
                     .and_then(|k| library.entries.iter().find(|e| &e.key == k))
-                    .map(|e| e.alias.clone());
+                    .map(|e| e.alias.clone())
+                    .or_else(|| Some(self.rna.letters.as_ref()?.1[at].clone()))
+                    .filter(|name| !name.is_empty());
                 let (rect, r) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
                 let text = chosen.clone().unwrap_or_else(|| "Not selected".into());
@@ -474,7 +570,7 @@ impl Panel {
                     self.section = at + 1;
                 }
             }
-            if self.rna.parts[2].is_some() {
+            if self.rna.parts[2].is_some() && self.rna.letters.is_none() {
                 let sides = library.phosphate_sides(&self.rna.parts);
                 let now = self.rna.is_left(library);
                 let names = ["Phosphate on the left", "Phosphate on the right"];
@@ -496,7 +592,11 @@ impl Panel {
                     done = Some(Build::Cancel);
                 }
                 let ready = self.rna.is_ready(library);
-                let name = if self.rna.replaces.is_some() { "Save" } else { "Add to presets" };
+                let name = match (&self.rna.letters, &self.rna.replaces) {
+                    (Some(_), _) => "Update",
+                    (_, Some(_)) => "Save",
+                    _ => "Add to presets",
+                };
                 if theme::button(ui, name, true, ready).clicked() && ready {
                     done = Some(Build::Save);
                 }

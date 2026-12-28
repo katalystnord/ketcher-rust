@@ -38,7 +38,9 @@ Compared with Ketcher 3.23.0-rc.1.
 | Macromolecules: the ruler for the length of rows | missing |
 | Macromolecules: other attachment points for a bond that is there | missing |
 | Sequence layout: Establish and Remove Hydrogen Bonds | done, from the canvas menu |
-| Sequence layout: Modify in RNA Builder, editing both strands in sync | missing |
+| Sequence layout: Modify in RNA Builder | done |
+| Sequence layout: editing both strands in sync | done for typing, deleting and the RNA builder; the caret cannot go in the lower strand on its own yet, and Space and minus do not break a strand |
+| Sequence layout: replacing the selected letters by a monomer of the library | missing |
 | RNA presets: edit, duplicate and delete from the library's menu | done, with the phosphate on either side |
 | RNA presets: the filter by where the phosphate is | missing |
 | Editing one monomer, or all of its kind, on the canvas | missing |

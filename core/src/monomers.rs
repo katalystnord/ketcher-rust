@@ -369,8 +369,9 @@ impl Struct {
     /// Make a monomer one of another kind, where it is and with its bonds.
     pub(crate) fn put_template(&mut self, id: Id, key: &str, library: &Library) {
         let Some(v) = library.template(key) else { return };
-        self.add_template(key, v);
+        library.define(self, key, v);
         if let Some(m) = self.monomers.get_mut(id) {
+            m.value.insert("type".into(), monomer_type(v).into());
             m.template = text(v, "id").into();
             m.alias = text(v, "alias").into();
         }
@@ -601,6 +602,12 @@ impl Struct {
 
 // ---- the library ----
 
+/// What a monomer made from a template is called in KET.
+fn monomer_type(template: &Value) -> &'static str {
+    let is_choice = template["type"] == "ambiguousMonomerTemplate";
+    if is_choice { "ambiguousMonomer" } else { "monomer" }
+}
+
 /// Something to pick from the library.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -786,6 +793,11 @@ impl Library {
         self.own.iter().any(|k| k == key)
     }
 
+    /// The entry of a key.
+    pub fn entry(&self, key: &str) -> Option<&Entry> {
+        self.entries.iter().find(|e| e.key == key)
+    }
+
     /// One template, as it is written in the library.
     pub fn template(&self, key: &str) -> Option<&Value> {
         self.all.get(key)
@@ -911,8 +923,8 @@ impl Library {
         all.map(|(k, v)| (k.as_str(), v, kind(v, &|_| None)))
     }
 
-    pub(crate) fn add(&self, s: &mut Struct, key: &str, pos: Vec2) -> Option<Id> {
-        let v = self.all.get(key)?;
+    /// Add a template to a document, with those it is a choice of.
+    fn define(&self, s: &mut Struct, key: &str, v: &Value) {
         s.add_template(key, v);
         for id in options(v) {
             let key = format!("monomerTemplate-{id}");
@@ -920,9 +932,12 @@ impl Library {
                 s.add_template(&key, v);
             }
         }
-        let is_choice = v["type"] == "ambiguousMonomerTemplate";
-        let kind = if is_choice { "ambiguousMonomer" } else { "monomer" };
-        let Value::Object(value) = json!({"type": kind}) else { return None };
+    }
+
+    pub(crate) fn add(&self, s: &mut Struct, key: &str, pos: Vec2) -> Option<Id> {
+        let v = self.all.get(key)?;
+        self.define(s, key, v);
+        let Value::Object(value) = json!({"type": monomer_type(v)}) else { return None };
         let (template, alias) = (text(v, "id").into(), text(v, "alias").into());
         Some(s.monomers.add(Monomer { template, alias, pos, value }))
     }

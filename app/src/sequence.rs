@@ -16,6 +16,8 @@ pub struct Sequencing {
     pub caret: usize,
     /// The letters typed are RNA, DNA or amino acids.
     pub how: Typing,
+    /// What happens to one strand happens to the other.
+    pub in_sync: bool,
     /// The next letter starts a chain of its own.
     new_chain: bool,
     /// The layout, and the state of the document it was made for.
@@ -29,6 +31,7 @@ impl Default for Sequencing {
         Sequencing {
             caret: 0,
             how: Typing::Rna,
+            in_sync: true,
             new_chain: false,
             shown: u64::MAX,
             letters: Vec::new(),
@@ -78,6 +81,22 @@ impl Ketcher {
         (before.map(|l| l.node.clone()), after.map(|l| l.node.clone()))
     }
 
+    /// The letters of the lower strand to the left and right of the caret.
+    fn under(&self) -> [Option<Node>; 2] {
+        let slot = self.sequencing.slots.get(self.sequencing.caret);
+        let Some(slot) = slot.filter(|_| self.sequencing.in_sync && !self.sequencing.new_chain)
+        else {
+            return [None, None];
+        };
+        let end = self.sense_of(slot.block).last().map_or(0, |l| l.index + 1);
+        let column = slot.column.unwrap_or(end);
+        let at = |index: Option<usize>| {
+            let mut all = self.sequencing.letters.iter().filter(|l| l.block == slot.block);
+            all.find(|l| l.row == 1 && Some(l.index) == index).map(|l| l.node.clone())
+        };
+        [at(column.checked_sub(1)), at(Some(column))]
+    }
+
     /// The letter the caret stands before, or the one before it.
     fn letter_at(&self, back: bool) -> Option<Node> {
         let (before, after) = self.around();
@@ -86,10 +105,11 @@ impl Ketcher {
 
     fn type_letter(&mut self, c: char) {
         let (before, after) = self.around();
+        let [left, right] = self.under();
         let (how, library) = (self.sequencing.how, self.library.clone());
-        let done = self
-            .editor
-            .edit(|s| s.insert_letter(c, before.as_ref(), after.as_ref(), how, &library));
+        let before = [before.as_ref(), left.as_ref()];
+        let after = [after.as_ref(), right.as_ref()];
+        let done = self.editor.edit(|s| s.insert_in_sync(c, before, after, how, &library));
         match done {
             Ok((_, node)) => {
                 self.sequencing.new_chain = false;
@@ -109,7 +129,10 @@ impl Ketcher {
 
     fn remove_letter(&mut self, back: bool) {
         let Some(node) = self.letter_at(back) else { return };
-        let ids: std::collections::BTreeSet<Id> = node.monomers.iter().copied().collect();
+        let [left, right] = self.under();
+        let under = if back { left } else { right };
+        let under = under.into_iter().flat_map(|n| n.monomers);
+        let ids: std::collections::BTreeSet<Id> = node.monomers.into_iter().chain(under).collect();
         let library = self.library.clone();
         self.editor.edit(|s| s.cut_out(&ids, &library));
         self.arrange();
@@ -164,7 +187,7 @@ impl Ketcher {
 
     /// Keys that belong to the sequence layout. Returns whether it took them.
     pub fn sequence_keys(&mut self, ctx: &egui::Context) -> bool {
-        if self.dialog.is_some() || ctx.egui_wants_keyboard_input() {
+        if self.dialog.is_some() || self.panel.rna.editing || ctx.egui_wants_keyboard_input() {
             return false;
         }
         self.layout_now();
@@ -284,6 +307,14 @@ impl Ketcher {
             let on = self.sequencing.how == how;
             if theme::button(ui, how.name(), on, true).clicked() {
                 self.sequencing.how = how;
+            }
+        }
+        self.layout_now();
+        if self.sequencing.letters.iter().any(|l| l.row == 1) {
+            let on = self.sequencing.in_sync;
+            let r = theme::button(ui, "Sync", on, true);
+            if r.on_hover_text("Edit both strands together").clicked() {
+                self.sequencing.in_sync = !on;
             }
         }
     }

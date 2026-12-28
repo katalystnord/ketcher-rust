@@ -299,3 +299,57 @@ fn hydrogen_bonds_of_strands_go_and_come_back() {
     s.add_link((pairs[0][0], ""), (pairs[0][1], ""), true);
     assert_eq!(s.hydrogen_bonds(&sense).len(), 3);
 }
+
+fn key(alias: &str, class: Class) -> Option<String> {
+    let fits = |e: &&ketcher_core::monomers::Entry| {
+        e.alias == alias && e.kind.class == class && !e.is_preset && e.kind.choices == 0
+    };
+    Library::get().entries.iter().find(fits).map(|e| e.key.clone())
+}
+
+#[test]
+fn the_builder_changes_letters_and_what_pairs_with_them() {
+    let library = Library::get();
+    let mut s = rna("ACG");
+    let sense = all(&s);
+    s.add_antisense(&sense, false, library);
+    assert_eq!(rows(&s), [["ACGp".to_string(), "UGCp".to_string()]]);
+    let first: BTreeSet<Id> = s.sequences(&Kinds::of(&s))[0][0].monomers.iter().copied().collect();
+    let letters = s.letters_of(&first);
+    assert!(letters.is_only_nucleic && !letters.has_pairs);
+    assert!(s.letters_of(&all(&s)).has_pairs);
+
+    let base = key("G", Class::Base);
+    assert_eq!(s.mirrored(&letters.nodes, base.as_deref(), library), 1);
+    let mut alone = s.clone();
+    alone.rebuild(&letters.nodes, &[None, base.clone(), None], false, library);
+    assert_eq!(rows(&alone), [["GCGp".to_string(), "UGCp".to_string()]]);
+    s.rebuild(&letters.nodes, &[key("dR", Class::Sugar), base, None], true, library);
+    assert_eq!(rows(&s), [["GCGp".to_string(), "CGCp".to_string()]]);
+    assert_eq!(s.monomers.get(letters.nodes[0].first).unwrap().alias, "dR");
+}
+
+#[test]
+fn a_nucleoside_gets_the_phosphate_it_lacks() {
+    let library = Library::get();
+    let mut s = rna("A");
+    let phosphate = s.monomers.iter().find(|(_, m)| m.alias == "P").unwrap().0;
+    s.delete(&[ketcher_core::scene::Item::Monomer(phosphate)].into());
+    let letters = s.letters_of(&all(&s));
+    assert_eq!(letters.nodes[0].sort, Sort::Nucleoside);
+    s.rebuild(&letters.nodes, &[None, None, key("P", Class::Phosphate)], true, library);
+    assert_eq!((s.monomers.len(), s.links.len()), (3, 2));
+}
+
+#[test]
+fn a_letter_goes_in_both_strands() {
+    let library = Library::get();
+    let mut s = rna("AC");
+    s.add_antisense(&all(&s), false, library);
+    let blocks = s.blocks(&Kinds::of(&s));
+    let [left, right] = [0, 1].map(|i| [0, 1].map(|row| blocks[0].columns[i][row].node()));
+    let how = ketcher_core::strands::Typing::Rna;
+    s.insert_in_sync('G', left, right, how, library).unwrap();
+    assert_eq!(rows(&s), [["AGCp".to_string(), "UCGp".to_string()]]);
+    assert_eq!(s.links.values().filter(|l| l.is_hydrogen()).count(), 3);
+}
