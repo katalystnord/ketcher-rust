@@ -342,6 +342,25 @@ impl Struct {
         self.update_stereo(&[id]);
     }
 
+    /// Two bonds with new carbons, in the widest gap between the bonds there are.
+    pub fn add_two_methyls(&mut self, atom: Id) {
+        let pos = self.pos(atom);
+        let near = self.neighbors(atom);
+        let mut angles: Vec<f64> = near.iter().map(|n| (self.pos(*n) - pos).angle()).collect();
+        if angles.is_empty() {
+            angles.push(PI / 2.0);
+        }
+        angles.sort_by(f64::total_cmp);
+        let next = angles.iter().skip(1).copied().chain([angles[0] + TAU]);
+        let gaps = angles.iter().zip(next).map(|(a, b)| (b - a, *a));
+        let (gap, from) = gaps.max_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((TAU, 0.0));
+        let single = Bond::new(0, 0, BondKind::Single, BondStereo::None);
+        for third in [1.0, 2.0] {
+            let end = pos + Vec2::from_angle(from + gap * third / 3.0);
+            self.add_bond(End::Atom(atom), End::New(Atom::new("C", end)), &single);
+        }
+    }
+
     /// A zigzag chain of `n` single bonds. Returns the atoms in order.
     pub fn add_chain(&mut self, start: End, at: Vec2, angle: f64, n: usize) -> Vec<Id> {
         let (dx, dy) = ((PI / 6.0).cos(), (PI / 6.0).sin());

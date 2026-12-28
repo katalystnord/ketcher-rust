@@ -114,7 +114,7 @@ pub fn field(ui: &mut Ui, label: &str, text: &mut String, valid: bool) {
 }
 
 /// Show fields with a wrong value in red.
-pub fn outlined(ui: &mut Ui, valid: bool, content: impl FnOnce(&mut Ui)) {
+pub fn outlined<T>(ui: &mut Ui, valid: bool, content: impl FnOnce(&mut Ui) -> T) -> T {
     ui.scope(|ui| {
         if !valid {
             let w = &mut ui.visuals_mut().widgets;
@@ -123,8 +123,9 @@ pub fn outlined(ui: &mut Ui, valid: bool, content: impl FnOnce(&mut Ui)) {
             }
             ui.visuals_mut().selection.stroke.color = theme::ERROR;
         }
-        content(ui);
-    });
+        content(ui)
+    })
+    .inner
 }
 
 pub fn combo<T: AsRef<str>>(ui: &mut Ui, label: &str, value: &mut usize, names: &[T]) {

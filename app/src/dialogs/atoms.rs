@@ -2,11 +2,14 @@
 
 use egui::{Context, Ui};
 use ketcher_core::elements::element;
+use ketcher_core::label;
 use ketcher_core::model::{
     Atom, AtomList, Bond, BondKind, BondStereo, BondTopology, Id, Inversion, Radical,
 };
 
-use super::parts::{APPLY, Answer, combo, field, grid, number, query_field, row, window};
+use super::parts::{APPLY, Answer, combo, field, grid, number, outlined, query_field, row, window};
+use ketcher_core::scene::Item;
+
 use crate::app::Ketcher;
 use crate::theme;
 
@@ -21,6 +24,52 @@ pub struct AtomForm {
     isotope: String,
     alias: String,
     custom: Option<String>,
+}
+
+/// Typing what an atom is. Names of groups that begin like this are shown.
+pub(super) fn label(app: &mut Ketcher, ctx: &Context, item: Item, text: &mut String) -> bool {
+    let groups = app.libraries.get(1).to_vec();
+    let has_bonds = match item {
+        Item::Atom(a) => !app.editor.doc.bonds_of(a).is_empty(),
+        _ => true,
+    };
+    let typed = label::read(text, &groups, has_bonds);
+    let answer = window(ctx, "Atom Label", 300.0, APPLY, typed.is_some(), |ui| {
+        let edit = outlined(ui, typed.is_some(), |ui| {
+            ui.add(theme::line(text).desired_width(276.0).hint_text("N, O-, 13C, OH, Ph, Boc"))
+        });
+        if ui.memory(|m| m.focused().is_none()) {
+            edit.request_focus();
+            // What is there is replaced by typing.
+            let mut state = egui::TextEdit::load_state(ui.ctx(), edit.id).unwrap_or_default();
+            let all = egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(text.chars().count()),
+            );
+            state.cursor.set_char_range(Some(all));
+            state.store(ui.ctx(), edit.id);
+        }
+        let start = text.trim().to_lowercase();
+        let mut chosen = None;
+        ui.horizontal_wrapped(|ui| {
+            let fits = groups.iter().filter(|g| g.name.to_lowercase().starts_with(&start));
+            for g in fits.filter(|_| !start.is_empty()).take(12) {
+                if ui.small_button(&g.name).clicked() {
+                    chosen = Some(g.name.clone());
+                }
+            }
+        });
+        if let Some(name) = chosen {
+            *text = name;
+        }
+        Answer::Stay
+    });
+    if answer == Answer::Apply
+        && let Some(typed) = typed
+    {
+        app.editor.set_typed(item, typed);
+    }
+    answer == Answer::Stay
 }
 
 impl AtomForm {

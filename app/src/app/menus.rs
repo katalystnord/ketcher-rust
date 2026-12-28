@@ -1,6 +1,7 @@
 //! The menu of a right click on the canvas.
 
 use egui::{Sense, Stroke, Ui, vec2};
+use ketcher_core::arrange::Arrange;
 use ketcher_core::create::Draft;
 use ketcher_core::edit::Selection;
 use ketcher_core::editor::{Request, Tool};
@@ -51,6 +52,19 @@ impl Ketcher {
             .iter()
             .filter_map(|i| if let Item::Bond(b) = i { Some(*b) } else { None })
             .collect();
+        if part_of_selection && !self.is_macro {
+            let pieces = self.editor.doc.pieces_of(&chosen).len();
+            if pieces > 1 {
+                ui.menu_button("Align", |ui| {
+                    for (how, name) in Arrange::ALL {
+                        let button = egui::Button::new(name);
+                        if ui.add_enabled(pieces >= how.least(), button).clicked() {
+                            self.editor.arrange(how);
+                        }
+                    }
+                });
+            }
+        }
         if !atoms.is_empty() && ui.button("Edit Atom...").clicked() {
             ask = Some(Request::Atoms(atoms.clone()));
         }

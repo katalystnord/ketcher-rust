@@ -1510,3 +1510,64 @@ fn a_polymer_weighs_what_its_chain_does() {
     let theirs: f64 = v.weight.parse().unwrap();
     assert!((ours - theirs).abs() < 0.01, "{ours} is not {theirs}");
 }
+
+#[test]
+fn keys_over_an_atom_grow_rings_and_methyls() {
+    let mut h = window();
+    press_button(&mut h, "Single Bond (1)");
+    click(&mut h, middle());
+    let end = at(&h, atoms(&h)[1]);
+    point(&mut h, end);
+    type_key(&mut h, "t");
+    assert_eq!(atoms(&h).len(), 8, "a phenyl hangs on the atom");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.step();
+    point(&mut h, end);
+    type_key(&mut h, "5");
+    assert_eq!(atoms(&h).len(), 7);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.step();
+    point(&mut h, end);
+    type_key(&mut h, "g");
+    assert_eq!(atoms(&h).len(), 4);
+    let doc = &h.state().editor.doc;
+    let ids = atoms(&h);
+    let angle = |a: usize| (doc.pos(ids[a]) - doc.pos(ids[1])).angle();
+    let turn = (angle(2) - angle(3)).cos();
+    assert!((turn + 0.5).abs() < 1e-6, "isopropyl has 120 degrees between its bonds");
+    // The tool stays as it was, and over a bond a ring is fused to it.
+    assert!(matches!(h.state().editor.tool, Tool::Bond { .. }));
+    let half = at(&h, ids[0]).lerp(at(&h, ids[1]), 0.5);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.step();
+    point(&mut h, half);
+    type_key(&mut h, "6");
+    assert_eq!(atoms(&h).len(), 6);
+}
+
+#[test]
+fn a_label_is_typed_on_an_atom() {
+    let mut h = window();
+    press_button(&mut h, "Single Bond (1)");
+    click(&mut h, middle());
+    let mut typed = |atom: usize, text: &str| {
+        let spot = at(&h, atoms(&h)[atom]);
+        point(&mut h, spot);
+        h.key_press(Key::Enter);
+        h.step();
+        h.step();
+        type_key(&mut h, text);
+        h.step();
+        h.key_press(Key::Enter);
+        h.step();
+        h.step();
+        assert!(h.state().dialog.is_none(), "{text} is taken");
+        h.state().editor.doc.clone()
+    };
+    let doc = typed(0, "NH3+");
+    let n = doc.atoms.values().next().unwrap();
+    assert_eq!((n.label.as_str(), n.charge), ("N", 1));
+    let doc = typed(1, "boc");
+    let names: Vec<&str> = doc.sgroups.values().map(|g| g.name.as_str()).collect();
+    assert_eq!(names, ["Boc"]);
+}

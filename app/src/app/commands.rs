@@ -250,6 +250,7 @@ const KEYS: &[(Modifiers, Key, &[&str])] = &[
     (Modifiers::ALT, Key::V, &["transform-flip-v"]),
     (Modifiers::ALT, Key::T, &["text"]),
     (Modifiers::SHIFT, Key::Tab, SELECTS),
+    (Modifiers::NONE, Key::Enter, &["type-label"]),
     (Modifiers::NONE, Key::Delete, &["erase"]),
     (Modifiers::NONE, Key::Backspace, &["erase"]),
 ];
@@ -283,6 +284,11 @@ const CHARACTERS: &[(&str, &[&str])] = &[
     ("=", &["charge-plus"]),
     ("-", &["charge-minus"]),
     ("t", RING_CYCLE),
+    ("5", &["template-3"]),
+    ("6", &["template-2"]),
+    ("7", &["template-6"]),
+    ("8", &["template-7"]),
+    ("g", &["grow-dimethyl"]),
     ("T", &["template-lib"]),
     ("h", &["atom-H"]),
     ("c", &["atom-C"]),
@@ -477,6 +483,12 @@ impl Ketcher {
                 self.worker.run(Purpose::Values, move |e| {
                     e.calculate(&ket, &set).map(|v| Output::Values(Box::new(v)))
                 });
+            }
+            "grow-dimethyl" => self.editor.grow_dimethyl(),
+            "type-label" => {
+                if let Some(item) = self.editor.labelled_item() {
+                    self.dialog = Some(Dialog::label(&self.editor.doc, item));
+                }
             }
             "transform-flip-h" => self.editor.flip(false),
             "transform-flip-v" => self.editor.flip(true),

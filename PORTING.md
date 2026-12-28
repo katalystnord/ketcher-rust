@@ -61,3 +61,8 @@ Compared with Ketcher 3.23.0-rc.1.
   polymer Calculated Values shows the end groups, each unit, and the weight of the
   chain for a number of units. Typing a weight gives the number. Ends drawn as `*`
   weigh nothing.
+- **Keys over an atom.** `T` and `5` to `8` hang a ring on it (over a bond they fuse
+  one to it), and `G` adds two methyls. `Enter` opens a small window to type what it
+  is: an element with its charge, `OH` or `NH2`, or a group such as `Ph` or `Boc`.
+- **Align.** The menu of a selection puts whole molecules, arrows and texts in line,
+  or at even distances.

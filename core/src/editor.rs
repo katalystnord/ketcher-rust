@@ -5,10 +5,12 @@ use std::collections::BTreeSet;
 use std::f64::consts::PI;
 use std::rc::Rc;
 
+use crate::arrange::Arrange;
 use crate::edit::{End, History, Merge, REACH, Selection, Template};
 use crate::font;
 use crate::geom::{Rect, Vec2, dist_to_segment, in_polygon, snap_angle, v2};
 use crate::haptic::{Haptic, HapticEnd, LENGTH, NOT_HAPTIC, ONLY_HAPTIC, Side};
+use crate::label::Typed;
 use crate::model::*;
 use crate::monomers::{Joint, Kinds, REACH as REACH_OF_MONOMER};
 use crate::repeat::{NO_UNIT, OVERLAP};
@@ -498,6 +500,14 @@ impl Editor {
                     self.edit(|s| apply_to_atom(s, tool, a));
                 }
             }
+            (Tool::Template(t), Item::Atom(a)) => {
+                // A ring hangs on the atom, where a click makes the atom part of it.
+                if let Some(g) = self.abbreviation_of(a) {
+                    self.requests.push(Request::RemoveAbbreviation(g));
+                } else {
+                    self.edit(|s| s.stamp_on_atom(t, a, None, true));
+                }
+            }
             (Tool::Bond { .. } | Tool::Template(_), Item::Atom(_) | Item::Bond(_)) => {
                 self.edit_with_tool(tool, item);
             }
@@ -510,6 +520,58 @@ impl Editor {
             _ => return false,
         }
         true
+    }
+
+    /// Two methyl groups on the atom under the pointer.
+    pub fn grow_dimethyl(&mut self) {
+        let Some(Item::Atom(a)) = self.hover else { return };
+        if let Some(g) = self.abbreviation_of(a) {
+            self.requests.push(Request::RemoveAbbreviation(g));
+        } else {
+            self.edit(|s| s.add_two_methyls(a));
+        }
+    }
+
+    /// The atom, or collapsed group, whose label can be typed anew.
+    pub fn labelled_item(&mut self) -> Option<Item> {
+        match self.hover? {
+            Item::Atom(a) => match self.abbreviation_of(a) {
+                None => Some(Item::Atom(a)),
+                Some(g) => {
+                    self.requests.push(Request::RemoveAbbreviation(g));
+                    None
+                }
+            },
+            Item::SGroup(g) => {
+                let g =
+                    self.doc.sgroups.get(g).and_then(|s| self.doc.contracted_atom(s)).map(|_| g);
+                g.map(Item::SGroup)
+            }
+            _ => None,
+        }
+    }
+
+    /// Put a typed label on an atom or in place of a collapsed group.
+    pub fn set_typed(&mut self, item: Item, typed: Typed) {
+        match (typed, item) {
+            (Typed::Group(template), _) => {
+                self.edit_with_tool(&Tool::Group { template, lone: false }, item);
+            }
+            (Typed::Atom(like), Item::Atom(a)) => self.edit(|s| {
+                s.set_label(a, &like);
+                if let Some(a) = s.atoms.get_mut(a) {
+                    (a.charge, a.isotope, a.radical) = (like.charge, like.isotope, like.radical);
+                }
+                s.update_stereo(&[a]);
+            }),
+            (Typed::Atom(like), _) => self.edit_with_tool(&Tool::Atom(like), item),
+        }
+    }
+
+    /// Put the selected molecules in line.
+    pub fn arrange(&mut self, how: Arrange) {
+        let sel = self.selection.clone();
+        self.edit(|s| s.arrange(&sel, how));
     }
 
     fn edit_with_tool(&mut self, tool: &Tool, item: Item) {

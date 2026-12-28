@@ -16,9 +16,11 @@ use std::collections::BTreeSet;
 use egui::{Context, vec2};
 use ketcher_core::editor::Request;
 use ketcher_core::geom::Vec2;
+use ketcher_core::label;
 use ketcher_core::model::{BondTopology, Id, RGroup, SGroup, SGroupKind, Struct};
 use ketcher_core::monomers::{Kinds, LinkEnd};
 use ketcher_core::polymer::{Chain, Unit};
+use ketcher_core::scene::Item;
 use ketcher_indigo::Properties;
 
 use crate::app::Ketcher;
@@ -91,6 +93,11 @@ pub enum Dialog {
         on: [bool; 12],
         results: Option<Vec<(String, String)>>,
     },
+    /// Type what an atom is: an element or a group.
+    Label {
+        item: Item,
+        text: String,
+    },
     Values {
         values: Option<Box<Properties>>,
         decimals: [usize; 3],
@@ -162,6 +169,14 @@ impl Dialog {
 
     pub fn check() -> Dialog {
         Dialog::Check { on: [true; 12], results: None }
+    }
+    pub fn label(s: &Struct, item: Item) -> Dialog {
+        let text = match item {
+            Item::Atom(a) => s.atoms.get(a).map(label::write),
+            Item::SGroup(g) => s.sgroups.get(g).map(|g| g.name.clone()),
+            _ => None,
+        };
+        Dialog::Label { item, text: text.unwrap_or_default() }
     }
     pub fn chains(chains: Vec<Chain>) -> Dialog {
         // The n that is drawn, if it is a number.
@@ -312,6 +327,7 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
         Dialog::Stereo { atoms, label } => atoms::stereo(app, ctx, atoms, label),
         Dialog::Automap { mode } => checks::automap(app, ctx, mode),
         Dialog::Check { on, results } => checks::check(app, ctx, on, results),
+        Dialog::Label { item, text } => atoms::label(app, ctx, *item, text),
         Dialog::Values { values, decimals } => checks::values(ctx, values, decimals),
         Dialog::Chains { chains, decimals } => checks::chains(ctx, chains, decimals),
         Dialog::Settings { form, tab, trouble } => settings::settings(app, ctx, form, tab, trouble),
