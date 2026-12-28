@@ -194,117 +194,125 @@ fn read_ctab(lines: &[&str]) -> Result<Struct> {
     }
     let n = |i: usize| field(counts, 3 * i, 3).max(0) as usize;
     let (atoms, bonds, lists, chiral, stext) = (n(0), n(1), n(2), n(4) == 1, n(5));
-    let mut s = Struct::default();
     let mut rows = lines[1..].iter().copied();
+    let mut c = Ctab { atoms, ..Ctab::default() };
     for _ in 0..atoms {
         let Some(l) = rows.next() else {
             return bad("atoms are missing");
         };
-        let coord = |i: usize| cut(l, 10 * i, 10).trim().parse::<f64>().ok();
-        let (Some(x), Some(y)) = (coord(0), coord(1)) else {
-            return bad("an atom has no position");
-        };
-        s.atoms.add(Atom {
-            label: cut(l, 31, 3).trim().into(),
-            pos: v2(x, 0.0 - y),
-            z: coord(2).unwrap_or(0.0),
-            charge: match field(l, 36, 3) {
-                c @ (1..=3 | 5..=7) => 4 - c as i32,
-                _ => 0,
-            },
-            h_count: field(l, 42, 3) as i32,
-            explicit_valence: match field(l, 48, 3) {
-                v @ 1..=14 => v as i32,
-                15 => 0,
-                _ => -1,
-            },
-            aam: field(l, 60, 3) as i32,
-            inv_ret: (field(l, 63, 3) as u8).into(),
-            exact_change: field(l, 66, 3) != 0,
-            ..Atom::default()
-        });
+        c.s.atoms.add(read_atom(l)?);
     }
-    let atom = |n: i64| Some(n as Id).filter(|_| n >= 0 && (n as usize) < atoms);
     for _ in 0..bonds {
         let Some(l) = rows.next() else {
             return bad("bonds are missing");
         };
-        let (Some(begin), Some(end)) = (atom(field(l, 0, 3) - 1), atom(field(l, 3, 3) - 1)) else {
-            return bad("a bond to an atom that is not there");
-        };
-        let stereo = BondStereo::from(field(l, 9, 3) as u8);
-        s.bonds.add(Bond {
-            topology: (field(l, 15, 3).clamp(0, 2) as u8).into(),
-            reacting_center: field(l, 18, 3) as i32,
-            ..Bond::new(begin, end, (field(l, 6, 3) as u8).into(), stereo)
-        });
-        if stereo != BondStereo::None {
-            let a = s.atoms.get_mut(begin).expect("checked above");
-            a.stereo_label = Some(if chiral { "abs" } else { "&1" }.into());
-        }
+        c.bond(l, chiral)?;
     }
-    let set_list = |s: &mut Struct, id: i64, not_list: bool, ids: Vec<u32>| {
-        if let Some(a) = atom(id).and_then(|id| s.atoms.get_mut(id)) {
-            a.label = "L#".into();
-            a.atom_list = Some(AtomList { not_list, ids });
-        }
-    };
     for _ in 0..lists {
         let Some(l) = rows.next() else {
             return bad("atom lists are missing");
         };
         let ids = (0..field(l, 10, 1)).map(|i| field(l, 11 + 4 * i as usize, 3) as u32).collect();
-        set_list(&mut s, field(l, 0, 3) - 1, cut(l, 4, 1) == "T", ids);
+        c.set_list(field(l, 0, 3) - 1, cut(l, 4, 1) == "T", ids);
     }
     let mut rows = rows.skip(stext);
-
-    let mut groups: BTreeMap<i64, RawGroup> = BTreeMap::new();
-    let mut charges_reset = false;
     while let Some(l) = rows.next() {
         if l.starts_with('A') {
-            let id = field(l, 3, 4) - 1;
-            let value = rows.next().unwrap_or("");
-            if let Some(a) = atom(id).and_then(|id| s.atoms.get_mut(id)) {
-                let quoted = value.trim().strip_prefix('\'').and_then(|v| v.strip_suffix('\''));
-                match quoted.filter(|q| !q.is_empty()) {
-                    Some(q) => a.label = q.into(),
-                    None => a.alias = Some(value.into()),
-                }
+            c.alias(field(l, 3, 4) - 1, rows.next().unwrap_or(""));
+        } else if l.starts_with('M') {
+            let kind = cut(l, 3, 3);
+            if kind == "END" {
+                break;
             }
-            continue;
+            c.property(kind, cut(l, 6, usize::MAX - 6));
         }
-        if !l.starts_with('M') {
-            continue;
+    }
+    Ok(c.finish())
+}
+
+fn read_atom(l: &str) -> Result<Atom> {
+    let coord = |i: usize| cut(l, 10 * i, 10).trim().parse::<f64>().ok();
+    let (Some(x), Some(y)) = (coord(0), coord(1)) else {
+        return bad("an atom has no position");
+    };
+    Ok(Atom {
+        label: cut(l, 31, 3).trim().into(),
+        pos: v2(x, 0.0 - y),
+        z: coord(2).unwrap_or(0.0),
+        charge: match field(l, 36, 3) {
+            c @ (1..=3 | 5..=7) => 4 - c as i32,
+            _ => 0,
+        },
+        h_count: field(l, 42, 3) as i32,
+        explicit_valence: match field(l, 48, 3) {
+            v @ 1..=14 => v as i32,
+            15 => 0,
+            _ => -1,
+        },
+        aam: field(l, 60, 3) as i32,
+        inv_ret: (field(l, 63, 3) as u8).into(),
+        exact_change: field(l, 66, 3) != 0,
+        ..Atom::default()
+    })
+}
+
+/// A connection table while it is being read.
+#[derive(Default)]
+struct Ctab {
+    s: Struct,
+    /// How many atoms the file has. They are numbered from 0, as in the pool.
+    atoms: usize,
+    groups: BTreeMap<i64, RawGroup>,
+    charges_reset: bool,
+}
+
+impl Ctab {
+    fn id(&self, n: i64) -> Option<Id> {
+        Some(n as Id).filter(|_| n >= 0 && (n as usize) < self.atoms)
+    }
+
+    fn atom(&mut self, n: i64) -> Option<&mut Atom> {
+        self.s.atoms.get_mut(self.id(n)?)
+    }
+
+    fn bond(&mut self, l: &str, chiral: bool) -> Result<()> {
+        let ends = (self.id(field(l, 0, 3) - 1), self.id(field(l, 3, 3) - 1));
+        let (Some(begin), Some(end)) = ends else {
+            return bad("a bond to an atom that is not there");
+        };
+        let stereo = BondStereo::from(field(l, 9, 3) as u8);
+        self.s.bonds.add(Bond {
+            topology: (field(l, 15, 3).clamp(0, 2) as u8).into(),
+            reacting_center: field(l, 18, 3) as i32,
+            ..Bond::new(begin, end, (field(l, 6, 3) as u8).into(), stereo)
+        });
+        if let Some(a) = self.s.atoms.get_mut(begin).filter(|_| stereo != BondStereo::None) {
+            a.stereo_label = Some(if chiral { "abs" } else { "&1" }.into());
         }
-        let kind = cut(l, 3, 3);
-        let data = cut(l, 6, usize::MAX - 6);
-        let gid = field(data, 0, 4) - 1;
+        Ok(())
+    }
+
+    fn set_list(&mut self, n: i64, not_list: bool, ids: Vec<u32>) {
+        if let Some(a) = self.atom(n) {
+            a.label = "L#".into();
+            a.atom_list = Some(AtomList { not_list, ids });
+        }
+    }
+
+    fn alias(&mut self, n: i64, value: &str) {
+        let Some(a) = self.atom(n) else { return };
+        let quoted = value.trim().strip_prefix('\'').and_then(|v| v.strip_suffix('\''));
+        match quoted.filter(|q| !q.is_empty()) {
+            Some(q) => a.label = q.into(),
+            None => a.alias = Some(value.into()),
+        }
+    }
+
+    /// An `M` line.
+    fn property(&mut self, kind: &str, data: &str) {
         match kind {
-            "END" => break,
             "CHG" | "RAD" | "ISO" | "RBC" | "SUB" | "UNS" | "APO" | "RGP" => {
-                if matches!(kind, "CHG" | "RAD") && !charges_reset {
-                    // These lines replace the charges of the atom block.
-                    s.atoms.values_mut().for_each(|a| a.charge = 0);
-                    charges_reset = true;
-                }
-                for (id, v) in pairs(data) {
-                    let v = int(&v) as i32;
-                    let Some(a) = atom(id).and_then(|id| s.atoms.get_mut(id)) else {
-                        continue;
-                    };
-                    match kind {
-                        "CHG" => a.charge = v,
-                        "RAD" => a.radical = (v.clamp(0, 3) as u8).into(),
-                        "ISO" => a.isotope = Some(v),
-                        "RBC" => a.ring_bond_count = v,
-                        "SUB" => a.substitution_count = v,
-                        "UNS" => a.unsaturated = v != 0,
-                        "APO" => {
-                            a.attachment_points = if v == -1 { 3 } else { v.clamp(0, 3) as u8 }
-                        }
-                        _ => a.rglabel = Some(a.rglabel.unwrap_or(0) | rgroup_mask([v as u32])),
-                    }
-                }
+                self.atom_property(kind, data);
             }
             "LOG" => {
                 let number = field(data, 4, 3);
@@ -314,7 +322,7 @@ fn read_ctab(lines: &[&str]) -> Result<Struct> {
                     range: cut(data, 16, usize::MAX - 16).trim().into(),
                 };
                 if (1..=32).contains(&number) {
-                    s.rgroups.insert(number as u32, group);
+                    self.s.rgroups.insert(number as u32, group);
                 }
             }
             "ALS" => {
@@ -322,17 +330,17 @@ fn read_ctab(lines: &[&str]) -> Result<Struct> {
                     .filter_map(|i| element(cut(data, 10 + 4 * i as usize, 4).trim()))
                     .map(|e| u32::from(e.number))
                     .collect();
-                set_list(&mut s, field(data, 1, 3) - 1, cut(data, 8, 1) == "T", ids);
+                self.set_list(field(data, 1, 3) - 1, cut(data, 8, 1) == "T", ids);
             }
             "STY" => {
                 for (id, v) in pairs(data) {
                     let group = SGroup { kind: v.as_str().into(), ..SGroup::default() };
-                    groups.insert(id, RawGroup { group, ..RawGroup::default() });
+                    self.groups.insert(id, RawGroup { group, ..RawGroup::default() });
                 }
             }
             "SST" | "SCN" | "SPL" => {
                 for (id, v) in pairs(data) {
-                    let Some(g) = groups.get_mut(&id) else {
+                    let Some(g) = self.groups.get_mut(&id) else {
                         continue;
                     };
                     match kind {
@@ -344,86 +352,116 @@ fn read_ctab(lines: &[&str]) -> Result<Struct> {
             }
             "SDS" => {
                 for id in cut(data, 7, usize::MAX - 7).split_whitespace() {
-                    if let Some(g) = groups.get_mut(&(int(id) - 1)) {
+                    if let Some(g) = self.groups.get_mut(&(int(id) - 1)) {
                         g.group.expanded = Some(true);
                     }
                 }
             }
-            _ => {
-                let Some(g) = groups.get_mut(&gid) else {
-                    continue;
-                };
-                let rest = cut(data, 5, usize::MAX - 5);
-                match kind {
-                    "SAL" | "SPA" => {
-                        let count = field(data, 4, 4).max(0) as usize;
-                        let ids = (0..count).filter_map(|i| atom(field(data, 8 + 4 * i, 3) - 1));
-                        if kind == "SAL" { &mut g.group.atoms } else { &mut g.parent_atoms }
-                            .extend(ids);
-                    }
-                    "SMT" => g.group.subscript = rest.trim().into(),
-                    "SCL" => g.group.class = Some(rest.trim().into()),
-                    "SDT" => g.group.field_name = cut(data, 4, 31).trim().into(),
-                    "SDD" => {
-                        let x = cut(rest, 0, 10).trim().parse().unwrap_or(0.0);
-                        let y: f64 = cut(rest, 10, 10).trim().parse().unwrap_or(0.0);
-                        g.group.label_pos = Some(v2(x, 0.0 - y));
-                        g.group.attached = Some(cut(rest, 24, 1) == "A");
-                        g.group.absolute = Some(cut(rest, 25, 1) == "A");
-                    }
-                    "SCD" | "SED" => {
-                        let v = &mut g.group.field_value;
-                        v.push_str(rest);
-                        if kind == "SED" {
-                            let t = v.trim_end();
-                            let t =
-                                t.strip_prefix('"').and_then(|t| t.strip_suffix('"')).unwrap_or(t);
-                            *v = t.to_owned();
-                        }
-                    }
-                    "SAP" => {
-                        for i in 0..field(data, 4, 3).max(0) as usize {
-                            let at = 7 + 11 * i;
-                            let Some(a) = atom(field(data, at + 1, 3) - 1) else {
-                                continue;
-                            };
-                            let id = cut(data, at + 9, 2).trim();
-                            g.group.attachment_points.push(AttachmentPoint {
-                                atom: a,
-                                leaving: atom(field(data, at + 5, 3) - 1),
-                                id: (!id.is_empty()).then(|| id.into()),
-                            });
-                        }
-                    }
-                    _ => {}
+            _ => self.group_property(kind, data),
+        }
+    }
+
+    fn atom_property(&mut self, kind: &str, data: &str) {
+        if matches!(kind, "CHG" | "RAD") && !self.charges_reset {
+            // These lines replace the charges of the atom block.
+            self.s.atoms.values_mut().for_each(|a| a.charge = 0);
+            self.charges_reset = true;
+        }
+        for (id, v) in pairs(data) {
+            let v = int(&v) as i32;
+            let Some(a) = self.atom(id) else {
+                continue;
+            };
+            match kind {
+                "CHG" => a.charge = v,
+                "RAD" => a.radical = (v.clamp(0, 3) as u8).into(),
+                "ISO" => a.isotope = Some(v),
+                "RBC" => a.ring_bond_count = v,
+                "SUB" => a.substitution_count = v,
+                "UNS" => a.unsaturated = v != 0,
+                "APO" => a.attachment_points = if v == -1 { 3 } else { v.clamp(0, 3) as u8 },
+                _ => a.rglabel = Some(a.rglabel.unwrap_or(0) | rgroup_mask([v as u32])),
+            }
+        }
+    }
+
+    /// A line about one S-group.
+    fn group_property(&mut self, kind: &str, data: &str) {
+        let atoms = self.atoms;
+        let atom = |n: i64| Some(n as Id).filter(|_| n >= 0 && (n as usize) < atoms);
+        let Some(g) = self.groups.get_mut(&(field(data, 0, 4) - 1)) else { return };
+        let rest = cut(data, 5, usize::MAX - 5);
+        match kind {
+            "SAL" | "SPA" => {
+                let count = field(data, 4, 4).max(0) as usize;
+                let ids = (0..count).filter_map(|i| atom(field(data, 8 + 4 * i, 3) - 1));
+                if kind == "SAL" { &mut g.group.atoms } else { &mut g.parent_atoms }.extend(ids);
+            }
+            "SMT" => g.group.subscript = rest.trim().into(),
+            "SCL" => g.group.class = Some(rest.trim().into()),
+            "SDT" => g.group.field_name = cut(data, 4, 31).trim().into(),
+            "SDD" => {
+                let x = cut(rest, 0, 10).trim().parse().unwrap_or(0.0);
+                let y: f64 = cut(rest, 10, 10).trim().parse().unwrap_or(0.0);
+                g.group.label_pos = Some(v2(x, 0.0 - y));
+                g.group.attached = Some(cut(rest, 24, 1) == "A");
+                g.group.absolute = Some(cut(rest, 25, 1) == "A");
+            }
+            "SCD" | "SED" => {
+                let v = &mut g.group.field_value;
+                v.push_str(rest);
+                if kind == "SED" {
+                    let t = v.trim_end();
+                    let t = t.strip_prefix('"').and_then(|t| t.strip_suffix('"')).unwrap_or(t);
+                    *v = t.to_owned();
                 }
             }
-        }
-    }
-    // A data group without atoms annotates its generic parent.
-    let parents: BTreeMap<i64, Vec<Id>> = groups
-        .iter()
-        .filter(|(_, g)| g.group.kind == SGroupKind::Generic)
-        .map(|(id, g)| (*id + 1, g.group.atoms.clone()))
-        .collect();
-    let mut copies = BTreeMap::new();
-    for g in groups.into_values() {
-        copies.append(&mut finish_group(&mut s, g, &parents));
-    }
-    if !copies.is_empty() {
-        // Groups read before a multiple group may lie over its repeats.
-        let kept = |a: Id| copies.get(&a).copied().unwrap_or(a);
-        for g in s.sgroups.values_mut() {
-            g.atoms.retain(|a| s.atoms.contains(*a));
-            for p in &mut g.attachment_points {
-                p.atom = kept(p.atom);
-                p.leaving = p.leaving.map(kept).filter(|a| s.atoms.contains(*a));
+            "SAP" => {
+                for i in 0..field(data, 4, 3).max(0) as usize {
+                    let at = 7 + 11 * i;
+                    let Some(a) = atom(field(data, at + 1, 3) - 1) else {
+                        continue;
+                    };
+                    let id = cut(data, at + 9, 2).trim();
+                    g.group.attachment_points.push(AttachmentPoint {
+                        atom: a,
+                        leaving: atom(field(data, at + 5, 3) - 1),
+                        id: (!id.is_empty()).then(|| id.into()),
+                    });
+                }
             }
-            g.attachment_points.retain(|p| s.atoms.contains(p.atom));
+            _ => {}
         }
-        s.sgroups.retain(|_, g| !g.atoms.is_empty());
     }
-    Ok(s)
+
+    /// Everything is read: put the groups in the structure.
+    fn finish(self) -> Struct {
+        let Ctab { mut s, groups, .. } = self;
+        // A data group without atoms annotates its generic parent.
+        let parents: BTreeMap<i64, Vec<Id>> = groups
+            .iter()
+            .filter(|(_, g)| g.group.kind == SGroupKind::Generic)
+            .map(|(id, g)| (*id + 1, g.group.atoms.clone()))
+            .collect();
+        let mut copies = BTreeMap::new();
+        for g in groups.into_values() {
+            copies.append(&mut finish_group(&mut s, g, &parents));
+        }
+        if !copies.is_empty() {
+            // Groups read before a multiple group may lie over its repeats.
+            let kept = |a: Id| copies.get(&a).copied().unwrap_or(a);
+            for g in s.sgroups.values_mut() {
+                g.atoms.retain(|a| s.atoms.contains(*a));
+                for p in &mut g.attachment_points {
+                    p.atom = kept(p.atom);
+                    p.leaving = p.leaving.map(kept).filter(|a| s.atoms.contains(*a));
+                }
+                g.attachment_points.retain(|p| s.atoms.contains(p.atom));
+            }
+            s.sgroups.retain(|_, g| !g.atoms.is_empty());
+        }
+        s
+    }
 }
 
 /// Add a group. The atoms a multiple group took away come back, each with the
