@@ -314,3 +314,52 @@ fn a_nucleotide_becomes_a_preset() {
     let count = |c: Class| back.monomers.values().filter(|m| kinds.get(m).class == c).count();
     assert_eq!([Class::Base, Class::Sugar, Class::Phosphate].map(count), [1, 1, 1]);
 }
+
+#[test]
+fn several_monomers_become_one() {
+    let mut library = Library::get().clone();
+    let mut s = Struct::default();
+    for letter in ["A", "C", "D", "E"] {
+        let fits = |e: &&ketcher_core::monomers::Entry| {
+            e.alias == letter && e.kind.class == Class::Peptide && e.kind.choices == 0
+        };
+        let entry = library.entries.iter().find(fits).unwrap();
+        s.append(&library.piece(entry), None);
+    }
+    let ids: Vec<Id> = s.monomers.ids().collect();
+    let pick = |i: &[usize]| -> Selection { i.iter().map(|i| Item::Monomer(ids[*i])).collect() };
+    assert!(!s.can_merge_monomers(&pick(&[1])), "one is not several");
+    assert!(!s.can_merge_monomers(&pick(&[0, 2])), "not bonded");
+    let places: Vec<_> = ids.iter().map(|id| s.monomers.get(*id).unwrap().pos).collect();
+
+    let opened = s.open_monomers(&pick(&[1, 2])).unwrap();
+    let mut d = Draft::new(&opened.doc, &opened.chosen).unwrap();
+    // C and D without water, and a hydrogen at either bond to the rest.
+    assert_eq!(d.points.len(), 2);
+    let count = |l: &str| d.part.atoms.values().filter(|a| a.label == l).count();
+    assert_eq!((count("N"), count("S"), count("C")), (2, 1, 7));
+    // The bond to A is on the nitrogen of C.
+    for i in 0..2 {
+        let is_n = d.part.atoms.get(d.points[i].atom).unwrap().label == "N";
+        d.renumber(i, if is_n { 1 } else { 2 });
+    }
+    assert_eq!(d.problems(&about("CD"), &library), Vec::<&str>::new());
+    let (key, template) = d.template(&about("CD")).unwrap();
+    library.add_own(&key, template.clone());
+    opened.finish(&mut s, |s| {
+        d.replace(s, &key, &template);
+    });
+    assert_eq!((s.atoms.len(), s.monomers.len(), s.links.len()), (0, 3, 2));
+    let (new, m) = s.monomers.iter().find(|(_, m)| m.alias == "CD").unwrap();
+    assert!(m.pos.dist(places[1].lerp(places[2], 0.5)) < 1e-6);
+    for i in [0, 3] {
+        assert!(s.monomers.get(ids[i]).unwrap().pos.dist(places[i]) < 1e-6);
+    }
+    let other = |point: &str| {
+        let end = LinkEnd::Monomer(new, point.into());
+        let link = s.links.values().find(|l| l.ends.contains(&end)).unwrap();
+        link.ends.iter().find(|e| **e != end).unwrap().clone()
+    };
+    assert_eq!(other("R1"), LinkEnd::Monomer(ids[0], "R2".into()));
+    assert_eq!(other("R2"), LinkEnd::Monomer(ids[3], "R1".into()));
+}

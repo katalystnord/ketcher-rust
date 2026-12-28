@@ -3,7 +3,8 @@
 use std::collections::BTreeSet;
 
 use egui::{Color32, Context, Stroke, vec2};
-use ketcher_core::create::{About, Draft, MOST_MODIFICATIONS, POINTS};
+use ketcher_core::create::{About, Draft, MOST_MODIFICATIONS, Opened, POINTS};
+use ketcher_core::edit::Selection;
 use ketcher_core::geom::{Rect, v2};
 use ketcher_core::model::{Id, Struct};
 use ketcher_core::monomers::{Class, Library};
@@ -41,6 +42,8 @@ pub struct CreateForm {
     instances: BTreeSet<Id>,
     /// What there is besides, when it is to be a nucleotide preset.
     pub preset: Option<PresetForm>,
+    /// The monomers the new one is made from, turned into atoms.
+    opened: Option<Opened>,
 }
 
 impl CreateForm {
@@ -51,7 +54,24 @@ impl CreateForm {
             is_tried: false,
             instances: BTreeSet::new(),
             preset: None,
+            opened: None,
         }
+    }
+
+    /// One monomer out of several, and of atoms with them.
+    pub fn of_several(s: &Struct, chosen: &Selection) -> Option<CreateForm> {
+        let opened = s.open_monomers(chosen)?;
+        let draft = Draft::new(&opened.doc, &opened.chosen)?;
+        Some(CreateForm { opened: Some(opened), ..CreateForm::new(draft) })
+    }
+
+    /// Change the document: where the atoms are, or where the monomers were.
+    fn put(&self, app: &mut Ketcher, make: impl FnOnce(&mut Struct)) {
+        app.editor.edit(|s| match &self.opened {
+            Some(opened) => opened.finish(s, make),
+            None => make(s),
+        });
+        app.editor.selection.clear();
     }
 
     /// Change monomers on the canvas: they become a new monomer, for which
@@ -68,7 +88,7 @@ impl CreateForm {
                 text.push_str("_Copy");
             }
         }
-        Some(CreateForm { draft, about, is_tried: false, instances, preset: None })
+        Some(CreateForm { draft, about, is_tried: false, instances, preset: None, opened: None })
     }
 
     pub fn show(&mut self, app: &mut Ketcher, ctx: &Context) -> bool {
@@ -142,10 +162,9 @@ impl CreateForm {
             app.editor.edit(|s| s.use_template(&self.instances, &key, &template));
             return false;
         }
-        app.editor.edit(|s| {
+        self.put(app, |s| {
             self.draft.replace(s, &key, &template);
         });
-        app.editor.selection.clear();
         false
     }
 

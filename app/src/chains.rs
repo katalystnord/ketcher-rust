@@ -106,6 +106,18 @@ impl Ketcher {
     /// Changing single monomers, and in molecules mode drawing them out.
     pub(crate) fn monomer_menu(&mut self, ui: &mut Ui, chosen: &Selection) {
         let ids = monomers(chosen);
+        if self.is_macro
+            && self.editor.doc.can_merge_monomers(chosen)
+            && ui.button("Create Monomer...").clicked()
+        {
+            self.dialog = CreateForm::of_several(&self.editor.doc, chosen)
+                .map(|form| Dialog::Create(Box::new(form)));
+            if self.dialog.is_none() {
+                let text = "The selected structure cannot be used to create a monomer.";
+                self.say("Create Monomer", text);
+            }
+            return;
+        }
         let Some(first) = ids.first().copied() else { return };
         let doc = &self.editor.doc;
         if !self.is_macro {

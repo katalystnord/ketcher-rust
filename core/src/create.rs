@@ -13,10 +13,20 @@ use crate::monomers::{Class, Library, Link, LinkEnd, Monomer};
 use crate::topology::{Topology, ValenceMode};
 
 mod nucleotide;
+mod several;
 pub use nucleotide::{BASE, Nucleotide, PHOSPHATE, Part, SUGAR};
+pub use several::Opened;
 
 /// Attachment points go up to R8.
 pub const POINTS: u8 = 8;
+
+/// Something that is bonded to the part a monomer is made of.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Outside {
+    Atom(Id),
+    /// A monomer, by this link.
+    Link(Id),
+}
 
 /// An attachment point of the new monomer.
 #[derive(Debug, Clone, PartialEq)]
@@ -26,8 +36,8 @@ pub struct Point {
     pub atom: Id,
     /// The atom that goes when a bond is made here.
     pub leaving: Id,
-    /// Atom of the document that is bonded here now.
-    outside: Option<Id>,
+    /// What is bonded here in the document now.
+    outside: Option<Outside>,
     /// The leaving atom was not drawn.
     is_added: bool,
 }
@@ -199,11 +209,18 @@ impl Draft {
                 .values()
                 .filter(|b| atoms.contains(&b.begin) != atoms.contains(&b.end))
                 .all(can_attach)
-            && !s
-                .links
-                .values()
-                .flat_map(|l| &l.ends)
-                .any(|e| matches!(e, LinkEnd::Atoms(a) if a.iter().any(|a| atoms.contains(a))))
+            && s.links.values().all(|l| match &l.ends {
+                // Bonds to monomers outside can stay, those to groups cannot.
+                [LinkEnd::Atoms(a), LinkEnd::Monomer(..)]
+                | [LinkEnd::Monomer(..), LinkEnd::Atoms(a)]
+                    if a.len() == 1 =>
+                {
+                    true
+                }
+                ends => !ends
+                    .iter()
+                    .any(|e| matches!(e, LinkEnd::Atoms(a) if a.iter().any(|a| atoms.contains(a)))),
+            })
     }
 
     pub fn new(s: &Struct, sel: &Selection) -> Option<Draft> {
@@ -240,7 +257,19 @@ impl Draft {
             };
             let number = out.next(3)?;
             let pos = s.pos(outside);
-            out.add_hydrogen(inside, pos, number, Some(outside));
+            out.add_hydrogen(inside, pos, number, Some(Outside::Atom(outside)));
+        }
+        for (id, l) in s.links.iter() {
+            let (atom, monomer) = match &l.ends {
+                [LinkEnd::Atoms(a), LinkEnd::Monomer(m, _)]
+                | [LinkEnd::Monomer(m, _), LinkEnd::Atoms(a)] => (a.first(), *m),
+                _ => continue,
+            };
+            let Some(inside) = atom.and_then(|a| map.get(a)).copied() else { continue };
+            let number = out.next(3)?;
+            let (from, to) = (out.part.pos(inside), s.monomers.get(monomer)?.pos);
+            let pos = from + (to - from).normalized();
+            out.add_hydrogen(inside, pos, number, Some(Outside::Link(id)));
         }
         Some(out)
     }
@@ -289,7 +318,7 @@ impl Draft {
         (from..=POINTS).chain(1..from).find(free)
     }
 
-    fn add_hydrogen(&mut self, atom: Id, pos: Vec2, number: u8, outside: Option<Id>) {
+    fn add_hydrogen(&mut self, atom: Id, pos: Vec2, number: u8, outside: Option<Outside>) {
         let leaving = self.part.atoms.add(Atom::new("H", pos));
         self.part.bonds.add(Bond::new(atom, leaving, BondKind::Single, BondStereo::None));
         self.points.push(Point { number, atom, leaving, outside, is_added: true });
@@ -510,8 +539,23 @@ impl Draft {
 
     /// Put the monomer where its atoms were. Bonds to the rest stay.
     pub fn replace(&self, s: &mut Struct, key: &str, template: &Value) -> Id {
-        let center = self.part.bounds().map_or(Vec2::default(), |b| b.center());
+        let links = self.outer_links(s);
         s.delete(&s.selection_of(&self.atoms));
+        self.put(s, key, template, &links)
+    }
+
+    /// Bonds to monomers outside, which would go with the atoms.
+    fn outer_links(&self, s: &Struct) -> BTreeMap<Id, Link> {
+        let link = |p: &Point| match p.outside? {
+            Outside::Link(id) => Some((id, s.links.get(id)?.clone())),
+            Outside::Atom(_) => None,
+        };
+        self.points.iter().filter_map(link).collect()
+    }
+
+    /// Add the monomer, with its bonds to what is outside.
+    fn put(&self, s: &mut Struct, key: &str, template: &Value, links: &BTreeMap<Id, Link>) -> Id {
+        let center = self.part.bounds().map_or(Vec2::default(), |b| b.center());
         s.add_template(key, template);
         let text = |k: &str| template[k].as_str().unwrap_or_default().to_string();
         let mut value = serde_json::Map::new();
@@ -519,9 +563,19 @@ impl Draft {
         let new = Monomer { template: text("id"), alias: text("alias"), pos: center, value };
         let id = s.monomers.add(new);
         for p in &self.points {
-            if let Some(atom) = p.outside.filter(|a| s.atoms.contains(*a)) {
-                let end = LinkEnd::Monomer(id, format!("R{}", p.number));
-                s.links.add(Link::new([end, LinkEnd::Atoms(vec![atom])], false));
+            let end = LinkEnd::Monomer(id, format!("R{}", p.number));
+            match p.outside {
+                Some(Outside::Atom(atom)) if s.atoms.contains(atom) => {
+                    s.links.add(Link::new([end, LinkEnd::Atoms(vec![atom])], false));
+                }
+                Some(Outside::Link(link)) => {
+                    let Some(mut link) = links.get(&link).cloned() else { continue };
+                    for old in link.ends.iter_mut().filter(|e| e.monomer().is_none()) {
+                        *old = end.clone();
+                    }
+                    s.links.add(link);
+                }
+                _ => {}
             }
         }
         id

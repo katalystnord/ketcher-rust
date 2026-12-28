@@ -231,11 +231,11 @@ impl CreateForm {
         if !form.nucleotide.problems(&self.draft, &app.library).is_empty() {
             return false;
         }
-        let library = &mut app.library;
-        app.editor.edit(|s| {
-            form.nucleotide.save(&self.draft, library, s);
+        let mut library = app.library.clone();
+        self.put(app, |s| {
+            form.nucleotide.save(&self.draft, &mut library, s);
         });
-        app.editor.selection.clear();
+        app.library = library;
         app.worker.set_monomers(app.library.text());
         true
     }

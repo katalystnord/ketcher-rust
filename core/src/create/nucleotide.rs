@@ -300,12 +300,13 @@ impl Nucleotide {
             template["hidden"] = true.into();
             *made = Some((part, format!("{key}___hidden"), template));
         }
+        let links = draft.outer_links(s);
         s.delete(&s.selection_of(&draft.atoms));
         let mut new = [None; 3];
         for (new, made) in new.iter_mut().zip(&made) {
             let Some((part, key, template)) = made else { continue };
             library.add_own(key, template.clone());
-            *new = Some(part.replace(s, key, template));
+            *new = Some(part.put(s, key, template, &links));
         }
         for j in self.joints(draft) {
             let ends = [(new[SUGAR]?, j.numbers[0]), (new[j.part]?, j.numbers[1])];

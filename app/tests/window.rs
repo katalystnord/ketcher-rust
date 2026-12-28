@@ -1356,3 +1356,28 @@ fn attachment_groups_are_made_and_removed_from_the_menu() {
     h.run_steps(3);
     assert_eq!((groups(&h), h.state().editor.doc.atoms.len()), (0, 6));
 }
+
+#[test]
+fn several_monomers_are_made_into_one() {
+    let mut h = window();
+    let ids = with_peptides(&mut h, "ACD", false);
+    h.state_mut().editor.selection = ids[1..].iter().map(|id| Item::Monomer(*id)).collect();
+    h.run_steps(2);
+    let place = screen_of_monomer(h.state(), ids[1]);
+    right_click(&mut h, place);
+    press_button(&mut h, "Create Monomer...");
+    h.run_steps(3);
+    let Some(Dialog::Create(form)) = &mut h.state_mut().dialog else { panic!("no form") };
+    assert_eq!(form.draft.points.len(), 1);
+    form.about.class = Some(ketcher_core::monomers::Class::Chem);
+    form.about.code = "Both".into();
+    form.draft.renumber(0, 1);
+    h.run_steps(3);
+    press_button(&mut h, "Submit");
+    h.run_steps(3);
+    assert!(h.state().dialog.is_none());
+    let doc = &h.state().editor.doc;
+    assert_eq!((doc.atoms.len(), doc.monomers.len(), doc.links.len()), (0, 2, 1));
+    run(&mut h, "undo");
+    assert_eq!(h.state().editor.doc.monomers.len(), 3);
+}

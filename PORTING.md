@@ -43,5 +43,5 @@ Compared with Ketcher 3.23.0-rc.1.
 | Sequence layout: replacing the selected letters by a monomer or preset of the library | done; with nothing selected it goes in at the caret |
 | RNA presets: edit, duplicate and delete from the library's menu | done, with the phosphate on either side |
 | RNA presets: the filter by where the phosphate is | done |
-| Editing one monomer, or all of its kind, on the canvas | done, from the canvas menu; making one new monomer out of several is missing |
+| Editing one monomer, or all of its kind, on the canvas | done, from the canvas menu; so is making one new monomer out of several that are bonded |
 | Languages other than English | missing |
