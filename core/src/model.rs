@@ -293,6 +293,20 @@ pub struct AttachmentPoint {
 pub enum Brackets {
     Square,
     Round,
+    Curly,
+}
+
+impl Brackets {
+    pub const ALL: [Self; 3] = [Self::Square, Self::Round, Self::Curly];
+
+    /// The name in KET files, as Indigo has it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Square => "square",
+            Self::Round => "parenthetic",
+            Self::Curly => "curly",
+        }
+    }
 }
 
 /// S-group. Fields not used by a type stay at their default.

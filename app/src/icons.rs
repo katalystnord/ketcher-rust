@@ -129,6 +129,7 @@ icons! {
     "reaction-plus"
     "reaction-unmap"
     "redo"
+    "repeat-curly"
     "repeat-round"
     "repeat-square"
     "rgroup-attpoints"

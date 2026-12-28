@@ -35,8 +35,10 @@ fn err<T>(what: impl Into<String>) -> Result<T, KetError> {
 fn brackets(v: &Value) -> Option<Brackets> {
     let one = |key: &str| v.get(key)?.get("type")?.as_str();
     match v.as_str().or_else(|| one("opening").filter(|a| one("closing") == Some(*a)))? {
-        "parenthetic" | "round" => Some(Brackets::Round),
-        _ => Some(Brackets::Square),
+        "round" => Some(Brackets::Round),
+        name => {
+            Some(Brackets::ALL.into_iter().find(|b| b.name() == name).unwrap_or(Brackets::Square))
+        }
     }
 }
 
@@ -915,8 +917,7 @@ fn molecule(s: &Struct, atoms: &BTreeSet<Id>, body: &mut Obj) {
         }
         if let Some(shape) = g.brackets.filter(|_| g.has_brackets()) {
             // As Indigo writes it from 1.52 on, which leaves square ones out.
-            let name = if shape == Brackets::Round { "parenthetic" } else { "square" };
-            let one = json!({ "type": name });
+            let one = json!({ "type": shape.name() });
             o.set("brackets", json!({ "opening": one, "closing": one }));
         }
         groups.push(o.0.into());

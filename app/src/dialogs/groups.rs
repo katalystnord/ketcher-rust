@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use egui::{Context, Ui, vec2};
 use ketcher_core::edit::Selection;
 use ketcher_core::geom::Vec2;
-use ketcher_core::model::{Atom, Id, RGroup, SGroup, SGroupKind};
+use ketcher_core::model::{Atom, Brackets, Id, RGroup, SGroup, SGroupKind};
 
 use super::parts::{self, APPLY, Answer, combo, field, grid, number, row, suggest, window};
 use crate::app::Ketcher;
@@ -180,6 +180,7 @@ impl GroupForm {
                 let fine = !g.subscript.trim().is_empty() && !g.subscript.contains('"');
                 field(ui, "Polymer label", &mut g.subscript, fine);
                 pattern(ui, &mut g.connectivity);
+                brackets(ui, &mut g.brackets);
             }
             SGroupKind::Copolymer => {
                 let all = [
@@ -193,6 +194,7 @@ impl GroupForm {
                 number(ui, "Subtype", &mut kind, &all);
                 g.subtype = kind.map(str::to_string);
                 pattern(ui, &mut g.connectivity);
+                brackets(ui, &mut g.brackets);
             }
             SGroupKind::Superatom => {
                 let fine = !g.name.trim().is_empty();
@@ -207,6 +209,17 @@ impl GroupForm {
             _ => {}
         }
     }
+}
+
+/// Where the brackets of a polymer are and what they look like.
+fn brackets(ui: &mut Ui, shape: &mut Option<Brackets>) {
+    let all = [
+        (None, "Around the atoms"),
+        (Some(Brackets::Square), "On the bonds, square"),
+        (Some(Brackets::Round), "On the bonds, round"),
+        (Some(Brackets::Curly), "On the bonds, curly"),
+    ];
+    number(ui, "Brackets", shape, &all);
 }
 
 fn rgroup_buttons(ui: &mut Ui, on: impl Fn(u32) -> bool, mut toggle: impl FnMut(u32)) {

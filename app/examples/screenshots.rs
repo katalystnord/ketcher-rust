@@ -197,7 +197,7 @@ fn main() {
                         [[0, 1], [17, 18]],
                         v2(5.0, 6.0),
                         0.0,
-                        Brackets::Round,
+                        Brackets::Curly,
                     ),
                 ];
                 let mut doc = Struct::default();

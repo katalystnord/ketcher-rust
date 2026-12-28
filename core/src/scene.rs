@@ -1289,16 +1289,29 @@ impl Builder<'_> {
     }
 
     /// One bracket across a bond, as dark as the bonds.
-    fn bracket(&mut self, item: Item, b: Bracket, is_round: bool) {
+    fn bracket(&mut self, item: Item, b: Bracket, shape: Brackets) {
         let scale = self.o.scale;
         let [p, q] = b.ends().map(|p| p * scale);
-        let inward = b.out * (-ARM * scale);
-        let segs = if is_round {
+        // A place by how far it is from one end to the other, and out.
+        let at = |along: f64, out: f64| p.lerp(q, along) + b.out * (out * ARM * scale);
+        let segs = match shape {
             // The curve is in the middle of the bond, its ends lean inward.
-            let bulge = |t: f64| p.lerp(q, t) - inward * (1.0 / 3.0);
-            vec![Seg::Move(p + inward), Seg::Curve(bulge(0.28), bulge(0.72), q + inward)]
-        } else {
-            vec![Seg::Move(p + inward), Seg::Line(p), Seg::Line(q), Seg::Line(q + inward)]
+            Brackets::Round => vec![
+                Seg::Move(at(0.0, -1.0)),
+                Seg::Curve(at(0.28, 1.0 / 3.0), at(0.72, 1.0 / 3.0), at(1.0, -1.0)),
+            ],
+            Brackets::Square => {
+                vec![Seg::Move(at(0.0, -1.0)), Seg::Line(p), Seg::Line(q), Seg::Line(at(1.0, -1.0))]
+            }
+            Brackets::Curly => vec![
+                Seg::Move(at(0.0, -1.0)),
+                Seg::Curve(at(0.0, -0.2), at(0.06, 0.0), at(0.15, 0.0)),
+                Seg::Line(at(0.35, 0.0)),
+                Seg::Curve(at(0.44, 0.0), at(0.49, 0.2), at(0.5, 1.0)),
+                Seg::Curve(at(0.51, 0.2), at(0.56, 0.0), at(0.65, 0.0)),
+                Seg::Line(at(0.85, 0.0)),
+                Seg::Curve(at(0.94, 0.0), at(1.0, -0.2), at(1.0, -1.0)),
+            ],
         };
         self.path(item, DATA, segs, self.o.line(BLACK));
     }
@@ -1328,7 +1341,7 @@ impl Builder<'_> {
         }
         if let Some(pair) = on_bonds {
             for b in pair {
-                self.bracket(item, b, g.brackets == Some(Brackets::Round));
+                self.bracket(item, b, g.brackets.unwrap_or(Brackets::Square));
             }
         } else {
             self.bracket_pair(item, r);

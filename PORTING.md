@@ -50,10 +50,10 @@ Compared with Ketcher 3.23.0-rc.1.
 
 - **Repeating units with brackets on the bonds.** The button under the S-group
   one takes two clicks, on the bonds the brackets are to cut, and makes an SRU
-  polymer group of what is between them. Its brackets are round or square, black,
+  polymer group of what is between them. Its brackets are round, square or curly, black,
   and stand across the chain on those two bonds. Clicking a bracket with the tool
-  gives it the other shape; a double click with a selection tool opens the usual
-  S-group window. Molfiles keep the shape in their own field for it (`SBT`), and
+  gives it the tool's shape, and dragging it takes it to another bond. A click on the n
+  with a selection tool opens the usual S-group window. Molfiles keep the shape in their own field for it (`SBT`, which has no curly ones, so those become square), and
   through that V3000 and ChemDraw files get it. In KET files it is
   written the way Indigo does from 1.52 on (`brackets`); Ketcher 3.23 passes over it
   and shows the group like any other SRU polymer. S-groups made the usual way look as they do in Ketcher.

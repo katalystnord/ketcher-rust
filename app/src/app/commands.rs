@@ -99,6 +99,7 @@ pub(super) const LEFT: &[&[&[Button]]] = &[
         &[
             ("repeat-round", "Repeating Unit ( ), click two bonds", ""),
             ("repeat-square", "Repeating Unit [ ], click two bonds", ""),
+            ("repeat-curly", "Repeating Unit { }, click two bonds", ""),
         ],
         &[
             ("rgroup-label", "R-Group Label Tool", "Ctrl+R"),
@@ -389,6 +390,7 @@ impl Ketcher {
             "sgroup" => Tool::SGroup,
             "repeat-round" => Tool::Repeat(Brackets::Round),
             "repeat-square" => Tool::Repeat(Brackets::Square),
+            "repeat-curly" => Tool::Repeat(Brackets::Curly),
             "rgroup-label" => Tool::RGroupLabel,
             "rgroup-fragment" => Tool::RGroupFragment,
             "rgroup-attpoints" => Tool::AttachmentPoint,

@@ -43,6 +43,10 @@ impl SGroup {
     }
 }
 
+fn is_crossing(atoms: &BTreeSet<Id>, b: &crate::model::Bond) -> bool {
+    atoms.contains(&b.begin) != atoms.contains(&b.end)
+}
+
 impl Struct {
     /// Where an atom is seen: those of a collapsed group are all in one place.
     fn seen_pos(&self, atom: Id) -> Vec2 {
@@ -68,6 +72,11 @@ impl Struct {
 
     /// The atoms between two bonds. Of the two parts of a ring, the smaller.
     pub fn unit_between(&self, a: Id, b: Id) -> Option<BTreeSet<Id>> {
+        self.unit_with(a, b, None)
+    }
+
+    /// The same, but of a ring the part with this atom.
+    fn unit_with(&self, a: Id, b: Id, wanted: Option<Id>) -> Option<BTreeSet<Id>> {
         if a == b {
             return None;
         }
@@ -92,7 +101,49 @@ impl Struct {
         let is_cut = |part: &BTreeSet<Id>| {
             cut.iter().all(|ends| ends.iter().filter(|e| part.contains(e)).count() == 1)
         };
-        cut[0].map(part_of).into_iter().filter(is_cut).min_by_key(BTreeSet::len)
+        cut[0].map(part_of).into_iter().filter(is_cut).min_by_key(|part| {
+            let is_other = wanted.is_some_and(|atom| !part.contains(&atom));
+            (is_other, part.len())
+        })
+    }
+
+    /// The bond that the bracket of a group nearest to here sits on.
+    pub fn bond_of_bracket(&self, group: Id, near: Vec2) -> Option<Id> {
+        let g = self.sgroups.get(group)?;
+        let atoms = g.atoms.iter().copied().collect();
+        let pair = self.brackets_of(g).filter(|_| self.is_unit(&atoms))?;
+        let away = |b: &Bracket| {
+            let [p, q] = b.ends();
+            dist_to_segment(near, p, q)
+        };
+        let nearest = pair.into_iter().min_by(|a, b| away(a).total_cmp(&away(b)))?;
+        let off = |b: &crate::model::Bond| {
+            self.seen_pos(b.begin).lerp(self.seen_pos(b.end), 0.5).dist(nearest.at)
+        };
+        let cut = self.bonds.iter().filter(|(_, b)| is_crossing(&atoms, b));
+        cut.min_by(|(_, a), (_, b)| off(a).total_cmp(&off(b))).map(|(id, _)| id)
+    }
+
+    /// Take the bracket of a unit from one bond to another.
+    pub fn move_bracket(&mut self, group: Id, from: Id, to: Id) -> Result<(), &'static str> {
+        let g = self.sgroups.get(group).ok_or(NO_UNIT)?;
+        let (kind, atoms) = (g.kind.clone(), g.atoms.iter().copied().collect());
+        let mut others = self.bonds.iter().filter(|(id, b)| *id != from && is_crossing(&atoms, b));
+        let (Some((other, b)), None) = (others.next(), others.next()) else {
+            return Err(NO_UNIT);
+        };
+        let inside = if atoms.contains(&b.begin) { b.begin } else { b.end };
+        let unit = self.unit_with(other, to, Some(inside)).ok_or(NO_UNIT)?;
+        // The group itself is not in its own way.
+        let mut rest = self.clone();
+        rest.sgroups.remove(group);
+        if rest.sgroup_overlaps(&unit, &kind) {
+            return Err(OVERLAP);
+        }
+        if let Some(g) = self.sgroups.get_mut(group) {
+            g.atoms = unit.into_iter().collect();
+        }
+        Ok(())
     }
 
     /// Put brackets of this shape around a repeating unit. One that is there

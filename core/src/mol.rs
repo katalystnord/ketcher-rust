@@ -821,6 +821,7 @@ fn write_groups(
                 let [low, high] = b.ends().map(|p| format!("{:10.4}{:10.4}", p.x, 0.0 - p.y));
                 line(format!("SDI {n:3}  4{low}{high}"));
             }
+            // Molfiles have no curly ones, those become square.
             let round = i32::from(g.brackets == Some(Brackets::Round));
             line(format!("SBT  1 {n:3} {round:3}"));
         } else if let Some(b) = s.atom_bounds(g.atoms.iter().copied()).filter(|_| g.has_brackets())

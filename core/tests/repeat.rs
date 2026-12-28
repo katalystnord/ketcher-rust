@@ -140,20 +140,21 @@ fn brackets_lie_across_a_chain_that_goes_down() {
 
 #[test]
 fn the_shape_is_kept_in_files() {
-    for shape in [Brackets::Round, Brackets::Square] {
+    for shape in Brackets::ALL {
         let mut s = chain(6);
         s.add_unit(&BTreeSet::from([2, 3]), shape);
         assert_eq!(units(&ket::read(&ket::write(&s)).unwrap()), units(&s));
         // The way Indigo 1.52 reads and writes them; it refuses any other.
         let v: serde_json::Value = serde_json::from_str(&ket::write(&s)).unwrap();
-        let name = if shape == Brackets::Round { "parenthetic" } else { "square" };
-        let one = serde_json::json!({ "type": name });
+        let one = serde_json::json!({ "type": shape.name() });
         let both = serde_json::json!({ "opening": one, "closing": one });
         assert_eq!(v["mol0"]["sgroups"][0]["brackets"], both);
         let text = mol::write(&s).unwrap();
         let n = i32::from(shape == Brackets::Round);
         assert!(text.contains(&format!("M  SBT  1   1   {n}\n")), "{text}");
-        assert_eq!(units(&mol::read(&text).unwrap()), units(&s));
+        // Molfiles only know round ones and square ones.
+        let kept = if shape == Brackets::Curly { Brackets::Square } else { shape };
+        assert_eq!(units(&mol::read(&text).unwrap()), [(vec![2, 3], Some(kept))]);
     }
     // Without one, files are as Ketcher writes them.
     let mut s = chain(6);
@@ -170,4 +171,54 @@ fn an_end_cut_off_leaves_a_box() {
     let g = s.sgroups.values().next().unwrap();
     let [a, b] = s.brackets_of(g).unwrap();
     assert!(a.at.x < s.pos(2).x && b.at.x > s.pos(3).x && a.at.y == b.at.y);
+}
+
+#[test]
+fn a_bracket_can_be_dragged_to_another_bond() {
+    let mut e = editor(chain(9));
+    click_bonds(&mut e, [1, 3]);
+    let drag = |e: &mut Editor, from: Vec2, to: Vec2| {
+        let [from, to] = [from, to].map(|at| Pointer { at, ..Default::default() });
+        e.press(&from);
+        e.drag(&to, 1.0 / 40.0);
+        e.release(&to);
+    };
+    let grip = |e: &Editor, bond: Id| middle(e, bond) + v2(0.0, 0.4);
+    let (from, to) = (grip(&e, 3), middle(&e, 5));
+    drag(&mut e, from, to);
+    assert_eq!(units(&e.doc), [(vec![2, 3, 4, 5], Some(Brackets::Round))]);
+    e.undo();
+    assert_eq!(units(&e.doc)[0].0, [2, 3]);
+    e.redo();
+    // Past the other bracket.
+    let (from, to) = (grip(&e, 1), middle(&e, 7));
+    drag(&mut e, from, to);
+    assert_eq!(units(&e.doc)[0].0, [6, 7]);
+    assert!(e.requests.is_empty());
+    // Not halfway into another unit.
+    click_bonds(&mut e, [1, 3]);
+    let (from, to) = (grip(&e, 5), middle(&e, 2));
+    drag(&mut e, from, to);
+    assert_eq!(e.requests.pop(), Some(Request::Refuse(OVERLAP)));
+    assert_eq!(units(&e.doc)[0].0, [6, 7]);
+}
+
+#[test]
+fn a_click_on_the_n_asks_for_another() {
+    let mut e = editor(chain(6));
+    click_bonds(&mut e, [1, 3]);
+    e.choose(Tool::Select(SelectMode::Rectangle));
+    let text = |m: &&ketcher_core::scene::Mark| {
+        matches!(m.form, ketcher_core::scene::Form::Text { .. })
+            && matches!(m.item, Item::SGroup(_))
+    };
+    let r = e.scene.marks.iter().find(text).and_then(|m| m.form.bounds()).unwrap();
+    let at = r.center() * (1.0 / e.options.scale);
+    click(&mut e, at);
+    assert!(matches!(e.requests.pop(), Some(Request::SGroup { id: Some(_), .. })));
+    assert!(e.requests.is_empty());
+    // On a bracket itself a click only selects.
+    let on_bracket = middle(&e, 3) + v2(0.0, 0.4);
+    click(&mut e, on_bracket);
+    assert!(e.requests.is_empty() && !e.selection.is_empty());
 }

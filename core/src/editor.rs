@@ -12,7 +12,7 @@ use crate::haptic::{Haptic, HapticEnd, LENGTH, NOT_HAPTIC, ONLY_HAPTIC, Side};
 use crate::model::*;
 use crate::monomers::{Joint, Kinds, REACH as REACH_OF_MONOMER};
 use crate::repeat::{NO_UNIT, OVERLAP};
-use crate::scene::{Form, Item, Options, Scene};
+use crate::scene::{Form, Item, Mark, Options, Scene};
 use crate::topology::Topology;
 
 /// Directions of new bonds, rings and chains snap to this step.
@@ -596,13 +596,11 @@ impl Editor {
                             offer(dist_to_segment(p, a, z), 0.2, Item::SGroup(id));
                         }
                     }
-                    for m in self.scene.marks.iter().filter(|m| m.item == Item::SGroup(id)) {
-                        if let (Form::Text { .. }, Some(r)) = (&m.form, m.form.bounds())
-                            && r.scale(1.0 / scale).expand(0.1, 0.1).contains(p)
-                        {
-                            offer(0.0, 0.2, Item::SGroup(id));
-                        }
+                    if self.is_on_text(id, p) {
+                        offer(0.0, 0.2, Item::SGroup(id));
                     }
+                } else if self.is_on_subscript(id, p) {
+                    offer(0.0, 0.2, Item::SGroup(id));
                 } else if let Some(r) = self.scene.brackets.get(&id) {
                     let r = r.scale(1.0 / scale);
                     if p.y > r.min.y && p.y < r.max.y {
@@ -1285,6 +1283,20 @@ impl Editor {
         }
     }
 
+    /// Whether this is on a text by the brackets of a group.
+    fn is_on_text(&self, group: Id, p: Vec2) -> bool {
+        let r = |m: &Mark| m.form.bounds().filter(|_| matches!(m.form, Form::Text { .. }));
+        let mut marks = self.scene.marks.iter().filter(|m| m.item == Item::SGroup(group));
+        let scale = 1.0 / self.options.scale;
+        marks.any(|m| r(m).is_some_and(|r| r.scale(scale).expand(0.1, 0.1).contains(p)))
+    }
+
+    /// Whether this is on the n of a repeating unit, which a click changes.
+    fn is_on_subscript(&self, group: Id, p: Vec2) -> bool {
+        self.doc.sgroups.get(group).is_some_and(|g| g.kind == SGroupKind::Sru)
+            && self.is_on_text(group, p)
+    }
+
     pub fn release(&mut self, p: &Pointer) {
         let Some(g) = self.gesture.take() else { return };
         let merge = std::mem::take(&mut self.merge);
@@ -1325,13 +1337,25 @@ impl Editor {
                 }
             }
             (Drag::Tool, true) if matches!(self.tool, Tool::Repeat(_)) => {
-                // From one bond to the other does for two clicks.
                 let over = self.find(p.at);
-                if over != g.item {
+                if let Some(Item::SGroup(group)) = g.item {
+                    // A bracket goes to the bond where it is let go.
+                    let from = self.doc.bond_of_bracket(group, g.start);
+                    if let (Some(from), Some(Item::Bond(to))) = (from, over)
+                        && from != to
+                        && let Err(why) = self.doc.move_bracket(group, from, to)
+                    {
+                        self.requests.push(Request::Refuse(why));
+                    }
+                } else if over != g.item {
+                    // From one bond to the other does for two clicks.
+
                     self.selection.clear();
                     self.click(p, g.item);
+                    self.click(p, over);
+                } else {
+                    self.click(p, over);
                 }
-                self.click(p, over);
             }
             (Drag::Tool, true) if matches!(self.tool, Tool::Map) => {
                 let over = self.pick(p.at, &|i| matches!(i, Item::Atom(_)));
@@ -1341,6 +1365,15 @@ impl Editor {
             }
             (_, true) => self.doc.apply_merge(&merge),
             (Drag::Move, false) if matches!(self.tool, Tool::Text) => self.click(p, g.item),
+            (Drag::Move, false) if !p.shift && !p.ctrl => {
+                if let Some(Item::SGroup(id)) = g.item
+                    && self.is_on_subscript(id, p.at)
+                    && let Some(group) = self.doc.sgroups.get(id)
+                {
+                    let atoms = group.atoms.iter().copied().collect();
+                    self.requests.push(Request::SGroup { id: Some(id), atoms });
+                }
+            }
             (Drag::Tool | Drag::Idle, false) => self.click(p, g.item),
             _ => {}
         }
@@ -1678,6 +1711,9 @@ impl Editor {
             }
             Item::SGroup(g) | Item::SGroupData(g) => {
                 let Some(group) = self.doc.sgroups.get(g) else { return };
+                if self.is_on_subscript(g, p.at) {
+                    return; // The first click did it.
+                }
                 if group.is_contracted() {
                     return self.edit(|s| s.set_expanded(g, true));
                 }
