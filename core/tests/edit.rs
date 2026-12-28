@@ -193,3 +193,41 @@ fn kinds_this_program_does_not_know_are_saved_as_they_were() {
         assert_eq!(after["atoms"][0][key], before["atoms"][0][key], "{key}");
     }
 }
+
+#[test]
+fn highlights_are_for_looking_only_and_bonds_turn() {
+    let mut s = Struct::default();
+    let (_, a, b) = {
+        let like = Bond::new(0, 0, BondKind::Single, BondStereo::Up);
+        s.add_bond(End::New(carbon(0.0, 0.0)), End::New(carbon(1.0, 0.0)), &like)
+    };
+    let bond = s.bonds.ids().next().unwrap();
+    let plain = ketcher_core::ket::write(&s);
+    let all = s.select_all();
+    s.highlight(&all, Some([1, 2, 3]));
+    assert_eq!(s.highlights.len(), 3);
+    assert_eq!(ketcher_core::ket::write(&s), plain);
+    assert!(s.copy(&all).highlights.is_empty());
+    s.highlight(&[Item::Atom(a)].into(), None);
+    assert_eq!(s.highlights.len(), 2);
+
+    let begin = s.bonds.get(bond).unwrap().begin;
+    s.turn_bond(bond);
+    assert_ne!(s.bonds.get(bond).unwrap().begin, begin);
+    s.bonds.get_mut(bond).unwrap().stereo = BondStereo::None;
+    let before = s.clone();
+    s.turn_bond(bond);
+    assert!(s == before && (a, b) != (b, a));
+}
+
+#[test]
+fn only_a_tail_between_the_others_can_be_removed() {
+    let arrow = MultitailArrow {
+        head: v2(3.0, 1.0),
+        spine: [v2(1.0, 0.0), v2(1.0, 2.0)],
+        tails: vec![v2(0.0, 0.0), v2(0.0, 2.0), v2(0.0, 1.2)],
+    };
+    assert_eq!(arrow.tail_at(v2(0.5, 1.25)), Some(2));
+    assert_eq!(arrow.tail_at(v2(0.5, 0.0)), None);
+    assert_eq!(arrow.tail_at(v2(2.0, 1.2)), None);
+}

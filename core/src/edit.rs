@@ -7,7 +7,7 @@ use std::f64::consts::{PI, TAU};
 use crate::geom::{Rect, Vec2, v2};
 use crate::model::*;
 use crate::monomers::{Link, LinkEnd};
-use crate::scene::Item;
+use crate::scene::{Color, Item};
 use crate::topology::{Topology, ValenceMode};
 
 pub type Selection = BTreeSet<Item>;
@@ -307,6 +307,23 @@ impl Struct {
             }
         }
         self.update_stereo(&ends);
+    }
+
+    /// Turn a bond around, for which end a wedge starts from.
+    pub fn turn_bond(&mut self, id: Id) {
+        if let Some(like) = self.bonds.get(id).filter(|b| b.has_direction()).cloned() {
+            self.change_bond(id, &like);
+        }
+    }
+
+    /// Put a color behind atoms and bonds, or take it away.
+    pub fn highlight(&mut self, sel: &Selection, color: Option<Color>) {
+        for item in sel.iter().filter(|i| matches!(i, Item::Atom(_) | Item::Bond(_))) {
+            match color {
+                Some(color) => drop(self.highlights.insert(*item, color)),
+                None => drop(self.highlights.remove(item)),
+            }
+        }
     }
 
     /// Give atoms another element or label, dropping what belonged to the old one.

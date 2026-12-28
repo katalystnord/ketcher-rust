@@ -1475,6 +1475,17 @@ impl MultitailArrow {
             _ => false,
         }
     }
+
+    /// The tail near a point that can be taken away: any but the first and last.
+    pub fn tail_at(&self, p: Vec2) -> Option<usize> {
+        let (top, bottom) = (self.spine[0].y, self.spine[1].y);
+        let (top, bottom) = (top.min(bottom) + 0.01, top.max(bottom) - 0.01);
+        self.tails.iter().position(|t| {
+            t.y > top
+                && t.y < bottom
+                && dist_to_segment(p, *t, v2(self.spine[0].x, t.y)) < multitail::GAP / 2.0
+        })
+    }
 }
 
 /// Top of a curved arrow's arc.

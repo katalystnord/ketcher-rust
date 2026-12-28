@@ -10,6 +10,7 @@ use ketcher::dialogs::Dialog;
 use ketcher::worker::Purpose;
 use ketcher_core::editor::Tool;
 use ketcher_core::model::{BondKind, BondStereo, Id};
+use ketcher_core::scene::Item;
 
 type Window = Harness<'static, Ketcher>;
 
@@ -824,4 +825,30 @@ fn a_settings_file_cannot_ask_for_the_impossible() {
     s.bond_length = f64::NAN;
     s.keep_to_limits();
     assert_eq!(s.bond_length, 40.0);
+}
+
+fn right_click(h: &mut Window, at: Pos2) {
+    let (button, modifiers) = (PointerButton::Secondary, Modifiers::NONE);
+    point(h, at);
+    for pressed in [true, false] {
+        h.event(Event::PointerButton { pos: at, button, pressed, modifiers });
+        h.step();
+    }
+    h.run_steps(5);
+}
+
+#[test]
+fn atoms_are_highlighted_from_the_menu() {
+    let mut h = window();
+    run(&mut h, "atom-N");
+    click(&mut h, pos2(500.0, 400.0));
+    let id = h.state().editor.doc.atoms.ids().next().unwrap();
+    let at = screen_of_atom(h.state(), id);
+    right_click(&mut h, at);
+    press_button(&mut h, "Highlight \u{23f5}");
+    press_button(&mut h, "Green");
+    let lights = h.state().editor.doc.highlights.clone();
+    assert_eq!(lights.into_iter().collect::<Vec<_>>(), [(Item::Atom(id), [0x8b, 0xc1, 0x52])]);
+    run(&mut h, "undo");
+    assert!(h.state().editor.doc.highlights.is_empty());
 }

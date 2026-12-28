@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use egui::{Color32, Context, Pos2, Rect, Ui, vec2};
 use ketcher_core::editor::{Editor, Pointer, Request};
-use ketcher_core::geom::v2;
+use ketcher_core::geom::{Vec2, v2};
 use ketcher_core::library;
 use ketcher_core::model::{Id, Struct};
 use ketcher_core::monomers::Library;
@@ -61,7 +61,9 @@ pub struct Ketcher {
     pending: Option<(u64, u64)>,
     preview: u64,
     pointer: Pointer,
+    /// What the canvas menu is for, and where it was asked for.
     context: Option<Item>,
+    context_at: Vec2,
     pub(crate) center_soon: bool,
     path: Option<PathBuf>,
     saved: Struct,
@@ -131,6 +133,7 @@ impl Ketcher {
             preview: 0,
             pointer: Pointer::default(),
             context: None,
+            context_at: Vec2::default(),
             center_soon: true,
             path: None,
             saved: Struct::default(),

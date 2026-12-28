@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::elements::{by_number, element};
 use crate::geom::{Rect, Vec2, v2};
 use crate::monomers::{Link, LinkEnd, Monomer, REACH};
+use crate::scene::{Color, Item};
 
 pub use crate::kinds::{
     ArrowMode, BondKind, BondStereo, BondTopology, Inversion, Radical, SGroupKind, ShapeMode,
@@ -255,6 +256,16 @@ impl Bond {
     pub fn other(&self, atom: Id) -> Id {
         if self.begin == atom { self.end } else { self.begin }
     }
+    /// Whether it matters which end the bond begins at.
+    pub fn has_direction(&self) -> bool {
+        match self.kind {
+            BondKind::Single => {
+                matches!(self.stereo, BondStereo::Up | BondStereo::Down | BondStereo::Either)
+            }
+            BondKind::Dative => self.stereo == BondStereo::None,
+            _ => false,
+        }
+    }
     pub fn is_query(&self) -> bool {
         self.custom_query.is_some()
             || matches!(
@@ -437,6 +448,9 @@ pub struct Struct {
     pub links: Pool<Link>,
     pub notes: Vec<MoleculeNote>,
     pub unknown: Unknown,
+    /// Colors behind atoms and bonds. As in Ketcher they are for looking at a
+    /// drawing, and are neither copied nor saved.
+    pub highlights: BTreeMap<Item, Color>,
 }
 
 impl Struct {

@@ -1,13 +1,26 @@
 //! The menu of a right click on the canvas.
 
-use egui::Ui;
+use egui::{Sense, Stroke, Ui, vec2};
 use ketcher_core::edit::Selection;
 use ketcher_core::editor::{Request, Tool};
 use ketcher_core::model::{Id, SGroup, SGroupKind};
-use ketcher_core::scene::Item;
+use ketcher_core::scene::{Color, Item};
 
 use super::Ketcher;
+use crate::canvas;
 use crate::dialogs::{self, Dialog};
+
+/// Ketcher's colors.
+const HIGHLIGHTS: [(&str, Color); 8] = [
+    ("Red", [0xf6, 0x4d, 0x3c]),
+    ("Orange", [0xff, 0x9a, 0x25]),
+    ("Yellow", [0xff, 0xea, 0x4e]),
+    ("Green", [0x8b, 0xc1, 0x52]),
+    ("Blue", [0x00, 0xbb, 0xd3]),
+    ("Purple", [0xee, 0x82, 0xee]),
+    ("Pink", [0xff, 0x69, 0xb4]),
+    ("Magenta", [0xff, 0x00, 0xff]),
+];
 
 impl Ketcher {
     pub(super) fn context_menu(&mut self, ui: &mut Ui) {
@@ -49,6 +62,13 @@ impl Ketcher {
                 }
             });
         }
+        let directed = |id: &Id| self.editor.doc.bonds.get(*id).is_some_and(|b| b.has_direction());
+        if bonds.iter().any(directed) && ui.button("Change Direction").clicked() {
+            self.editor.edit(|s| bonds.iter().for_each(|b| s.turn_bond(*b)));
+        }
+        if !(atoms.is_empty() && bonds.is_empty()) {
+            ui.menu_button("Highlight", |ui| self.highlight_menu(ui, &chosen));
+        }
         if let [a] = atoms[..] {
             if ui.button("Attachment Points...").clicked() {
                 ask = Some(Request::AttachmentPoints(a));
@@ -89,6 +109,17 @@ impl Ketcher {
             }
             _ => {}
         }
+        if let Some(Item::Multitail(m)) = item
+            && let Some(arrow) = self.editor.doc.multitail_arrows.get(m)
+            && let Some(tail) = arrow.tail_at(self.context_at)
+            && ui.button("Remove Tail").clicked()
+        {
+            self.editor.edit(|s| {
+                if let Some(m) = s.multitail_arrows.get_mut(m) {
+                    m.tails.remove(tail);
+                }
+            });
+        }
         if self.is_macro && self.can_antisense() {
             if ui.button("Create Antisense RNA Strand").clicked() {
                 self.create_antisense(false);
@@ -115,6 +146,36 @@ impl Ketcher {
         }
         if let Some(request) = ask {
             self.dialog = Dialog::from_request(self, request);
+        }
+    }
+
+    fn highlight_menu(&mut self, ui: &mut Ui, chosen: &Selection) {
+        let mut picked = None;
+        for row in HIGHLIGHTS.chunks(4) {
+            ui.horizontal(|ui| {
+                for (name, color) in row {
+                    let (r, square) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
+                    square.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, *name)
+                    });
+                    ui.painter().rect_filled(r, 4.0, canvas::color(*color));
+                    if square.hovered() {
+                        let line = Stroke::new(3.0, canvas::color(HIGHLIGHTS[4].1));
+                        ui.painter().rect_stroke(r, 4.0, line, egui::StrokeKind::Outside);
+                    }
+                    if square.on_hover_text(*name).clicked() {
+                        picked = Some(Some(*color));
+                    }
+                }
+            });
+        }
+        ui.separator();
+        if ui.button("No Highlight").clicked() {
+            picked = Some(None);
+        }
+        if let Some(color) = picked {
+            self.editor.edit(|s| s.highlight(chosen, color));
+            ui.close();
         }
     }
 

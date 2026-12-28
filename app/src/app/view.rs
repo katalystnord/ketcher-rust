@@ -150,6 +150,7 @@ impl Ketcher {
         }
         if response.secondary_clicked() {
             self.context = self.editor.pick(p.at, &|i| i != Item::Decoration);
+            self.context_at = p.at;
         }
         if pressed && over {
             self.editor.press(&p);
@@ -200,6 +201,10 @@ impl Ketcher {
             let e = &self.editor;
             canvas::paint(&painter, &view, &e.scene, &e.doc, &mut self.pictures, 1.0);
             return;
+        }
+        for (item, color) in &e.doc.highlights {
+            let fill = canvas::color(*color);
+            lights.paint(&painter, &view, &Selection::from([*item]), fill, Stroke::NONE);
         }
         lights.paint(&painter, &view, &e.selection, canvas::SELECTED, Stroke::NONE);
         if let Some(item) = e.hover {

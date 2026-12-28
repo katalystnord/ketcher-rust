@@ -31,7 +31,7 @@ Compared with Ketcher 3.23.0-rc.1.
 | Expanding monomers to atoms | done: Indigo works out where the atoms go, the canvas draws them as one molecule, and folding them away needs no engine; one command for the whole canvas, not one monomer at a time |
 | 3D viewer | works: turn, zoom, lines, balls and sticks, licorice; Apply keeps the new shape |
 | Structure recognition from images | not in Ketcher Desktop either: Ketcher needs a server for it |
-| Highlighting atoms and bonds in color | missing |
+| Highlighting atoms and bonds in color | done, from the canvas menu; as in Ketcher the colors are not saved |
 | Opening the structures in a PowerPoint file | missing |
 | Macromolecules: Modify Amino Acids | missing |
 | Macromolecules: Arrange as a Ring | missing |
