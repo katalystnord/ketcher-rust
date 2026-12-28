@@ -17,7 +17,7 @@ use egui::{Context, vec2};
 use ketcher_core::editor::Request;
 use ketcher_core::geom::Vec2;
 use ketcher_core::model::{BondTopology, Id, RGroup, SGroup, SGroupKind, Struct};
-use ketcher_core::monomers::Kinds;
+use ketcher_core::monomers::{Kinds, LinkEnd};
 use ketcher_indigo::Properties;
 
 use crate::app::Ketcher;
@@ -108,6 +108,8 @@ pub enum Dialog {
     },
     /// Choose the attachment points of a bond between two monomers.
     Joint {
+        /// The bond to change, if it is there already.
+        link: Option<Id>,
         ids: [Id; 2],
         names: [String; 2],
         points: [Vec<String>; 2],
@@ -217,7 +219,26 @@ impl Dialog {
         let [Some(first), Some(second)] = names else { return None };
         let points = [s.free_points(a, &kinds), s.free_points(b, &kinds)];
         let (ids, names) = ([a, b], [first, second]);
-        Some(Dialog::Joint { ids, names, points, chosen: [0, 0] })
+        Some(Dialog::Joint { link: None, ids, names, points, chosen: [0, 0] })
+    }
+
+    /// The same for a bond that is there, if there is a choice.
+    pub fn rejoin(s: &Struct, link: Id) -> Option<Dialog> {
+        let l = s.links.get(link).filter(|l| !l.is_hydrogen())?;
+        let [LinkEnd::Monomer(a, p), LinkEnd::Monomer(b, q)] = &l.ends else { return None };
+        let Dialog::Joint { ids, names, mut points, .. } = Dialog::joint(s, *a, *b)? else {
+            return None;
+        };
+        if points.iter().all(Vec::is_empty) {
+            return None;
+        }
+        let mut chosen = [0, 0];
+        for (i, now) in [p, q].into_iter().enumerate() {
+            points[i].push(now.clone());
+            points[i].sort_by_key(|p| (p.len(), p.clone()));
+            chosen[i] = points[i].iter().position(|p| p == now)?;
+        }
+        Some(Dialog::Joint { link: Some(link), ids, names, points, chosen })
     }
 
     /// For the enhanced stereo button. `None` without stereocenters.
@@ -255,7 +276,9 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
         Dialog::Attachment { atom, primary, secondary } => {
             atoms::attachment(app, ctx, atom, primary, secondary)
         }
-        Dialog::Joint { ids, names, points, chosen } => joint(app, ctx, ids, names, points, chosen),
+        Dialog::Joint { link, ids, names, points, chosen } => {
+            joint(app, ctx, *link, ids, names, points, chosen)
+        }
         Dialog::Text { id, at, rich } => text::text_editor(app, ctx, *id, *at, rich),
         Dialog::Abbreviation(group) => groups::abbreviation(app, ctx, group),
         Dialog::Periodic { kind, chosen } => tables::periodic(app, ctx, kind, chosen),
@@ -298,29 +321,39 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
 fn joint(
     app: &mut Ketcher,
     ctx: &Context,
+    link: Option<Id>,
     ids: &mut [Id; 2],
     names: &mut [String; 2],
     points: &mut [Vec<String>; 2],
     chosen: &mut [usize; 2],
 ) -> bool {
-    let answer =
-        window(ctx, "Select Attachment Points", 340.0, &["Connect", "Cancel"], true, |ui| {
-            ui.columns(2, |ui| {
-                for (i, ui) in ui.iter_mut().enumerate() {
-                    ui.label(theme::bold(&names[i]));
-                    for (n, p) in points[i].iter().enumerate() {
-                        if theme::radio(ui, chosen[i] == n, p).clicked() {
-                            chosen[i] = n;
-                        }
+    let (title, button) = match link {
+        Some(_) => ("Edit Attachment Points", "Reconnect"),
+        None => ("Select Attachment Points", "Connect"),
+    };
+    let answer = window(ctx, title, 340.0, &[button, "Cancel"], true, |ui| {
+        ui.columns(2, |ui| {
+            for (i, ui) in ui.iter_mut().enumerate() {
+                ui.label(theme::bold(&names[i]));
+                for (n, p) in points[i].iter().enumerate() {
+                    if theme::radio(ui, chosen[i] == n, p).clicked() {
+                        chosen[i] = n;
                     }
                 }
-            });
-            Answer::Stay
+            }
         });
+        Answer::Stay
+    });
     if answer == Answer::Apply {
         let end = |i: usize| (ids[i], points[i][chosen[i]].as_str());
-        app.editor.edit(|s| {
-            s.add_link(end(0), end(1), false);
+        app.editor.edit(|s| match link {
+            // The bond keeps whatever else its file said about it.
+            Some(link) => {
+                if let Some(l) = s.links.get_mut(link) {
+                    l.ends = [0, 1].map(|i| LinkEnd::Monomer(end(i).0, end(i).1.into()));
+                }
+            }
+            None => drop(s.add_link(end(0), end(1), false)),
         });
     }
     answer == Answer::Stay

@@ -36,7 +36,7 @@ Compared with Ketcher 3.23.0-rc.1.
 | Macromolecules: Modify Amino Acids | done, from the canvas menu; the monomers it would change are not lit up while the menu is open |
 | Macromolecules: Arrange as a Ring | done, from the top bar, the canvas menu and Shift+Alt+C |
 | Macromolecules: the ruler for the length of rows | missing |
-| Macromolecules: other attachment points for a bond that is there | missing |
+| Macromolecules: other attachment points for a bond that is there | done, from the canvas menu |
 | Sequence layout: Establish and Remove Hydrogen Bonds | done, from the canvas menu |
 | Sequence layout: Modify in RNA Builder | done |
 | Sequence layout: editing both strands in sync | done for typing, deleting and the RNA builder; the caret cannot go in the lower strand on its own yet, and Space and minus do not break a strand |

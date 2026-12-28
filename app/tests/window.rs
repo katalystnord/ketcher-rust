@@ -1056,3 +1056,23 @@ fn both_strands_are_edited_and_rebuilt_together() {
     assert_eq!(rows(&h), ["GCG", "CGC"]);
     assert!(!h.state().panel.rna.editing);
 }
+
+#[test]
+fn a_bond_moves_to_other_attachment_points() {
+    let mut h = window();
+    let ids = with_peptides(&mut h, "CC", false);
+    h.state_mut().editor.selection.clear();
+    let at = ids.iter().map(|id| screen_of_monomer(h.state(), *id).to_vec2());
+    let middle = (at.fold(egui::Vec2::ZERO, |a, b| a + b) / 2.0).to_pos2();
+    right_click(&mut h, middle);
+    press_button(&mut h, "Edit Attachment Points...");
+    assert_eq!(h.query_all_by_label("R3").count(), 2);
+    h.query_all_by_label("R3").last().unwrap().click();
+    h.run_steps(3);
+    press_button(&mut h, "Reconnect");
+    let ends = |h: &Window| h.state().editor.doc.links.values().next().unwrap().ends.clone();
+    let end = |i: usize, p: &str| ketcher_core::monomers::LinkEnd::Monomer(ids[i], p.into());
+    assert_eq!(ends(&h), [end(0, "R2"), end(1, "R3")]);
+    run(&mut h, "undo");
+    assert_eq!(ends(&h), [end(0, "R2"), end(1, "R1")]);
+}

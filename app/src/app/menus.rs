@@ -120,6 +120,15 @@ impl Ketcher {
                 }
             });
         }
+        if let Some(Item::Link(link)) = item
+            && self.is_macro
+        {
+            let window = Dialog::rejoin(&self.editor.doc, link);
+            let edit = egui::Button::new("Edit Attachment Points...");
+            if ui.add_enabled(window.is_some(), edit).clicked() {
+                self.dialog = window;
+            }
+        }
         if self.is_macro {
             self.chain_menu(ui, &chosen);
         }
