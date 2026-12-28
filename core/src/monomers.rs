@@ -96,6 +96,11 @@ pub struct Kind {
 }
 
 impl Kind {
+    /// A choice of several has whatever is asked for.
+    pub fn has_point(&self, point: &str) -> bool {
+        self.choices > 0 || self.points.iter().any(|p| p == point)
+    }
+
     fn unknown() -> Kind {
         Kind {
             class: Class::Chem,
@@ -929,6 +934,14 @@ impl Library {
                 && Some(k.as_str()) != but
         };
         self.all.iter().filter(same).any(|(_, v)| v[key] == wanted)
+    }
+
+    /// The base that an entry brings along, or that it is.
+    pub fn base_of<'a>(&'a self, entry: &'a Entry) -> Option<&'a Entry> {
+        if entry.is_preset {
+            return self.entry(self.preset(&entry.key)?.parts[1].as_deref()?);
+        }
+        matches!(entry.kind.class, Class::Base | Class::Nucleotide).then_some(entry)
     }
 
     /// An entry as something to put on the canvas: a monomer, or a sugar with

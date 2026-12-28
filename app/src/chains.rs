@@ -24,6 +24,12 @@ pub enum ChainChange {
         ids: BTreeSet<Id>,
         how: String,
     },
+    /// Put something of the library, by its key, in the place of letters.
+    Replace {
+        letters: Vec<Node>,
+        key: String,
+        in_sync: bool,
+    },
     AddHydrogenBonds(Vec<[Id; 2]>),
     RemoveHydrogenBonds(Vec<Id>),
     /// What the RNA builder has for the letters of a sequence.
@@ -175,6 +181,11 @@ impl Ketcher {
                 ChainChange::Modify { ids, how } => s.modify_amino_acids(ids, how, &library),
                 ChainChange::Rebuild { letters, parts, in_sync } => {
                     s.rebuild(letters, parts, *in_sync, &library);
+                }
+                ChainChange::Replace { letters, key, in_sync } => {
+                    if let Some(entry) = library.entry(key) {
+                        s.replace_letters(letters, entry, *in_sync, &library);
+                    }
                 }
                 ChainChange::AddHydrogenBonds(pairs) => {
                     for [a, b] in pairs {

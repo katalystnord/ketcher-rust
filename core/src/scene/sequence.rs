@@ -17,7 +17,7 @@ const EVERY: usize = 10;
 const START: Vec2 = Vec2 { x: 41.5, y: 41.5 };
 const ROW: f64 = 47.0;
 /// The second strand, and the room a row with one takes up.
-const UNDER: f64 = 30.0;
+pub const UNDER: f64 = 30.0;
 const DOUBLE: f64 = 53.0;
 const BETWEEN_CHAINS: f64 = 33.0;
 

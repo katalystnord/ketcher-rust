@@ -357,6 +357,10 @@ impl Ketcher {
                     self.panel.favorites.insert(key);
                 }
             }
+            Use::Take | Use::Append if self.is_sequence() => {
+                let entry = entry.clone();
+                self.use_in_sequence(&entry);
+            }
             Use::Take => {
                 let piece = self.library.piece(entry);
                 self.panel.chosen = Some(key);
@@ -367,7 +371,6 @@ impl Ketcher {
                 let piece = self.library.piece(entry);
                 let is_first = self.editor.doc.is_empty();
                 let rows = self.is_snake().then(|| self.per_row());
-                let _ = &rows;
                 self.editor.edit(|s| {
                     s.append(&piece, None);
                     if let Some(n) = rows {

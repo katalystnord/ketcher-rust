@@ -1164,3 +1164,96 @@ fn the_ruler_sets_how_many_go_in_a_row() {
     let ys: BTreeSet<i64> = h.state().letter_rows();
     assert_eq!(ys.len(), 2);
 }
+
+fn press_key(h: &mut Window, key: Key) {
+    let modifiers = Modifiers::NONE;
+    h.event(Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
+    h.run_steps(3);
+}
+
+#[test]
+fn the_caret_goes_in_the_lower_strand() {
+    let mut h = window();
+    let ctx = h.ctx.clone();
+    h.state_mut().set_macro(&ctx, true);
+    h.run_steps(3);
+    press_button(&mut h, "Sequence layout");
+    for letter in ["a", "c", "g"] {
+        type_key(&mut h, letter);
+        h.run_steps(2);
+    }
+    run(&mut h, "select-all");
+    h.state_mut().create_antisense(false);
+    h.state_mut().editor.selection.clear();
+    h.run_steps(3);
+    let rows = |h: &Window| {
+        let doc = &h.state().editor.doc;
+        let blocks = doc.blocks(&ketcher_core::monomers::Kinds::of(doc));
+        let columns = blocks.iter().flat_map(|b| &b.columns);
+        let row = |row: usize| {
+            let letters = columns.clone().filter_map(|c| c[row].node());
+            letters.map(|n| n.letter.as_str()).collect::<String>()
+        };
+        [row(0), row(1)]
+    };
+    let strands = |h: &Window| {
+        let doc = &h.state().editor.doc;
+        doc.sequences(&ketcher_core::monomers::Kinds::of(doc)).len()
+    };
+    // In sync, what is typed below is for the lower strand.
+    h.state_mut().sequencing.caret = 1;
+    press_key(&mut h, Key::ArrowDown);
+    assert!(h.state().sequencing.below);
+    type_key(&mut h, "u");
+    h.run_steps(3);
+    assert_eq!(rows(&h), ["AACG", "UUGC"]);
+    run(&mut h, "undo");
+
+    // Alone, only the lower strand changes.
+    press_button(&mut h, "Sync");
+    h.state_mut().sequencing.caret = 1;
+    type_key(&mut h, "g");
+    h.run_steps(3);
+    // It is the larger one now, so it goes above, and the caret with it.
+    assert_eq!(rows(&h), ["CGGU", "GCA"]);
+    assert!(!h.state().sequencing.below);
+    press_key(&mut h, Key::Delete);
+    assert_eq!(rows(&h), ["ACG", "UGC"]);
+
+    assert!(h.state().sequencing.below);
+
+    // Space breaks the strand the caret is in.
+    assert_eq!(strands(&h), 2);
+    h.state_mut().sequencing.caret = 1;
+    press_key(&mut h, Key::Space);
+    assert_eq!(strands(&h), 3);
+    run(&mut h, "undo");
+    press_key(&mut h, Key::ArrowUp);
+    assert!(!h.state().sequencing.below);
+}
+
+#[test]
+fn selected_letters_become_a_monomer_of_the_library() {
+    let mut h = window();
+    let ids = with_peptides(&mut h, "ACDEF", false);
+    press_button(&mut h, "Sequence layout");
+    h.state_mut().editor.selection = [Item::Monomer(ids[1]), Item::Monomer(ids[2])].into();
+    h.run_steps(3);
+    let card = egui::accesskit::Role::Button;
+    h.get_by_role_and_label(card, "Abu").click();
+    h.run_steps(3);
+    let names = |h: &Window| {
+        let doc = &h.state().editor.doc;
+        let chain = doc.chains().remove(0);
+        chain.iter().map(|m| doc.monomers.get(*m).unwrap().alias.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&h), ["A", "Abu", "Abu", "E", "F"]);
+
+    // With nothing selected it goes in at the caret.
+    h.state_mut().editor.selection.clear();
+    h.state_mut().sequencing.caret = 1;
+    h.run_steps(3);
+    h.get_by_role_and_label(card, "Abu").click();
+    h.run_steps(3);
+    assert_eq!(names(&h), ["A", "Abu", "Abu", "Abu", "E", "F"]);
+}

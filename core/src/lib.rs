@@ -18,6 +18,7 @@ pub mod mol;
 pub mod monomers;
 pub mod properties;
 pub mod rebuild;
+pub mod replace;
 pub mod scene;
 pub mod strands;
 pub mod svg;

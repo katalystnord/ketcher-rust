@@ -19,9 +19,9 @@ pub struct Letters {
 }
 
 /// What a base can turn into across from another.
-struct Mirror {
-    base: Id,
-    key: String,
+pub(crate) struct Mirror {
+    pub(crate) base: Id,
+    pub(crate) key: String,
 }
 
 fn analog<'a>(alias: &'a str, analog: &'a str, choices: usize) -> &'a str {
@@ -74,7 +74,7 @@ impl Struct {
 
     /// The bases to change so that they still pair, where only one of a pair
     /// is among the letters.
-    fn mirrors(&self, letters: &[Node], to: &Entry, library: &Library) -> Vec<Mirror> {
+    pub(crate) fn mirrors(&self, letters: &[Node], to: &Entry, library: &Library) -> Vec<Mirror> {
         let kinds = Kinds::of(self);
         let chains = self.sequences(&kinds);
         let chosen: BTreeSet<Id> = letters.iter().filter_map(|n| n.base).collect();

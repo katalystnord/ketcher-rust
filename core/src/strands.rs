@@ -800,7 +800,7 @@ impl Struct {
         Ok((new, node))
     }
 
-    fn link_letter(
+    pub(crate) fn link_letter(
         &mut self,
         before: Option<&Node>,
         node: &Node,

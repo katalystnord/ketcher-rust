@@ -14,7 +14,7 @@ use crate::topology::{Topology, ValenceMode};
 mod monomers;
 mod sequence;
 pub use monomers::{monomer_colors, monomer_outline};
-pub use sequence::{LINE, Letter, Slot, layout};
+pub use sequence::{LINE, Letter, Slot, UNDER, layout};
 
 pub type Color = [u8; 3];
 pub const BLACK: Color = [0, 0, 0];
