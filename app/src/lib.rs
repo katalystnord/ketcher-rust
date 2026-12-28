@@ -12,6 +12,7 @@ pub mod properties;
 pub mod rich;
 pub mod sequence;
 pub mod settings;
+pub mod slides;
 pub mod theme;
 pub mod view3d;
 pub mod worker;

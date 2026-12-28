@@ -8,9 +8,14 @@ use ketcher_core::model::{Image, Struct};
 use ketcher_indigo::{Action, Input};
 
 use super::Ketcher;
-use crate::dialogs::{self, Dialog, SaveForm};
+use crate::dialogs::{self, Dialog, SaveForm, SlidesForm};
 use crate::files::{self, Read, Save};
+use crate::slides;
 use crate::worker::{Output, Purpose};
+
+fn is_slides(d: &mut Dialog) -> bool {
+    matches!(d, Dialog::Slides(_))
+}
 
 impl Ketcher {
     /// Read text or a file; the structure arrives now or when Indigo is done.
@@ -32,7 +37,7 @@ impl Ketcher {
         self.worker.run(purpose, move |e| e.open(&text, input, false, &set).map(Output::Text));
     }
 
-    fn arrived(&mut self, s: Struct, purpose: &Purpose) {
+    pub(crate) fn arrived(&mut self, s: Struct, purpose: &Purpose) {
         if *purpose == Purpose::Insert {
             return self.insert(s);
         }
@@ -44,7 +49,12 @@ impl Ketcher {
     }
 
     pub fn open_path(&mut self, path: &Path) {
+        let has_slides = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pptx"));
         match std::fs::read(path) {
+            Ok(bytes) if has_slides => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                self.open_slides(&name, &bytes);
+            }
             Ok(bytes) => {
                 self.read(&bytes, Purpose::Open);
                 self.path = Some(path.into());
@@ -53,10 +63,30 @@ impl Ketcher {
         }
     }
 
+    pub fn open_slides(&mut self, name: &str, bytes: &[u8]) {
+        match slides::structures(bytes) {
+            Ok(files) => {
+                let form = SlidesForm::new(name.into(), files);
+                self.dialog = Some(Dialog::Slides(Box::new(form)));
+            }
+            Err(_) => self.say(
+                "Cannot open this file",
+                "It is not a PowerPoint file, or it is password protected.",
+            ),
+        }
+    }
+
+    /// Have Indigo read one of the structures. Returns the number of the job.
+    pub(crate) fn read_slide(&mut self, cdx: &[u8]) -> u64 {
+        let (text, set) = (files::to_base64(cdx), self.settings.engine());
+        self.worker
+            .run(Purpose::Slide, move |e| e.open(&text, Input::Auto, false, &set).map(Output::Text))
+    }
+
     pub fn open_file_dialog(&mut self) {
         let all = [
             "ket", "mol", "rxn", "sdf", "rdf", "smi", "smiles", "cxsmi", "smarts", "inchi", "cml",
-            "cdxml", "cdx", "fasta", "fas", "fa", "helm", "idt", "seq", "biln", "txt",
+            "cdxml", "cdx", "pptx", "fasta", "fas", "fa", "helm", "idt", "seq", "biln", "txt",
         ];
         let picked = rfd::FileDialog::new()
             .add_filter("Structures", &all)
@@ -226,6 +256,17 @@ impl Ketcher {
                         Output::Text(t) => t,
                         Output::Values(_) => String::new(),
                     }));
+                }
+            }
+            (Purpose::Slide, result) => {
+                let read = match result {
+                    Ok(Output::Text(t)) => ket::read(&t).map_err(|e| e.to_string()),
+                    Ok(_) => return,
+                    Err(e) => Err(e),
+                };
+                if let Some(Dialog::Slides(mut form)) = self.dialog.take_if(is_slides) {
+                    form.arrived(self, id, read);
+                    self.dialog = Some(Dialog::Slides(form));
                 }
             }
             (Purpose::Copy(part), Ok(Output::Text(text))) => {

@@ -17,6 +17,8 @@ pub enum Purpose {
     Replace {
         rescale: bool,
     },
+    /// One of the structures of a PowerPoint file.
+    Slide,
     /// Text for the Save dialog.
     Preview,
     Check,

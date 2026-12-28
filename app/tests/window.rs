@@ -1,5 +1,6 @@
 //! The real window, driven with clicks and keys but without a screen.
 
+use std::io::{Cursor, Write};
 use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
@@ -912,4 +913,41 @@ fn losing_side_chains_to_a_modification_is_asked_about() {
     let doc = &h.state().editor.doc;
     assert_eq!(doc.links.len(), 2);
     assert_ne!(doc.monomers.get(ids[0]).unwrap().alias, "K");
+}
+
+/// A PowerPoint file with these embedded in it.
+fn slides(embedded: &[&[u8]]) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let how = zip::write::SimpleFileOptions::default();
+    for (i, bytes) in embedded.iter().enumerate() {
+        let mut object = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+        object.create_stream("/CONTENTS").unwrap().write_all(bytes).unwrap();
+        zip.start_file(format!("ppt/embeddings/oleObject{i}.bin"), how).unwrap();
+        zip.write_all(object.into_inner().get_ref()).unwrap();
+    }
+    zip.start_file("ppt/presentation.xml", how).unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn a_structure_is_picked_from_a_powerpoint_file() {
+    let engine = ketcher_indigo::Engine::find().unwrap();
+    let cdx = |smiles| {
+        let (from, to) = (ketcher_indigo::Input::Auto, ketcher_indigo::Format::CdxBase64);
+        let ket = engine.open(smiles, from, true, &Vec::new()).unwrap();
+        ketcher::files::from_base64(&engine.convert(&ket, from, to, &Vec::new()).unwrap()).unwrap()
+    };
+    let file = slides(&[&cdx("CCO"), b"something else", &cdx("c1ccccc1")]);
+    let mut h = window();
+    h.state_mut().open_slides("talk.pptx", &file);
+    wait(&mut h);
+    assert!(h.query_by_label("Structure 3").is_none());
+    press_button(&mut h, "Structure 2");
+    wait(&mut h);
+    press_button(&mut h, "Open as New Project");
+    assert!(h.state().dialog.is_none());
+    assert_eq!(h.state().editor.doc.atoms.len(), 6);
+
+    h.state_mut().open_slides("talk.pptx", b"not a zip file");
+    assert!(matches!(h.state().dialog, Some(Dialog::Message { .. })));
 }

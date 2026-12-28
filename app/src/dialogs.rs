@@ -6,6 +6,7 @@ mod files;
 mod groups;
 mod parts;
 mod settings;
+mod slides;
 mod tables;
 mod templates;
 mod text;
@@ -34,6 +35,7 @@ pub use atoms::BONDS;
 pub use checks::check_results;
 pub use files::SaveForm;
 pub use parts::{Answer, combo, field, grid, outlined, window};
+pub use slides::SlidesForm;
 pub use templates::{Libraries, TemplateForm};
 
 pub enum Dialog {
@@ -124,6 +126,8 @@ pub enum Dialog {
         title: String,
         text: String,
     },
+    /// The structures of a PowerPoint file.
+    Slides(Box<SlidesForm>),
     /// Something to agree to before it is done.
     Confirm {
         title: String,
@@ -263,6 +267,7 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
             templates::save_template(app, ctx, name, atom, bond, trouble)
         }
         Dialog::Message { title, text } => message(ctx, title, text),
+        Dialog::Slides(form) => form.show(app, ctx),
         Dialog::Confirm { title, text, change } => {
             let answer = window(ctx, title, 420.0, &["Yes", "Cancel"], true, |ui| {
                 ui.label(text.as_str());
