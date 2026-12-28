@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::geom::v2;
 use crate::model::{Id, Struct};
-use crate::monomers::{Class, Joint, Kind, Kinds, Library, LinkEnd, STEP};
+use crate::monomers::{Class, Joint, Kind, Kinds, Library, Link, LinkEnd, STEP};
 
 /// Which letters typing puts on the canvas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -545,6 +545,54 @@ impl Struct {
                 && complement(&n.letter, false).is_some()
         };
         self.sequences(&Kinds::of(self)).iter().flatten().any(fits)
+    }
+
+    /// The letters across from each other that a hydrogen bond could join,
+    /// where one of the two is among these monomers.
+    pub fn unpaired(&self, ids: &BTreeSet<Id>) -> Vec<[Id; 2]> {
+        let on = |n: &Node| n.monomers.iter().any(|m| ids.contains(m));
+        let fits = |n: &Node| n.sort != Sort::Linker || n.monomers.len() == 1;
+        let bonded = |a: &Node, b: &Node| {
+            self.links
+                .values()
+                .filter(|l| l.is_hydrogen())
+                .any(|l| a.monomers.iter().any(|x| b.monomers.iter().any(|y| l.joins(*x, *y))))
+        };
+        let columns = self.blocks(&Kinds::of(self)).into_iter().flat_map(|b| b.columns);
+        let pair = |[over, under]: [Cell; 2]| {
+            let (a, b) = (over.node()?, under.node()?);
+            let ok = (on(a) || on(b)) && fits(a) && fits(b) && !bonded(a, b);
+            ok.then(|| [a, b].map(|n| n.base.unwrap_or(n.first)))
+        };
+        columns.filter_map(pair).collect()
+    }
+
+    /// Hydrogen bonds of the letters these monomers belong to.
+    pub fn hydrogen_bonds(&self, ids: &BTreeSet<Id>) -> Vec<Id> {
+        let nodes = self.sequences(&Kinds::of(self)).into_iter().flatten();
+        let on = nodes.filter(|n| n.monomers.iter().any(|m| ids.contains(m)));
+        let all: BTreeSet<Id> = on.flat_map(|n| n.monomers).collect();
+        let at = |e: &LinkEnd| e.monomer().is_some_and(|m| all.contains(&m));
+        let bonds = self.links.iter().filter(|(_, l)| l.is_hydrogen());
+        bonds.filter(|(_, l)| l.ends.iter().any(at)).map(|(id, _)| id).collect()
+    }
+
+    /// Whether two chains come apart when these hydrogen bonds go.
+    pub fn come_apart(&self, bonds: &[Id]) -> bool {
+        let chains = self.sequences(&Kinds::of(self));
+        let chain = |e: &LinkEnd| {
+            let id = e.monomer()?;
+            chains.iter().position(|c| c.iter().any(|n| n.monomers.contains(&id)))
+        };
+        let pair = |l: &Link| {
+            let (a, b) = (chain(&l.ends[0])?, chain(&l.ends[1])?);
+            (a != b).then_some((a.min(b), a.max(b)))
+        };
+        let (mut gone, mut kept) = (BTreeSet::new(), BTreeSet::new());
+        for (id, l) in self.links.iter().filter(|(_, l)| l.is_hydrogen()) {
+            if bonds.contains(&id) { &mut gone } else { &mut kept }.extend(pair(l));
+        }
+        !gone.is_subset(&kept)
     }
 
     /// Monomers with a hydrogen bond.

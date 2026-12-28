@@ -20,6 +20,7 @@ use ketcher_core::monomers::Kinds;
 use ketcher_indigo::Properties;
 
 use crate::app::Ketcher;
+use crate::chains::ChainChange;
 use crate::create::CreateForm;
 use crate::rich::Rich;
 use crate::settings::Settings;
@@ -122,6 +123,12 @@ pub enum Dialog {
     Message {
         title: String,
         text: String,
+    },
+    /// Something to agree to before it is done.
+    Confirm {
+        title: String,
+        text: String,
+        change: ChainChange,
     },
 }
 
@@ -256,6 +263,16 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
             templates::save_template(app, ctx, name, atom, bond, trouble)
         }
         Dialog::Message { title, text } => message(ctx, title, text),
+        Dialog::Confirm { title, text, change } => {
+            let answer = window(ctx, title, 420.0, &["Yes", "Cancel"], true, |ui| {
+                ui.label(text.as_str());
+                Answer::Stay
+            });
+            if answer == Answer::Apply {
+                app.change_chains(change);
+            }
+            answer == Answer::Stay
+        }
     };
     if stays && app.dialog.is_none() {
         app.dialog = Some(dialog);

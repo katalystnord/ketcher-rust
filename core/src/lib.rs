@@ -13,6 +13,7 @@ pub mod ket;
 pub mod kinds;
 pub mod library;
 pub mod model;
+pub mod modify;
 pub mod mol;
 pub mod monomers;
 pub mod properties;

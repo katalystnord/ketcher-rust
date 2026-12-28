@@ -366,6 +366,33 @@ impl Struct {
         out
     }
 
+    /// Make a monomer one of another kind, where it is and with its bonds.
+    pub(crate) fn put_template(&mut self, id: Id, key: &str, library: &Library) {
+        let Some(v) = library.template(key) else { return };
+        self.add_template(key, v);
+        if let Some(m) = self.monomers.get_mut(id) {
+            m.template = text(v, "id").into();
+            m.alias = text(v, "alias").into();
+        }
+    }
+
+    /// Whether these monomers are bonded in a ring.
+    pub fn has_ring(&self, ids: &BTreeSet<Id>) -> bool {
+        let mut group: BTreeMap<Id, Id> = ids.iter().map(|id| (*id, *id)).collect();
+        let mut seen = BTreeSet::new();
+        self.links.values().any(|l| {
+            let [Some(a), Some(b)] = [l.ends[0].monomer(), l.ends[1].monomer()] else {
+                return false;
+            };
+            let (Some(&x), Some(&y)) = (group.get(&a), group.get(&b)) else { return false };
+            if a == b || !seen.insert((a.min(b), a.max(b))) {
+                return false;
+            }
+            group.values_mut().filter(|g| **g == y).for_each(|g| *g = x);
+            x == y
+        })
+    }
+
     /// What sits at the other end of the bond at one of a monomer's points.
     pub(crate) fn at_points(&self) -> HashMap<(Id, &str), (Id, &str)> {
         let mut out = HashMap::new();
@@ -816,6 +843,12 @@ impl Library {
             s.add_link((sugar, "R2"), (p, "R1"), false);
         }
         s
+    }
+
+    /// Every monomer it has, in its own order.
+    pub(crate) fn templates(&self) -> impl Iterator<Item = (&str, &Value, Kind)> {
+        let all = self.all.iter().filter(|(_, v)| v["type"] == "monomerTemplate");
+        all.map(|(k, v)| (k.as_str(), v, kind(v, &|_| None)))
     }
 
     pub(crate) fn add(&self, s: &mut Struct, key: &str, pos: Vec2) -> Option<Id> {

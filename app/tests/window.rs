@@ -4,12 +4,14 @@ use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
-use ketcher::app::{Ketcher, screen_of_atom};
+use egui_kittest::kittest::{NodeT, Queryable};
+use ketcher::app::{Ketcher, screen_of_atom, screen_of_monomer};
 use ketcher::dialogs::Dialog;
 use ketcher::worker::Purpose;
 use ketcher_core::editor::Tool;
+use ketcher_core::geom::v2;
 use ketcher_core::model::{BondKind, BondStereo, Id};
+use ketcher_core::monomers::{Class, Entry};
 use ketcher_core::scene::Item;
 
 type Window = Harness<'static, Ketcher>;
@@ -851,4 +853,63 @@ fn atoms_are_highlighted_from_the_menu() {
     assert_eq!(lights.into_iter().collect::<Vec<_>>(), [(Item::Atom(id), [0x8b, 0xc1, 0x52])]);
     run(&mut h, "undo");
     assert!(h.state().editor.doc.highlights.is_empty());
+}
+
+/// Select every monomer with its bonds, in macromolecules mode.
+fn with_peptides(h: &mut Window, letters: &str, ring: bool) -> Vec<Id> {
+    let ctx = h.ctx.clone();
+    h.state_mut().set_macro(&ctx, true);
+    let library = h.state().library.clone();
+    h.state_mut().editor.edit(|s| {
+        for c in letters.chars() {
+            let fits = |e: &&Entry| e.alias == c.to_string() && e.kind.class == Class::Peptide;
+            s.append(&library.piece(library.entries.iter().find(fits).unwrap()), None);
+        }
+        let ids: Vec<Id> = s.monomers.ids().collect();
+        if ring {
+            s.add_link((ids[ids.len() - 1], "R2"), (ids[0], "R1"), false);
+        }
+    });
+    run(h, "select-all");
+    h.state().editor.doc.monomers.ids().collect()
+}
+
+#[test]
+fn a_ring_of_monomers_is_arranged_round() {
+    let mut h = window();
+    with_peptides(&mut h, "ACDEFG", false);
+    assert!(h.get_by_label("Arrange as a Ring (Shift+Alt+C)").accesskit_node().is_disabled());
+    h.state_mut().editor.undo();
+    with_peptides(&mut h, "ACDEFG", true);
+    h.run_steps(2);
+    press_button(&mut h, "Arrange as a Ring (Shift+Alt+C)");
+    wait(&mut h);
+    let doc = &h.state().editor.doc;
+    assert_eq!((doc.monomers.len(), doc.links.len()), (6, 6));
+    let sum = doc.monomers.values().fold(v2(0.0, 0.0), |a, m| a + m.pos);
+    let center = sum * (1.0 / 6.0);
+    let far: Vec<f64> = doc.monomers.values().map(|m| (m.pos - center).len()).collect();
+    assert!(far.iter().all(|d| (d - far[0]).abs() < 0.01 && *d > 1.0), "{far:?}");
+    run(&mut h, "undo");
+    assert_eq!(h.state().editor.doc.monomers.len(), 6);
+}
+
+#[test]
+fn losing_side_chains_to_a_modification_is_asked_about() {
+    let mut h = window();
+    let ids = with_peptides(&mut h, "KAC", false);
+    h.state_mut().editor.edit(|s| s.add_link((ids[0], "R3"), (ids[2], "R3"), false));
+    run(&mut h, "select-all");
+    let at = screen_of_monomer(h.state(), ids[0]);
+    for answer in ["Cancel", "Yes"] {
+        right_click(&mut h, at);
+        press_button(&mut h, "Modify Amino Acids \u{23f5}");
+        press_button(&mut h, "Side chain acetylation");
+        assert!(matches!(h.state().dialog, Some(Dialog::Confirm { .. })));
+        assert_eq!(h.state().editor.doc.links.len(), 3);
+        press_button(&mut h, answer);
+    }
+    let doc = &h.state().editor.doc;
+    assert_eq!(doc.links.len(), 2);
+    assert_ne!(doc.monomers.get(ids[0]).unwrap().alias, "K");
 }

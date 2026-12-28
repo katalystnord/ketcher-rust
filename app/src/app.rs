@@ -58,7 +58,7 @@ pub struct Ketcher {
     recent: Vec<&'static str>,
     rings: Vec<Rc<ketcher_core::edit::Template>>,
     /// Transformation being calculated, and the document it is for.
-    pending: Option<(u64, u64)>,
+    pub(crate) pending: Option<(u64, u64)>,
     preview: u64,
     pointer: Pointer,
     /// What the canvas menu is for, and where it was asked for.
@@ -289,4 +289,8 @@ impl eframe::App for Ketcher {
 /// Where an atom is on the screen, for tests.
 pub fn screen_of_atom(app: &Ketcher, id: Id) -> Pos2 {
     app.to_screen(app.editor.doc.atoms.get(id).map_or(v2(0.0, 0.0), |a| a.pos))
+}
+
+pub fn screen_of_monomer(app: &Ketcher, id: Id) -> Pos2 {
+    app.to_screen(app.editor.doc.monomers.get(id).map_or(v2(0.0, 0.0), |m| m.pos))
 }

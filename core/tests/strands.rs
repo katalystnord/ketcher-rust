@@ -235,3 +235,67 @@ fn a_chain_is_read_after_the_one_a_side_connection_leaves() {
     assert!(row(all[0]) < row(all[2]), "the chain it leads to follows it");
     assert!(row(all[2]) < row(all[4]), "ahead of the one drawn in between");
 }
+
+fn aliases(s: &Struct) -> Vec<&str> {
+    s.monomers.values().map(|m| m.alias.as_str()).collect()
+}
+
+#[test]
+fn amino_acids_are_replaced_by_modified_ones() {
+    let library = Library::get();
+    let mut s = peptide("AAC");
+    let ids = all(&s);
+    let types = s.modifications(&ids, library);
+    assert!(types.contains(&"N-methylation".to_string()), "{types:?}");
+    // They are natural already.
+    assert!(!types.contains(&"Natural amino acid".to_string()));
+    let links = s.links.values().count();
+    assert!(!s.modifying_cuts(&ids, "N-methylation", library));
+    s.modify_amino_acids(&ids, "N-methylation", library);
+    assert_eq!(aliases(&s), ["meA", "meA", "meC"]);
+    assert_eq!(s.links.values().count(), links);
+    let kinds = Kinds::of(&s);
+    assert!(s.monomers.values().all(|m| kinds.get(m).is_modified));
+    assert_eq!(s.modifications(&ids, library)[0], "Natural amino acid");
+    s.modify_amino_acids(&ids, "Natural amino acid", library);
+    assert_eq!(aliases(&s), ["A", "A", "C"]);
+    assert!(rna("A").modifications(&ids, library).is_empty());
+}
+
+#[test]
+fn a_ring_is_found_only_when_it_is_closed() {
+    let mut s = peptide("ACDE");
+    let ids: Vec<Id> = s.monomers.ids().collect();
+    assert!(!s.has_ring(&all(&s)));
+    s.add_link((ids[3], "R2"), (ids[0], "R1"), false);
+    assert!(s.has_ring(&all(&s)));
+    assert!(!s.has_ring(&ids[..3].iter().copied().collect()));
+    // Two bonds between the same two are no ring.
+    let mut s = peptide("CC");
+    let ids: Vec<Id> = s.monomers.ids().collect();
+    s.add_link((ids[0], "R3"), (ids[1], "R3"), false);
+    assert!(!s.has_ring(&all(&s)));
+}
+
+#[test]
+fn hydrogen_bonds_of_strands_go_and_come_back() {
+    let mut s = rna("ACG");
+    let sense = all(&s);
+    s.add_antisense(&sense, false, Library::get());
+    let bonds = s.hydrogen_bonds(&sense);
+    assert_eq!(bonds.len(), 3);
+    // Only the phosphates at the end face each other without one; as in
+    // Ketcher they could have it.
+    assert_eq!(s.unpaired(&sense).len(), 1);
+    assert!(s.come_apart(&bonds));
+
+    let middle: BTreeSet<Id> = s.sequences(&Kinds::of(&s))[0][1].monomers.iter().copied().collect();
+    let one = s.hydrogen_bonds(&middle);
+    assert_eq!(one.len(), 1);
+    assert!(!s.come_apart(&one));
+    s.links.remove(one[0]);
+    let pairs = s.unpaired(&middle);
+    assert_eq!(pairs.len(), 1);
+    s.add_link((pairs[0][0], ""), (pairs[0][1], ""), true);
+    assert_eq!(s.hydrogen_bonds(&sense).len(), 3);
+}

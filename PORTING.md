@@ -33,11 +33,12 @@ Compared with Ketcher 3.23.0-rc.1.
 | Structure recognition from images | not in Ketcher Desktop either: Ketcher needs a server for it |
 | Highlighting atoms and bonds in color | done, from the canvas menu; as in Ketcher the colors are not saved |
 | Opening the structures in a PowerPoint file | missing |
-| Macromolecules: Modify Amino Acids | missing |
-| Macromolecules: Arrange as a Ring | missing |
+| Macromolecules: Modify Amino Acids | done, from the canvas menu; the monomers it would change are not lit up while the menu is open |
+| Macromolecules: Arrange as a Ring | done, from the top bar, the canvas menu and Shift+Alt+C |
 | Macromolecules: the ruler for the length of rows | missing |
 | Macromolecules: other attachment points for a bond that is there | missing |
-| Sequence layout: Establish and Remove Hydrogen Bonds, Modify in RNA Builder, editing both strands in sync | missing |
+| Sequence layout: Establish and Remove Hydrogen Bonds | done, from the canvas menu |
+| Sequence layout: Modify in RNA Builder, editing both strands in sync | missing |
 | RNA presets: edit, duplicate and delete from the library's menu | missing |
 | Editing one monomer, or all of its kind, on the canvas | missing |
 | Languages other than English | missing |

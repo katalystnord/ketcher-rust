@@ -120,6 +120,9 @@ impl Ketcher {
                 }
             });
         }
+        if self.is_macro {
+            self.chain_menu(ui, &chosen);
+        }
         if self.is_macro && self.can_antisense() {
             if ui.button("Create Antisense RNA Strand").clicked() {
                 self.create_antisense(false);

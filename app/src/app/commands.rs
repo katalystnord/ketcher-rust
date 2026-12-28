@@ -554,6 +554,9 @@ impl Ketcher {
                 self.shortcut(ctx, SELECTS);
             }
         }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::ALT | Modifiers::SHIFT, Key::C)) {
+            self.arrange_ring();
+        }
         for (modifiers, key, ids) in KEYS {
             if ctx.input_mut(|i| i.consume_key(*modifiers, *key)) {
                 self.shortcut(ctx, ids);

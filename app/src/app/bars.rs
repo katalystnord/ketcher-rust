@@ -68,6 +68,16 @@ impl Ketcher {
             if self.is_macro {
                 divide(ui);
                 self.layout_buttons(ui);
+                if self.panel.layout == 0 {
+                    divide(ui);
+                    let on = self.can_arrange_ring();
+                    let name = "Arrange as a Ring (Shift+Alt+C)";
+                    let r =
+                        ui.add_enabled_ui(on, |ui| icon_button(ui, "arrange-ring", name, false));
+                    if r.inner.clicked() {
+                        self.arrange_ring();
+                    }
+                }
             }
             if self.is_sequence() {
                 divide(ui);

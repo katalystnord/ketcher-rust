@@ -176,7 +176,7 @@ impl Ketcher {
         self.center_soon = true;
     }
 
-    fn per_row(&self) -> usize {
+    pub(crate) fn per_row(&self) -> usize {
         ((self.canvas_width() / 60.0) as usize).saturating_sub(2).max(1)
     }
 

@@ -258,7 +258,7 @@ impl Ketcher {
                             }
                             self.editor.edit(|doc| *doc = s);
                             self.editor.selection.clear();
-                            self.center_soon = rescale;
+                            self.center_soon = rescale || self.is_macro;
                         }
                         Err(e) => self.say("Indigo", e.to_string()),
                     },

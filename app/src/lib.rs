@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod canvas;
+pub mod chains;
 pub mod create;
 pub mod dialogs;
 pub mod files;

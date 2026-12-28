@@ -96,6 +96,7 @@ icons! {
     "calculate-properties"
     "expand-monomers"
     "antisense-strand"
+    "arrange-ring"
     "sugar"
     "base"
     "phosphate"
