@@ -142,9 +142,6 @@ impl AtomForm {
         let valid = self.label_is_valid();
         let (charge, isotope) = (self.charge().is_some(), self.isotope().is_some());
         let alias = self.alias == self.alias.trim();
-        const COUNTS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
-        let counts =
-            |from: i32, shift: i32| (from..10).map(move |n| (n + shift, COUNTS[n as usize]));
         let a = &mut self.atom;
         grid(ui, "atom", |ui| {
             combo(ui, "Atom Type", &mut self.kind, &["Single", "List", "Special"]);
@@ -219,6 +216,75 @@ impl AtomForm {
             });
         });
     }
+}
+
+/// Numbers up to nine, with their texts.
+fn counts(from: i32, shift: i32) -> impl Iterator<Item = (i32, &'static str)> {
+    const COUNTS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    (from..10).map(move |n| (n + shift, COUNTS[n as usize]))
+}
+
+/// A change of one property of an atom.
+pub type Change = Box<dyn Fn(&mut Atom)>;
+
+/// The query properties as menus, which show what this atom has.
+pub fn query_menu(ui: &mut Ui, a: &Atom) -> Option<Change> {
+    let mut change: Option<Change> = None;
+    /// One property: its values, the one it has, and how to set it.
+    fn property<T: Clone + PartialEq + 'static>(
+        ui: &mut Ui,
+        name: &str,
+        now: &T,
+        values: &[(T, &str)],
+        change: &mut Option<Change>,
+        set: fn(&mut Atom, T),
+    ) {
+        ui.menu_button(name, |ui| {
+            for row in values.chunks(4) {
+                ui.horizontal(|ui| {
+                    for (value, text) in row {
+                        let text = if text.is_empty() { "none" } else { *text };
+                        if ui.selectable_label(value == now, text).clicked() {
+                            let value = value.clone();
+                            *change = Some(Box::new(move |a| set(a, value.clone())));
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        });
+    }
+    let mut ring = vec![(0, ""), (-2, "As drawn"), (-1, "0")];
+    ring.extend(counts(2, 0));
+    let mut hydrogens = vec![(0, "")];
+    hydrogens.extend(counts(0, 1));
+    let mut others = vec![(0, ""), (-2, "As drawn"), (-1, "0")];
+    others.extend(counts(1, 0));
+    let mut some = vec![(None, "")];
+    some.extend(counts(0, 0).map(|(n, t)| (Some(n), t)));
+    let words = |all: [&'static str; 2]| {
+        let word = |w: &'static str| (Some(w.to_string()), w);
+        [(None, ""), word(all[0]), word(all[1])]
+    };
+    let saturated = [(true, "Unsaturated"), (false, "Saturated")];
+    let (q, c) = (&a.query, &mut change);
+    property(ui, "Ring bond count", &a.ring_bond_count, &ring, c, |a, v| a.ring_bond_count = v);
+    property(ui, "H count", &a.h_count, &hydrogens, c, |a, v| a.h_count = v);
+    property(ui, "Substitution count", &a.substitution_count, &others, c, |a, v| {
+        a.substitution_count = v;
+    });
+    property(ui, "Unsaturated", &a.unsaturated, &saturated, c, |a, v| a.unsaturated = v);
+    property(ui, "Implicit H count", &a.implicit_h_count, &some, c, |a, v| a.implicit_h_count = v);
+    let list = words(["aromatic", "aliphatic"]);
+    property(ui, "Aromaticity", &q.aromaticity, &list, c, |a, v| a.query.aromaticity = v);
+    property(ui, "Ring membership", &q.ring_membership, &some, c, |a, v| {
+        a.query.ring_membership = v;
+    });
+    property(ui, "Ring size", &q.ring_size, &some, c, |a, v| a.query.ring_size = v);
+    property(ui, "Connectivity", &q.connectivity, &some, c, |a, v| a.query.connectivity = v);
+    let list = words(["anticlockwise", "clockwise"]);
+    property(ui, "Chirality", &q.chirality, &list, c, |a, v| a.query.chirality = v);
+    change
 }
 
 pub const BONDS: [(&str, BondKind, BondStereo); 14] = [

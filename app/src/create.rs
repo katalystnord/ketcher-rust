@@ -123,10 +123,12 @@ impl CreateForm {
                 }
                 return Answer::Stay;
             }
-            let problems = self.draft.problems(&self.about, &app.library);
+            // Being of no use to presets comes before everything else.
+            let lost = self.draft.preset_problem(&self.about, &app.library);
             if self.is_tried {
-                for p in &problems {
-                    ui.colored_label(theme::ERROR, *p);
+                let problems = self.draft.problems(&self.about, &app.library);
+                for p in lost.as_deref().map_or(problems, |lost| vec![lost]) {
+                    ui.colored_label(theme::ERROR, p);
                 }
             }
             if let Some(text) = self.about.class.and_then(|c| self.draft.warning(c)) {
@@ -141,21 +143,22 @@ impl CreateForm {
         if self.preset.is_some() {
             return !self.save_preset(app);
         }
-        if !self.draft.problems(&self.about, &app.library).is_empty() {
+        if !self.draft.problems(&self.about, &app.library).is_empty()
+            || self.draft.preset_problem(&self.about, &app.library).is_some()
+        {
             return true;
         }
-        let Some((key, template)) = self.draft.template(&self.about) else { return true };
         // One that is being changed takes the place of the old one, wherever
         // it already stands; a new one is put where its atoms were.
         if let Some(old) = self.draft.editing.clone() {
-            if old != key {
-                app.library.forget_own(&old);
-            }
+            let changed = self.draft.changed_template(&self.about, &app.library);
+            let Some((key, template)) = changed else { return true };
             app.library.add_own(&key, template.clone());
             app.worker.set_monomers(app.library.text());
             app.editor.edit(|s| s.replace_template(&old, &key, &template));
             return false;
         }
+        let Some((key, template)) = self.draft.template(&self.about) else { return true };
         app.library.add_own(&key, template.clone());
         app.worker.set_monomers(app.library.text());
         if !self.instances.is_empty() {

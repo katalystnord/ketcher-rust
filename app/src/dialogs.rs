@@ -31,7 +31,7 @@ use crate::view3d::View3d;
 use atoms::{AtomForm, CENTERS};
 use groups::GroupForm;
 
-pub use atoms::BONDS;
+pub use atoms::{BONDS, query_menu};
 pub use checks::check_results;
 pub use files::SaveForm;
 pub use parts::{Answer, combo, field, grid, outlined, window};

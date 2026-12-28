@@ -44,4 +44,4 @@ Compared with Ketcher 3.23.0-rc.1.
 | RNA presets: edit, duplicate and delete from the library's menu | done, with the phosphate on either side |
 | RNA presets: the filter by where the phosphate is | done |
 | Editing one monomer, or all of its kind, on the canvas | done, from the canvas menu; so is making one new monomer out of several that are bonded |
-| Languages other than English | missing |
+| Languages other than English | not in Ketcher Desktop either: Ketcher leaves them out unless it is built with a switch, and it is not |

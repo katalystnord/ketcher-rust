@@ -309,6 +309,20 @@ fn a_nucleotide_becomes_a_preset() {
     again.restore(&library.own());
     assert!(again.has_preset("Mine") && !n.problems(&d, &again).is_empty(), "taken");
 
+    // Its sugar has to stay fit for it.
+    let key = "monomerTemplate-MineS___MineS___hidden";
+    assert!(library.points_for_presets(key).iter().eq(["R2", "R3"]));
+    let (mut sugar, mut about) = Draft::of_template(key, library.template(key).unwrap()).unwrap();
+    assert_eq!(sugar.preset_problem(&about, &library), None);
+    about.name = "Other name".into();
+    assert_eq!(sugar.changed_template(&about, &library).unwrap().0, key, "it keeps its place");
+    about.code = "Other".into();
+    assert_ne!(sugar.changed_template(&about, &library).unwrap().0, key);
+    let third = sugar.points.iter().position(|p| p.number == 3).unwrap();
+    sugar.remove(third);
+    let text = sugar.preset_problem(&about, &library).unwrap();
+    assert!(text.ends_with("must be a Sugar and contain R2 and R3 attachment points."), "{text}");
+
     let back = ket::read(&ket::write(&s)).unwrap();
     let kinds = Kinds::of(&back);
     let count = |c: Class| back.monomers.values().filter(|m| kinds.get(m).class == c).count();

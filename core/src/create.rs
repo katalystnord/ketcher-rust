@@ -454,6 +454,54 @@ impl Draft {
         out
     }
 
+    /// Why this could not take part in the presets of the library any more, for
+    /// a monomer that is being changed.
+    pub fn preset_problem(&self, about: &About, library: &Library) -> Option<String> {
+        let key = self.editing.as_deref()?;
+        let needed = library.points_for_presets(key);
+        let class = crate::monomers::class_of(library.template(key)?);
+        let name = match class {
+            Class::Base => "Base",
+            Class::Phosphate => "Phosphate",
+            _ => "Sugar",
+        };
+        let has = |r: &String| self.points.iter().any(|p| format!("R{}", p.number) == **r);
+        if needed.iter().all(has) && (needed.is_empty() || about.class == Some(class)) {
+            return None;
+        }
+        let needed: Vec<String> = needed.into_iter().collect();
+        let points = match &needed[..] {
+            [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+            _ => needed.concat(),
+        };
+        Some(format!(
+            "The changes made to the monomer prevent it from participating in a preset. The \
+             monomer must be a {name} and contain {points} attachment points."
+        ))
+    }
+
+    /// The template of a monomer that was changed, with its key. With the same
+    /// type and code it takes the place of the old one and keeps its key, so
+    /// that presets still find it; otherwise it is another monomer.
+    pub fn changed_template(&self, about: &About, library: &Library) -> Option<(String, Value)> {
+        let (key, mut new) = self.template(about)?;
+        let old_key = self.editing.as_deref()?;
+        let old = library.template(old_key)?;
+        if new["class"] == old["class"] && new["alias"] == old["alias"] {
+            new["id"] = old["id"].clone();
+            return Some((old_key.into(), new));
+        }
+        // Aliases that were not changed belong to the old one.
+        for alias in ["aliasHELM", "aliasBILN"] {
+            if new[alias] == old[alias]
+                && let Some(new) = new.as_object_mut()
+            {
+                new.remove(alias);
+            }
+        }
+        Some((key, new))
+    }
+
     /// Something unusual that does not stop it.
     pub fn warning(&self, class: Class) -> Option<&'static str> {
         let (labels, text) = usual(class);

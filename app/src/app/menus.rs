@@ -1,6 +1,7 @@
 //! The menu of a right click on the canvas.
 
 use egui::{Sense, Stroke, Ui, vec2};
+use ketcher_core::create::Draft;
 use ketcher_core::edit::Selection;
 use ketcher_core::editor::{Request, Tool};
 use ketcher_core::model::{Id, SGroup, SGroupKind};
@@ -70,6 +71,24 @@ impl Ketcher {
                 }
             });
         }
+        if let Some(first) = atoms.first().and_then(|a| self.editor.doc.atoms.get(*a)).cloned() {
+            let has_custom = |id: &Id| {
+                self.editor.doc.atoms.get(*id).is_some_and(|a| a.query.custom_query.is_some())
+            };
+            let can = !atoms.iter().any(has_custom);
+            let change = ui.add_enabled_ui(can, |ui| {
+                ui.menu_button("Query Properties", |ui| dialogs::query_menu(ui, &first)).inner
+            });
+            if let Some(Some(change)) = change.inner {
+                self.editor.edit(|s| {
+                    for id in &atoms {
+                        if let Some(a) = s.atoms.get_mut(*id) {
+                            change(a);
+                        }
+                    }
+                });
+            }
+        }
         let directed = |id: &Id| self.editor.doc.bonds.get(*id).is_some_and(|b| b.has_direction());
         if bonds.iter().any(directed) && ui.button("Change Direction").clicked() {
             self.editor.edit(|s| bonds.iter().for_each(|b| s.turn_bond(*b)));
@@ -104,8 +123,21 @@ impl Ketcher {
         }
         let some = self.editor.doc.atoms_of(&chosen);
         if !some.is_empty() && !matches!(item, Some(Item::SGroup(_) | Item::SGroupData(_))) {
-            if ui.button("Create S-Group...").clicked() {
+            // As in Ketcher, a bond alone gets a group if it has none yet.
+            let is_bond = atoms.is_empty() && bonds.len() == 1;
+            let in_group = || {
+                self.editor.doc.sgroups.values().any(|g| some.iter().all(|a| g.atoms.contains(a)))
+            };
+            let name = if is_bond { "Attach S-Group..." } else { "Create S-Group..." };
+            if !(is_bond && in_group()) && ui.button(name).clicked() {
                 ask = Some(Request::SGroup { id: None, atoms: some });
+            }
+            if part_of_selection && chosen.len() > 1 && !self.is_macro {
+                let can = Draft::is_possible(&self.editor.doc, &self.editor.selection);
+                let create = egui::Button::new("Create Monomer...");
+                if ui.add_enabled(can, create).clicked() {
+                    self.run(&ctx, "create-monomer");
+                }
             }
             let stereo = self.editor.doc.atoms.iter();
             let stereo = stereo.filter(|(id, a)| atoms.contains(id) && a.stereo_label.is_some());

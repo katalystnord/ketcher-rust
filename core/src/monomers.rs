@@ -799,6 +799,41 @@ impl Library {
         Some(Preset { name: text(v, "name").into(), parts, is_left })
     }
 
+    /// The attachment points that presets join this monomer by.
+    pub fn points_for_presets(&self, key: &str) -> BTreeSet<String> {
+        let id = key.strip_prefix("monomerTemplate-").unwrap_or(key);
+        let is_it = |v: &Value| v.as_str().is_some_and(|t| t == key || t == id);
+        let of = self.all.get(key).map(class_of);
+        let mut out = BTreeSet::new();
+        for v in self.all.values().filter(|v| v["type"] == "monomerGroupTemplate") {
+            let parts = v["templates"].as_array().map_or(&[][..], Vec::as_slice);
+            if !parts.iter().any(|p| is_it(&p["$ref"])) {
+                continue;
+            }
+            let bonds = v["connections"].as_array().map_or(&[][..], Vec::as_slice);
+            for end in bonds.iter().flat_map(|b| [&b["endpoint1"], &b["endpoint2"]]) {
+                if is_it(&end["templateId"]) {
+                    out.extend(end["attachmentPointId"].as_str().map(String::from));
+                }
+            }
+            if bonds.is_empty() {
+                // What Ketcher takes for granted then.
+                let has = |c: Class| {
+                    parts.iter().any(|p| self.all.get(text(p, "$ref")).map(class_of) == Some(c))
+                };
+                let usual = [
+                    (Class::Base, Class::Sugar, "R1"),
+                    (Class::Sugar, Class::Phosphate, "R1"),
+                    (Class::Sugar, Class::Base, "R3"),
+                    (Class::Phosphate, Class::Sugar, "R2"),
+                ];
+                let here = usual.iter().filter(|u| of == Some(u.0) && has(u.1));
+                out.extend(here.map(|u| u.2.to_string()));
+            }
+        }
+        out
+    }
+
     /// Whether the phosphate can go to the left and to the right of the sugar.
     pub fn phosphate_sides(&self, parts: &[Option<String>; 3]) -> [bool; 2] {
         let has = |part: &Option<String>, point: &str| {

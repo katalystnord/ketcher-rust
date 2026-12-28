@@ -1381,3 +1381,25 @@ fn several_monomers_are_made_into_one() {
     run(&mut h, "undo");
     assert_eq!(h.state().editor.doc.monomers.len(), 3);
 }
+
+#[test]
+fn query_properties_are_set_from_the_menu() {
+    let mut h = window();
+    run(&mut h, "atom-N");
+    click(&mut h, pos2(500.0, 400.0));
+    let id = h.state().editor.doc.atoms.ids().next().unwrap();
+    let place = screen_of_atom(h.state(), id);
+    let choose = |h: &mut Window, property: &str, value: &str| {
+        right_click(h, place);
+        press_button(h, "Query Properties \u{23f5}");
+        press_button(h, &format!("{property} \u{23f5}"));
+        press_button(h, value);
+    };
+    choose(&mut h, "Ring bond count", "As drawn");
+    choose(&mut h, "Chirality", "clockwise");
+    let atom = |h: &Window| h.state().editor.doc.atoms.get(id).unwrap().clone();
+    assert_eq!(atom(&h).ring_bond_count, -2);
+    assert_eq!(atom(&h).query.chirality.as_deref(), Some("clockwise"));
+    choose(&mut h, "Chirality", "none");
+    assert_eq!(atom(&h).query.chirality, None);
+}
