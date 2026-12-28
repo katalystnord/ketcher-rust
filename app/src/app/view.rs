@@ -222,7 +222,22 @@ impl Ketcher {
             let line = Stroke::new(1.2, canvas::HOVER_LINE);
             lights.paint(&painter, &view, &Selection::from([item]), fill, line);
         }
-        canvas::paint(&painter, &view, &e.scene, &e.doc, &mut self.pictures, 1.0);
+        // The bond of a side chain under the pointer is told from the others by
+        // their fading.
+        let side = |id| e.scene.routes.get(&id).is_some_and(|r| r.is_side);
+        let traced = match e.hover {
+            Some(Item::Link(id)) if e.options.snake && side(id) => Some(id),
+            _ => None,
+        };
+        let color = |item| match item {
+            Item::Link(id) if traced == Some(id) => Some([0x00, 0x97, 0xa8]),
+            Item::Link(id) if traced.is_some() && side(id) => {
+                let is_hydrogen = e.doc.links.get(id).is_some_and(|l| l.is_hydrogen());
+                Some(if is_hydrogen { [0xd3, 0xd3, 0xd3] } else { [0xc0, 0xe2, 0xe6] })
+            }
+            _ => None,
+        };
+        canvas::paint_as(&painter, &view, &e.scene, &e.doc, &mut self.pictures, 1.0, &color);
         lights.markers(&painter, &view, &e.selection, e.hover);
         // What would be joined on letting go.
         let targets = e.merge.atoms.values().map(|to| Item::Atom(*to));

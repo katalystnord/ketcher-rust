@@ -133,10 +133,29 @@ pub fn paint(
     pictures: &mut Pictures,
     fade: f32,
 ) {
+    paint_as(painter, view, scene, doc, pictures, fade, &|_| None);
+}
+
+/// Paint with other colors for some lines.
+pub fn paint_as(
+    painter: &Painter,
+    view: &View,
+    scene: &Scene,
+    doc: &Struct,
+    pictures: &mut Pictures,
+    fade: f32,
+    other: &dyn Fn(Item) -> Option<ketcher_core::scene::Color>,
+) {
     let clip = painter.clip_rect().expand(20.0);
     for mark in &scene.marks {
         match &mark.form {
-            Form::Path(segs, paint) => path(painter, view, segs, paint, fade, clip),
+            Form::Path(segs, paint) => {
+                let mut paint = paint.clone();
+                if let (Some(color), Some(stroke)) = (other(mark.item), &mut paint.stroke) {
+                    *stroke = color;
+                }
+                path(painter, view, segs, &paint, fade, clip);
+            }
             Form::Ellipse { center, radius, paint } => {
                 let r = vec2(radius.x as f32, radius.y as f32) * view.scale;
                 let (fill, stroke) = brush(paint, view, fade);

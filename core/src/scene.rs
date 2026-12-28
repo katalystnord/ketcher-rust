@@ -10,6 +10,7 @@ use crate::font::{self, Style};
 use crate::geom::{Rect, Vec2, v2};
 use crate::haptic::HapticEnd;
 use crate::model::*;
+use crate::routes::Route;
 use crate::topology::{Topology, ValenceMode};
 
 mod monomers;
@@ -221,6 +222,8 @@ pub struct Scene {
     pub brackets: BTreeMap<Id, Rect>,
     /// Boxes around data S-group texts.
     pub data: BTreeMap<Id, Rect>,
+    /// Ways of the bonds of monomers, in bond lengths.
+    pub routes: BTreeMap<Id, Route>,
     /// In the sequence layout, the box of each letter, by its first monomer.
     pub letters: BTreeMap<Id, Rect>,
     /// Every place a letter could sit, the empty one at a chain's end too.

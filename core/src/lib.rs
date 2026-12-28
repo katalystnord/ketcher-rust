@@ -20,6 +20,7 @@ pub mod monomers;
 pub mod properties;
 pub mod rebuild;
 pub mod replace;
+pub mod routes;
 pub mod scene;
 pub mod strands;
 pub mod svg;

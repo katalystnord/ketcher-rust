@@ -210,7 +210,9 @@ fn main() {
             }
             "macro-side" => {
                 h.state_mut().run(&ctx, "clear");
-                let text = b"PEPTIDE1{A.C.D.E.F.G}|CHEM1{[A6OH]}$PEPTIDE1,CHEM1,2:R3-1:R1$$$V2.0";
+                let text = b"PEPTIDE1{A.C.D.E.F.G.H.I.K.L.M.N.P.Q.R.S.T.V.W.Y.A.C.D.E.F.G.H.I.K.L.M.N.P.K.E.C}|\
+                    CHEM1{[A6OH]}$PEPTIDE1,CHEM1,2:R3-1:R1|PEPTIDE1,PEPTIDE1,3:R3-29:R3|\
+                    PEPTIDE1,PEPTIDE1,4:R3-9:R3|PEPTIDE1,PEPTIDE1,22:R3-36:R3$$$V2.0";
                 h.state_mut().read(text, ketcher::worker::Purpose::Open);
                 h.state_mut().set_macro(&ctx, true);
                 settle(&mut h);

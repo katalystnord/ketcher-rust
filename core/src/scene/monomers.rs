@@ -8,6 +8,7 @@ const TEXT: Color = [0x33, 0x33, 0x33];
 const GRAY: Color = [0x58, 0x58, 0x58];
 const NUMBER: Color = [0x7c, 0x7c, 0x7f];
 const END: Color = [0x00, 0x97, 0xa8];
+const SIDE_CHAIN: Color = [0x43, 0xb5, 0xc0];
 const BOLD: Style = Style { bold: true, italic: false };
 
 fn hex(n: u32) -> Color {
@@ -170,9 +171,11 @@ impl Builder<'_> {
             part.as_ref()?.point_at(*m, point)
         };
         let is_drawn = |id: Id| part.as_ref().is_some_and(|p| p.owner.values().any(|m| *m == id));
-        for (id, l) in s.links.iter().filter(|(id, _)| !is_bond(*id)) {
-            let mut way = s.link_way(l, &kinds, self.o.snake);
-            if part.is_some() && way.len() >= 2 {
+        let mut routes = s.routes(&kinds, self.o.snake);
+        routes.retain(|id, r| !is_bond(*id) && r.way.len() >= 2);
+        for (id, Route { way, is_side }) in &mut routes {
+            let Some(l) = s.links.get(*id) else { continue };
+            if part.is_some() {
                 if let Some(at) = end_at(&l.ends[0]) {
                     way[0] = at;
                 }
@@ -181,14 +184,15 @@ impl Builder<'_> {
                     way[last] = at;
                 }
             }
-            if way.len() < 2 {
-                continue;
-            }
             let dash = l.is_hydrogen().then_some((2.0 * k, 2.0 * k));
-            let paint = Paint { stroke: Some(TEXT), width: k, fill: None, dash };
-            let way: Vec<Vec2> = way.into_iter().map(|p| p * self.o.scale).collect();
-            self.path(Item::Link(id), DATA, bent(&way, 4.0 * k), paint);
+            // In the snake layout the bonds of side chains stand out.
+            let is_side = *is_side && self.o.snake && !l.is_hydrogen();
+            let color = if is_side { SIDE_CHAIN } else { TEXT };
+            let paint = Paint { stroke: Some(color), width: k, fill: None, dash };
+            let way: Vec<Vec2> = way.iter().map(|p| *p * self.o.scale).collect();
+            self.path(Item::Link(*id), DATA, bent(&way, 5.0 * k), paint);
         }
+        self.scene.routes = routes;
 
         let places = s.places(&kinds);
         for (id, m) in s.monomers.iter().filter(|(id, _)| !is_drawn(*id)) {

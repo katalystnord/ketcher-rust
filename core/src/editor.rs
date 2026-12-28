@@ -639,10 +639,9 @@ impl Editor {
             }
         }
         if wanted(Item::Link(0)) {
-            let kinds = Kinds::of(s);
-            for (id, l) in s.links.iter() {
-                for w in s.link_way(l, &kinds, self.options.snake).windows(2) {
-                    offer(dist_to_segment(p, w[0], w[1]), 0.15, Item::Link(id));
+            for (id, route) in &self.scene.routes {
+                for w in route.way.windows(2) {
+                    offer(dist_to_segment(p, w[0], w[1]), 0.15, Item::Link(*id));
                 }
             }
         }
