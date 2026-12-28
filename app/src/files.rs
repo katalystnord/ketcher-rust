@@ -182,6 +182,20 @@ pub fn write_mol(s: &Struct) -> Option<String> {
     if s.is_reaction() { mol::write_rxn(s) } else { mol::write(s) }.ok()
 }
 
+/// What Indigo gets to save in another format. Only a molfile tells it the
+/// shape of brackets, so that is used when it can hold all there is.
+pub fn for_engine(s: &Struct) -> String {
+    let has_shapes = s.sgroups.values().any(|g| g.brackets.is_some());
+    let bare = Struct {
+        atoms: s.atoms.clone(),
+        bonds: s.bonds.clone(),
+        sgroups: s.sgroups.clone(),
+        ..Struct::default()
+    };
+    let molfile = if has_shapes && *s == bare { write_mol(s) } else { None };
+    molfile.unwrap_or_else(|| ket::write(s))
+}
+
 fn svg_options() -> &'static usvg::Options<'static> {
     static OPTIONS: OnceLock<usvg::Options> = OnceLock::new();
     OPTIONS.get_or_init(|| {

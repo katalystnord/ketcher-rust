@@ -10,6 +10,7 @@ use crate::font::{self, Style};
 use crate::geom::{Rect, Vec2, v2};
 use crate::haptic::HapticEnd;
 use crate::model::*;
+use crate::repeat::Bracket;
 use crate::routes::Route;
 use crate::topology::{Topology, ValenceMode};
 
@@ -23,6 +24,8 @@ pub const BLACK: Color = [0, 0, 0];
 const WHITE: Color = [255, 255, 255];
 const RED: Color = [255, 0, 0];
 const BRACKET: Color = [169, 169, 169];
+/// How far the ends of a bracket on a bond reach inward, in bond lengths.
+const ARM: f64 = 0.18;
 
 /// The thing on the canvas a shape belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1285,6 +1288,21 @@ impl Builder<'_> {
         }
     }
 
+    /// One bracket across a bond, as dark as the bonds.
+    fn bracket(&mut self, item: Item, b: Bracket, is_round: bool) {
+        let scale = self.o.scale;
+        let [p, q] = b.ends().map(|p| p * scale);
+        let inward = b.out * (-ARM * scale);
+        let segs = if is_round {
+            // The curve is in the middle of the bond, its ends lean inward.
+            let bulge = |t: f64| p.lerp(q, t) - inward * (1.0 / 3.0);
+            vec![Seg::Move(p + inward), Seg::Curve(bulge(0.28), bulge(0.72), q + inward)]
+        } else {
+            vec![Seg::Move(p + inward), Seg::Line(p), Seg::Line(q), Seg::Line(q + inward)]
+        };
+        self.path(item, DATA, segs, self.o.line(BLACK));
+    }
+
     fn sgroup(&mut self, id: Id, g: &SGroup) {
         let item = Item::SGroup(id);
         let scale = self.o.scale;
@@ -1294,16 +1312,27 @@ impl Builder<'_> {
         let Some(r) = boxes.reduce(Rect::union) else {
             return;
         };
-        let r = r.expand(border + pad.x, border + pad.y);
+        let mut r = r.expand(border + pad.x, border + pad.y);
         if g.is_contracted() || g.is_unnamed_superatom() || g.field_name == "MRV_IMPLICIT_H" {
             return;
+        }
+        let on_bonds = self.s.brackets_of(g);
+        if let Some(pair) = on_bonds {
+            let ends = pair.iter().flat_map(Bracket::ends).map(|p| p * scale);
+            r = Rect::of_points(ends).unwrap_or(r);
         }
         self.scene.brackets.insert(id, r);
         if g.kind == SGroupKind::Data {
             self.data_group(id, g, r);
             return;
         }
-        self.bracket_pair(item, r);
+        if let Some(pair) = on_bonds {
+            for b in pair {
+                self.bracket(item, b, g.brackets == Some(Brackets::Round));
+            }
+        } else {
+            self.bracket_pair(item, r);
+        }
         let connectivity = if g.connectivity.is_empty() { "eu" } else { &g.connectivity };
         let mut italic = Style::default();
         let (lower, upper) = match g.kind {
@@ -1320,10 +1349,18 @@ impl Builder<'_> {
             _ => (String::new(), ""),
         };
         let size = self.o.sub_size;
-        for (text, y) in [(lower.as_str(), r.max.y), (upper, r.min.y)] {
+        // The texts go with the bracket further right, or below in a column.
+        let last = on_bonds.map(|[a, b]| {
+            let d = b.at - a.at;
+            let is_b = if d.x.abs() > 0.1 { d.x > 0.0 } else { d.y > 0.0 };
+            if is_b { b } else { a }
+        });
+        let ends = last.map(|b| (b.ends().map(|p| p * scale), b.out));
+        let (corners, out) = ends.unwrap_or(([r.max, v2(r.max.x, r.min.y)], v2(1.0, 0.0)));
+        for (text, corner) in [lower.as_str(), upper].into_iter().zip(corners) {
             if !text.is_empty() {
-                let w = font::width(text, size, italic);
-                let at = v2(r.max.x + (w / 2.0).max(3.0) + 2.0, y);
+                let half = (font::width(text, size, italic) / 2.0).max(3.0) + 2.0;
+                let at = corner + v2(out.x * half, out.y * (size / 2.0 + 2.0));
                 self.text(item, DATA, at, text, size, italic, BLACK);
             }
         }

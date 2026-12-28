@@ -11,6 +11,7 @@ use crate::geom::{Rect, Vec2, dist_to_segment, in_polygon, snap_angle, v2};
 use crate::haptic::{Haptic, HapticEnd, LENGTH, NOT_HAPTIC, ONLY_HAPTIC, Side};
 use crate::model::*;
 use crate::monomers::{Joint, Kinds, REACH as REACH_OF_MONOMER};
+use crate::repeat::{NO_UNIT, OVERLAP};
 use crate::scene::{Form, Item, Options, Scene};
 use crate::topology::Topology;
 
@@ -49,6 +50,8 @@ pub enum Tool {
         lone: bool,
     },
     SGroup,
+    /// Brackets around the repeating unit between two bonds.
+    Repeat(Brackets),
     RGroupLabel,
     RGroupFragment,
     AttachmentPoint,
@@ -446,6 +449,14 @@ impl Editor {
                 let atoms = self.doc.atoms_of(&self.selection);
                 return self.requests.push(Request::SGroup { id: None, atoms });
             }
+            Tool::Repeat(shape) if self.selected_unit().is_some() => {
+                let atoms = self.selected_unit().unwrap_or_default();
+                if self.doc.sgroup_overlaps(&atoms, &SGroupKind::Sru) {
+                    return self.requests.push(Request::Refuse(OVERLAP));
+                }
+                self.edit(|s| s.add_unit(&atoms, *shape));
+                return self.selection.clear();
+            }
             Tool::RGroupFragment if !atoms.is_empty() => {
                 return self.requests.push(Request::RGroupFragment(atoms[0]));
             }
@@ -455,6 +466,24 @@ impl Editor {
         self.hover = None;
         self.ghost = None;
         self.tool = tool;
+    }
+
+    /// The repeating unit that is selected, by its atoms or by the two bonds
+    /// around it.
+    pub fn selected_unit(&self) -> Option<BTreeSet<Id>> {
+        let mut atoms = BTreeSet::new();
+        let mut bonds = Vec::new();
+        for i in &self.selection {
+            match i {
+                Item::Atom(a) => _ = atoms.insert(*a),
+                Item::Bond(b) => bonds.push(*b),
+                _ => {}
+            }
+        }
+        match bonds[..] {
+            [a, b] if atoms.is_empty() => self.doc.unit_between(a, b),
+            _ => Some(atoms).filter(|a| self.doc.is_unit(a)),
+        }
     }
 
     /// Use a tool on what is under the pointer without picking it up, as the
@@ -558,6 +587,21 @@ impl Editor {
                     let r = Rect::centered(c, w / scale + 0.2, 0.6);
                     if r.contains(p) {
                         offer(p.dist(c).min(REACH / 2.0), REACH, Item::SGroup(id));
+                    }
+                } else if let Some(pair) = s.brackets_of(g) {
+                    for b in pair {
+                        let [a, z] = b.ends();
+                        // Their middle is for the bond.
+                        if b.at.dist(p) > 0.25 {
+                            offer(dist_to_segment(p, a, z), 0.2, Item::SGroup(id));
+                        }
+                    }
+                    for m in self.scene.marks.iter().filter(|m| m.item == Item::SGroup(id)) {
+                        if let (Form::Text { .. }, Some(r)) = (&m.form, m.form.bounds())
+                            && r.scale(1.0 / scale).expand(0.1, 0.1).contains(p)
+                        {
+                            offer(0.0, 0.2, Item::SGroup(id));
+                        }
                     }
                 } else if let Some(r) = self.scene.brackets.get(&id) {
                     let r = r.scale(1.0 / scale);
@@ -782,6 +826,7 @@ impl Editor {
             Tool::Group { .. } => matches!(item, Atom(_) | SGroup(_)),
             Tool::RGroupFragment => matches!(item, Atom(_) | Bond(_) | RGroup(_)),
             Tool::SGroup => matches!(item, Atom(_) | Bond(_) | SGroup(_) | SGroupData(_)),
+            Tool::Repeat(_) => matches!(item, Bond(_) | SGroup(_)),
             Tool::Plus => matches!(item, Plus(_)),
             Tool::Arrow(_) | Tool::MultitailArrow => matches!(item, Arrow(_) | Multitail(_)),
             Tool::Shape(_) => matches!(item, Shape(_)),
@@ -803,6 +848,9 @@ impl Editor {
         found.filter(|i| match i {
             Item::SGroup(g) if attaches => {
                 self.doc.sgroups.get(*g).is_some_and(SGroup::is_contracted)
+            }
+            Item::SGroup(g) if matches!(self.tool, Tool::Repeat(_)) => {
+                self.doc.sgroups.get(*g).is_some_and(SGroup::has_brackets)
             }
             _ => true,
         })
@@ -1276,6 +1324,15 @@ impl Editor {
                     self.join(a, b, *hydrogen);
                 }
             }
+            (Drag::Tool, true) if matches!(self.tool, Tool::Repeat(_)) => {
+                // From one bond to the other does for two clicks.
+                let over = self.find(p.at);
+                if over != g.item {
+                    self.selection.clear();
+                    self.click(p, g.item);
+                }
+                self.click(p, over);
+            }
             (Drag::Tool, true) if matches!(self.tool, Tool::Map) => {
                 let over = self.pick(p.at, &|i| matches!(i, Item::Atom(_)));
                 if let (Some(a), Some(b)) = (self.atom_of(g.item), self.atom_of(over)) {
@@ -1451,6 +1508,31 @@ impl Editor {
                     .map_or_else(|| self.doc.atoms_of(&sel), |g| g.atoms.iter().copied().collect());
                 if !atoms.is_empty() {
                     self.requests.push(Request::SGroup { id, atoms });
+                }
+            }
+            Tool::Repeat(shape) => {
+                let before = std::mem::take(&mut self.selection);
+                let first = before.iter().find_map(|i| match i {
+                    Item::Bond(b) => Some(*b),
+                    _ => None,
+                });
+                match (item, first) {
+                    (Some(Item::SGroup(g)), _) => {
+                        if let Some(g) = self.doc.sgroups.get_mut(g) {
+                            g.brackets = Some(shape);
+                        }
+                    }
+                    (Some(Item::Bond(b)), None) => {
+                        self.selection = Selection::from([Item::Bond(b)])
+                    }
+                    (Some(Item::Bond(b)), Some(a)) if a != b => match self.doc.unit_between(a, b) {
+                        None => self.requests.push(Request::Refuse(NO_UNIT)),
+                        Some(unit) if self.doc.sgroup_overlaps(&unit, &SGroupKind::Sru) => {
+                            self.requests.push(Request::Refuse(OVERLAP));
+                        }
+                        Some(unit) => self.doc.add_unit(&unit, shape),
+                    },
+                    _ => {}
                 }
             }
             Tool::RGroupLabel => {

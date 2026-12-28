@@ -1455,3 +1455,28 @@ fn a_haptic_bond_of_atoms_gets_another_type() {
     let kinds: Vec<BondKind> = doc.bonds.values().map(|b| b.kind).collect();
     assert_eq!((kinds, doc.haptics.len()), (vec![BondKind::Double], 0));
 }
+
+#[test]
+fn a_repeating_unit_takes_two_clicks() {
+    let mut h = window();
+    h.state_mut().read(b"CCOCC", ketcher::worker::Purpose::Open);
+    wait(&mut h);
+    press_button(&mut h, "Repeating Unit ( ), click two bonds");
+    let ids = atoms(&h);
+    for pair in [[1, 2], [2, 3]] {
+        let [a, b] = pair.map(|i: usize| screen_of_atom(h.state(), ids[i]));
+        click(&mut h, a.lerp(b, 0.5));
+    }
+    let groups = |h: &Window| -> Vec<_> {
+        let all = h.state().editor.doc.sgroups.values();
+        all.map(|g| (g.atoms.len(), g.brackets, g.subscript.clone())).collect()
+    };
+    let round = Some(ketcher_core::model::Brackets::Round);
+    assert_eq!(groups(&h), [(1, round, "n".to_string())]);
+    // Indigo does not know about the shape, but it survives a new layout.
+    run(&mut h, "layout");
+    wait(&mut h);
+    assert_eq!(groups(&h), [(1, round, "n".to_string())]);
+    // ChemDraw's format gets it by way of a molfile.
+    assert!(ketcher::files::for_engine(&h.state().editor.doc).contains("M  SBT  1   1   1"));
+}

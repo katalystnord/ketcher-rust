@@ -19,6 +19,7 @@ pub mod mol;
 pub mod monomers;
 pub mod properties;
 pub mod rebuild;
+pub mod repeat;
 pub mod replace;
 pub mod routes;
 pub mod scene;

@@ -129,6 +129,8 @@ icons! {
     "reaction-plus"
     "reaction-unmap"
     "redo"
+    "repeat-round"
+    "repeat-square"
     "rgroup-attpoints"
     "rgroup-fragment"
     "rgroup-label"

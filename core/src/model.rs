@@ -288,6 +288,13 @@ pub struct AttachmentPoint {
     pub id: Option<String>,
 }
 
+/// The shape of brackets that sit on the bonds they cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Brackets {
+    Square,
+    Round,
+}
+
 /// S-group. Fields not used by a type stay at their default.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SGroup {
@@ -309,6 +316,8 @@ pub struct SGroup {
     pub field_value: String,
     /// Where a data S-group's text is placed, when it was moved by hand.
     pub label_pos: Option<Vec2>,
+    /// Without a shape, brackets are a box around the atoms, as in Ketcher.
+    pub brackets: Option<Brackets>,
 }
 
 impl SGroup {

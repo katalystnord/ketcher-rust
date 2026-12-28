@@ -101,7 +101,12 @@ impl GroupForm {
             combo(ui, "Type", &mut kind, &GROUP_KINDS.each_ref().map(|k| k.1));
             if kind != before {
                 let fresh = SGroup::new(GROUP_KINDS[kind].0.clone(), g.atoms.clone());
-                *g = SGroup { context: g.context.take(), absolute: g.absolute, ..fresh };
+                *g = SGroup {
+                    context: g.context.take(),
+                    absolute: g.absolute,
+                    brackets: g.brackets,
+                    ..fresh
+                };
                 match g.kind {
                     SGroupKind::Multiple => g.mul = Some(1),
                     SGroupKind::Superatom => g.expanded = Some(true),

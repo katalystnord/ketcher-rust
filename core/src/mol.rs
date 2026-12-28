@@ -338,7 +338,7 @@ impl Ctab {
                     self.groups.insert(id, RawGroup { group, ..RawGroup::default() });
                 }
             }
-            "SST" | "SCN" | "SPL" => {
+            "SST" | "SCN" | "SPL" | "SBT" => {
                 for (id, v) in pairs(data) {
                     let Some(g) = self.groups.get_mut(&id) else {
                         continue;
@@ -346,6 +346,11 @@ impl Ctab {
                     match kind {
                         "SST" => g.group.subtype = Some(v),
                         "SCN" => g.group.connectivity = v.to_lowercase(),
+                        "SBT" => {
+                            let round = int(&v) == 1;
+                            g.group.brackets =
+                                Some(if round { Brackets::Round } else { Brackets::Square });
+                        }
                         _ => g.parent = int(&v),
                     }
                 }
@@ -811,11 +816,15 @@ fn write_groups(
             }
             _ => {}
         }
-        let bracketed = matches!(
-            g.kind,
-            SGroupKind::Multiple | SGroupKind::Sru | SGroupKind::Copolymer | SGroupKind::Generic
-        );
-        if let Some(b) = s.atom_bounds(g.atoms.iter().copied()).filter(|_| bracketed) {
+        if let Some(pair) = s.brackets_of(g) {
+            for b in pair {
+                let [low, high] = b.ends().map(|p| format!("{:10.4}{:10.4}", p.x, 0.0 - p.y));
+                line(format!("SDI {n:3}  4{low}{high}"));
+            }
+            let round = i32::from(g.brackets == Some(Brackets::Round));
+            line(format!("SBT  1 {n:3} {round:3}"));
+        } else if let Some(b) = s.atom_bounds(g.atoms.iter().copied()).filter(|_| g.has_brackets())
+        {
             let b = b.expand(0.35, 0.55);
             for x in [b.min.x, b.max.x] {
                 let (top, bottom) = (0.0 - b.min.y, 0.0 - b.max.y);

@@ -297,6 +297,11 @@ pub(crate) fn read_molecule(v: &Value, rgroup: Option<u32>) -> Option<(Struct, V
             field_name: text("fieldName").unwrap_or_default(),
             field_value: text("fieldData").unwrap_or_default(),
             label_pos: None,
+            brackets: match text("brackets").as_deref() {
+                Some("round") => Some(Brackets::Round),
+                Some("square") => Some(Brackets::Square),
+                _ => None,
+            },
         });
     }
     let note = |key: &str| v.get(key).filter(|v| !v.is_null()).cloned();
@@ -901,6 +906,11 @@ fn molecule(s: &Struct, atoms: &BTreeSet<Id>, body: &mut Obj) {
                 }
             }
             _ => {}
+        }
+        if let Some(shape) = g.brackets.filter(|_| g.has_brackets()) {
+            // Ours alone: Ketcher and Indigo pass over it.
+            let name = if shape == Brackets::Round { "round" } else { "square" };
+            o.set("brackets", name);
         }
         groups.push(o.0.into());
     }

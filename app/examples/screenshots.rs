@@ -47,6 +47,7 @@ fn main() {
         "micro-expanded",
         "create",
         "create-preset",
+        "repeat",
         "haptic",
     ];
     // Only some of them, if asked.
@@ -175,6 +176,51 @@ fn main() {
                         form.draft.toggle(id);
                     }
                 }
+            }
+            "repeat" => {
+                use ketcher_core::geom::v2;
+                use ketcher_core::model::{Brackets, Struct};
+                // Polystyrene, a polyether, PMMA standing up, and a branched one.
+                let all = [
+                    ("CCC(c1ccccc1)C", [[0, 1], [2, 9]], v2(0.0, 0.0), 0.0, Brackets::Round),
+                    (
+                        "CCC(c1ccccc1)CC(c1ccccc1)C",
+                        [[1, 2], [9, 10]],
+                        v2(0.0, 11.0),
+                        0.5,
+                        Brackets::Round,
+                    ),
+                    ("COCCO", [[1, 2], [3, 4]], v2(7.0, 0.0), 0.0, Brackets::Square),
+                    ("CCC(C)(C(=O)OC)C", [[0, 1], [2, 8]], v2(12.0, 2.0), 1.57, Brackets::Round),
+                    (
+                        "CNC(=O)CCCCC(=O)NCCCCCCNC",
+                        [[0, 1], [17, 18]],
+                        v2(5.0, 6.0),
+                        0.0,
+                        Brackets::Round,
+                    ),
+                ];
+                let mut doc = Struct::default();
+                for (smiles, bonds, at, turn, shape) in all {
+                    h.state_mut().run(&ctx, "clear");
+                    h.state_mut().read(smiles.as_bytes(), ketcher::worker::Purpose::Open);
+                    settle(&mut h);
+                    let mut s = h.state().editor.doc.clone();
+                    let middle = s.bounds().unwrap().center();
+                    for a in s.atoms.values_mut() {
+                        a.pos = (a.pos - middle).rotate(turn) + at;
+                    }
+                    let ids: Vec<u32> = s.atoms.ids().collect();
+                    let [a, b] =
+                        bonds.map(|[a, b]: [usize; 2]| s.bond_between(ids[a], ids[b]).unwrap());
+                    let unit = s.unit_between(a, b);
+                    if let Some(unit) = unit {
+                        s.add_unit(&unit, shape);
+                    }
+                    doc.merge(&s);
+                }
+                let ket = ketcher_core::ket::write(&doc);
+                h.state_mut().read(ket.as_bytes(), ketcher::worker::Purpose::Open);
             }
             "create-preset" => {
                 h.state_mut().run(&ctx, "clear");

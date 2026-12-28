@@ -154,10 +154,11 @@ impl Ketcher {
                         Save::Engine(f) => f,
                         _ => ketcher_indigo::Format::MolV2000,
                     };
-                    let (ket, set) = (ket::write(doc), self.settings.engine());
+                    let text = files::for_engine(doc);
+                    let set = self.settings.engine();
                     self.preview = self.worker.run(Purpose::Preview, move |e| {
                         let input = ketcher_indigo::Input::Auto;
-                        e.convert(&ket, input, format, &set).map(Output::Text)
+                        e.convert(&text, input, format, &set).map(Output::Text)
                     });
                     form.job = Some(self.preview);
                     form.text = None;
@@ -297,6 +298,7 @@ impl Ketcher {
                             if rescale {
                                 s.rescale();
                             }
+                            s.keep_brackets(&self.editor.doc);
                             self.editor.edit(|doc| *doc = s);
                             self.editor.selection.clear();
                             self.center_soon = rescale || self.is_macro;

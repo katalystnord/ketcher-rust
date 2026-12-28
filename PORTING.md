@@ -45,3 +45,15 @@ Compared with Ketcher 3.23.0-rc.1.
 | RNA presets: the filter by where the phosphate is | done |
 | Editing one monomer, or all of its kind, on the canvas | done, from the canvas menu; so is making one new monomer out of several that are bonded |
 | Languages other than English | not in Ketcher Desktop either: Ketcher leaves them out unless it is built with a switch, and it is not |
+
+# What is not in Ketcher
+
+- **Repeating units with brackets on the bonds.** The button under the S-group
+  one takes two clicks, on the bonds the brackets are to cut, and makes an SRU
+  polymer group of what is between them. Its brackets are round or square, black,
+  and stand across the chain on those two bonds. Clicking a bracket with the tool
+  gives it the other shape; a double click with a selection tool opens the usual
+  S-group window. Molfiles keep the shape in their own field for it (`SBT`), and
+  through that V3000 and ChemDraw files get it. In KET files it is a field of ours,
+  `brackets`, that Ketcher passes over: there the group looks like any other SRU
+  polymer. S-groups made the usual way look as they do in Ketcher.

@@ -6,7 +6,7 @@ use ketcher_core::editor::{SelectMode, Tool};
 use ketcher_core::elements::element;
 use ketcher_core::geom::Vec2;
 use ketcher_core::ket;
-use ketcher_core::model::{Atom, BondKind, BondStereo, ShapeMode, Struct};
+use ketcher_core::model::{Atom, BondKind, BondStereo, Brackets, ShapeMode, Struct};
 use ketcher_core::scene::Item;
 use ketcher_indigo::Action;
 
@@ -96,6 +96,10 @@ pub(super) const LEFT: &[&[&[Button]]] = &[
     ],
     &[
         &[("sgroup", "S-Group", "Ctrl+G")],
+        &[
+            ("repeat-round", "Repeating Unit ( ), click two bonds", ""),
+            ("repeat-square", "Repeating Unit [ ], click two bonds", ""),
+        ],
         &[
             ("rgroup-label", "R-Group Label Tool", "Ctrl+R"),
             ("rgroup-fragment", "R-Group Fragment Tool", "Ctrl+Shift+R"),
@@ -383,6 +387,8 @@ impl Ketcher {
             "charge-plus" => Tool::Charge(1),
             "charge-minus" => Tool::Charge(-1),
             "sgroup" => Tool::SGroup,
+            "repeat-round" => Tool::Repeat(Brackets::Round),
+            "repeat-square" => Tool::Repeat(Brackets::Square),
             "rgroup-label" => Tool::RGroupLabel,
             "rgroup-fragment" => Tool::RGroupFragment,
             "rgroup-attpoints" => Tool::AttachmentPoint,
@@ -403,8 +409,11 @@ impl Ketcher {
                 return self.choose_atom(Atom::new(label, Vec2::default()));
             }
             // Erasing or changing a selection leaves the tool in hand.
-            let keeps = !self.editor.selection.is_empty()
-                && matches!(tool, Tool::Erase | Tool::SGroup | Tool::Charge(_));
+            let keeps = match tool {
+                Tool::Erase | Tool::SGroup | Tool::Charge(_) => !self.editor.selection.is_empty(),
+                Tool::Repeat(_) => self.editor.selected_unit().is_some(),
+                _ => false,
+            };
             if !keeps {
                 self.active = id.into();
             }
