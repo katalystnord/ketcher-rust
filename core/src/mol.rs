@@ -121,7 +121,7 @@ fn read_rxn(lines: &[&str]) -> Result<Struct> {
     };
     let half = v2(1.0, 0.0);
     s.arrows.add(Arrow {
-        mode: "open-angle".into(),
+        mode: ArrowMode::OpenAngle,
         pos: [center - half, center + half],
         height: None,
     });
@@ -219,7 +219,7 @@ fn read_ctab(lines: &[&str]) -> Result<Struct> {
                 _ => -1,
             },
             aam: field(l, 60, 3) as i32,
-            inv_ret: field(l, 63, 3) as u8,
+            inv_ret: (field(l, 63, 3) as u8).into(),
             exact_change: field(l, 66, 3) != 0,
             ..Atom::default()
         });
@@ -232,13 +232,13 @@ fn read_ctab(lines: &[&str]) -> Result<Struct> {
         let (Some(begin), Some(end)) = (atom(field(l, 0, 3) - 1), atom(field(l, 3, 3) - 1)) else {
             return bad("a bond to an atom that is not there");
         };
-        let stereo = field(l, 9, 3) as u8;
+        let stereo = BondStereo::from(field(l, 9, 3) as u8);
         s.bonds.add(Bond {
-            topology: field(l, 15, 3).clamp(0, 2) as u8,
+            topology: (field(l, 15, 3).clamp(0, 2) as u8).into(),
             reacting_center: field(l, 18, 3) as i32,
-            ..Bond::new(begin, end, field(l, 6, 3) as u8, stereo)
+            ..Bond::new(begin, end, (field(l, 6, 3) as u8).into(), stereo)
         });
-        if stereo != 0 {
+        if stereo != BondStereo::None {
             let a = s.atoms.get_mut(begin).expect("checked above");
             a.stereo_label = Some(if chiral { "abs" } else { "&1" }.into());
         }
@@ -294,7 +294,7 @@ fn read_ctab(lines: &[&str]) -> Result<Struct> {
                     };
                     match kind {
                         "CHG" => a.charge = v,
-                        "RAD" => a.radical = v.clamp(0, 3) as u8,
+                        "RAD" => a.radical = (v.clamp(0, 3) as u8).into(),
                         "ISO" => a.isotope = Some(v),
                         "RBC" => a.ring_bond_count = v,
                         "SUB" => a.substitution_count = v,
@@ -326,7 +326,7 @@ fn read_ctab(lines: &[&str]) -> Result<Struct> {
             }
             "STY" => {
                 for (id, v) in pairs(data) {
-                    let group = SGroup { kind: v, ..SGroup::default() };
+                    let group = SGroup { kind: v.as_str().into(), ..SGroup::default() };
                     groups.insert(id, RawGroup { group, ..RawGroup::default() });
                 }
             }
@@ -403,7 +403,7 @@ fn read_ctab(lines: &[&str]) -> Result<Struct> {
     // A data group without atoms annotates its generic parent.
     let parents: BTreeMap<i64, Vec<Id>> = groups
         .iter()
-        .filter(|(_, g)| g.group.kind == "GEN")
+        .filter(|(_, g)| g.group.kind == SGroupKind::Generic)
         .map(|(id, g)| (*id + 1, g.group.atoms.clone()))
         .collect();
     let mut copies = BTreeMap::new();
@@ -435,9 +435,9 @@ fn finish_group(
 ) -> BTreeMap<Id, Id> {
     let mut g = raw.group;
     let mut copies = BTreeMap::new();
-    match g.kind.as_str() {
-        "SUP" => g.name = std::mem::take(&mut g.subscript),
-        "MUL" => {
+    match g.kind {
+        SGroupKind::Superatom => g.name = std::mem::take(&mut g.subscript),
+        SGroupKind::Multiple => {
             let mul = int(&g.subscript).max(1) as usize;
             g.mul = Some(mul as u32);
             g.subscript.clear();
@@ -446,12 +446,12 @@ fn finish_group(
                 g.atoms = raw.parent_atoms;
             }
         }
-        "SRU" | "GEN" | "COP" => {
+        SGroupKind::Sru | SGroupKind::Generic | SGroupKind::Copolymer => {
             if g.connectivity.is_empty() {
                 g.connectivity = "eu".into();
             }
         }
-        "DAT" => {
+        SGroupKind::Data => {
             if g.atoms.is_empty() {
                 g.atoms = parents.get(&raw.parent).cloned().unwrap_or_default();
             }
@@ -540,8 +540,12 @@ const MOST: usize = 999;
 fn write_ctab(s: &Struct, with_logic: bool) -> Result<String> {
     let mut s = s.clone();
     let mut parents: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
-    let multiples: Vec<Id> =
-        s.sgroups.iter().filter(|(_, g)| g.kind == "MUL").map(|(id, _)| id).collect();
+    let multiples: Vec<Id> = s
+        .sgroups
+        .iter()
+        .filter(|(_, g)| g.kind == SGroupKind::Multiple)
+        .map(|(id, _)| id)
+        .collect();
     for id in multiples {
         let Some(g) = s.sgroups.get(id) else { continue };
         let original = g.atoms.clone();
@@ -597,7 +601,7 @@ fn write_ctab(s: &Struct, with_logic: bool) -> Result<String> {
             coordinate(a.z)?,
             a.h_count,
             a.aam,
-            a.inv_ret,
+            a.inv_ret.number(),
             u8::from(a.exact_change),
         )
         .unwrap();
@@ -606,7 +610,12 @@ fn write_ctab(s: &Struct, with_logic: bool) -> Result<String> {
         writeln!(
             out,
             "{:3}{:3}{:3}{:3}   {:3}{:3}",
-            atom[&b.begin], atom[&b.end], b.kind, b.stereo, b.topology, b.reacting_center
+            atom[&b.begin],
+            atom[&b.end],
+            b.kind.number(),
+            b.stereo.number(),
+            b.topology.number(),
+            b.reacting_center
         )
         .unwrap();
     }
@@ -633,7 +642,7 @@ fn write_ctab(s: &Struct, with_logic: bool) -> Result<String> {
     };
     property("CHG", list(&|a| nonzero(a.charge)));
     property("ISO", list(&|a| nonzero(a.isotope.unwrap_or(0))));
-    property("RAD", list(&|a| nonzero(a.radical.into())));
+    property("RAD", list(&|a| nonzero(a.radical.number().into())));
     property(
         "RGP",
         list(&|a| match a.rglabel {
@@ -685,22 +694,22 @@ fn write_groups(
 ) {
     let mut expanded = Vec::new();
     // Query components have no molfile form; every real S-group type has three letters.
-    let known = |g: &SGroup| g.kind.len() == 3;
+    let known = |g: &SGroup| g.kind.as_str().len() == 3;
     for ((_, (id, g)), n) in s.sgroups.iter().filter(|(_, g)| known(g)).enumerate().zip(1..) {
         let mut line = |text: String| {
             out.push_str("M  ");
             out.push_str(&text);
             out.push('\n');
         };
-        line(format!("STY  1 {n:3} {:3}", g.kind));
-        if let (Some(t), "COP") = (&g.subtype, g.kind.as_str()) {
+        line(format!("STY  1 {n:3} {:3}", g.kind.as_str()));
+        if let (Some(t), SGroupKind::Copolymer) = (&g.subtype, &g.kind) {
             line(format!("SST  1 {n:3} {:3}", t.to_uppercase()));
         }
         line(format!("SLB  1 {n:3} {n:3}"));
-        if matches!(g.kind.as_str(), "SRU" | "COP") && !g.connectivity.is_empty() {
+        if matches!(g.kind, SGroupKind::Sru | SGroupKind::Copolymer) && !g.connectivity.is_empty() {
             line(format!("SCN  1 {n:3} {:3}", g.connectivity.to_uppercase()));
         }
-        if g.kind == "SRU" {
+        if g.kind == SGroupKind::Sru {
             line(format!("SMT {n:3} {}", if g.subscript.is_empty() { "n" } else { &g.subscript }));
         }
         for p in &g.attachment_points {
@@ -718,16 +727,16 @@ fn write_groups(
         if let Some(p) = parents.get(&id) {
             numbers("SPA", p.iter().map(|a| atom[a]).collect());
         }
-        if g.kind != "DAT" {
+        if g.kind != SGroupKind::Data {
             let crossing = s
                 .bonds
                 .iter()
                 .filter(|(_, b)| g.atoms.contains(&b.begin) != g.atoms.contains(&b.end));
             numbers("SBL", crossing.map(|(id, _)| bond[&id]).collect());
         }
-        match g.kind.as_str() {
-            "MUL" => line(format!("SMT {n:3} {}", g.mul.unwrap_or(1))),
-            "SUP" => {
+        match g.kind {
+            SGroupKind::Multiple => line(format!("SMT {n:3} {}", g.mul.unwrap_or(1))),
+            SGroupKind::Superatom => {
                 if !g.name.is_empty() {
                     line(format!("SMT {n:3} {}", g.name));
                 }
@@ -735,7 +744,7 @@ fn write_groups(
                     line(format!("SCL {n:3} {c}"));
                 }
             }
-            "DAT" => {
+            SGroupKind::Data => {
                 line(format!("SDT {n:3} {:30}  {:20}  ", g.field_name, ""));
                 let absolute = g.absolute == Some(true);
                 let mut p = g.label_pos.unwrap_or_else(|| s.default_label_pos(g, None));
@@ -761,7 +770,10 @@ fn write_groups(
             }
             _ => {}
         }
-        let bracketed = matches!(g.kind.as_str(), "MUL" | "SRU" | "COP" | "GEN");
+        let bracketed = matches!(
+            g.kind,
+            SGroupKind::Multiple | SGroupKind::Sru | SGroupKind::Copolymer | SGroupKind::Generic
+        );
         if let Some(b) = s.atom_bounds(g.atoms.iter().copied()).filter(|_| bracketed) {
             let b = b.expand(0.35, 0.55);
             for x in [b.min.x, b.max.x] {
@@ -769,7 +781,7 @@ fn write_groups(
                 line(format!("SDI {n:3}  4{x:10.4}{bottom:10.4}{x:10.4}{top:10.4}"));
             }
         }
-        if g.kind == "SUP" && !g.is_contracted() {
+        if g.kind == SGroupKind::Superatom && !g.is_contracted() {
             expanded.push(n);
         }
     }
@@ -810,7 +822,7 @@ fn expand_multiple(s: &mut Struct, id: Id) {
         let copy = |a: Id| to_copy[&to_unit[&a]];
         all.extend(g.atoms.iter().map(|a| copy(*a)));
         if let (Some((first, out, _)), Some(from)) = (link, tail) {
-            s.bonds.add(Bond::new(from, copy(first), bond_type::SINGLE, 0));
+            s.bonds.add(Bond::new(from, copy(first), BondKind::Single, BondStereo::None));
             tail = Some(copy(out));
         }
     }

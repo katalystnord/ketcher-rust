@@ -3,7 +3,7 @@
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Response, Stroke, Vec2, vec2};
 use ketcher_core::elements::element;
 use ketcher_core::geom::v2;
-use ketcher_core::model::{Struct, bond_type, stereo};
+use ketcher_core::model::{BondKind, BondStereo, Struct};
 
 pub const MODES: [&str; 3] = ["Lines", "Balls and Sticks", "Licorice"];
 pub const THEMES: [&str; 2] = ["Light", "Dark"];
@@ -70,10 +70,10 @@ impl View3d {
             a.z = if z.abs() < 1e-9 { 0.0 } else { z };
         }
         if self.turn[2][2] < 0.0 {
-            for b in s.bonds.values_mut().filter(|b| b.kind == bond_type::SINGLE) {
+            for b in s.bonds.values_mut().filter(|b| b.kind == BondKind::Single) {
                 b.stereo = match b.stereo {
-                    stereo::UP => stereo::DOWN,
-                    stereo::DOWN => stereo::UP,
+                    BondStereo::Up => BondStereo::Down,
+                    BondStereo::Down => BondStereo::Up,
                     other => other,
                 };
             }
@@ -136,8 +136,8 @@ impl View3d {
             let label = |id| s.atoms.get(id).map_or("C", |a| a.label.as_str());
             let ends = [color(label(b.begin), look.dark), color(label(b.end), look.dark)];
             let lines = match b.kind {
-                bond_type::DOUBLE | bond_type::AROMATIC => 2,
-                bond_type::TRIPLE => 3,
+                BondKind::Double | BondKind::Aromatic => 2,
+                BondKind::Triple => 3,
                 _ => 1,
             };
             let (size, width) = (0.5 * (p.2 + q.2), [0.0, 0.1, 0.26][look.mode.min(2)]);
@@ -240,7 +240,7 @@ mod tests {
         let (c, o) = (s.atoms.get(ids[0]).unwrap(), s.atoms.get(ids[1]).unwrap());
         assert!((c.pos.x - 1.0).abs() < 1e-9 && o.pos.x.abs() < 1e-9);
         assert!((c.z - o.z - 0.5).abs() < 1e-9);
-        assert_eq!(s.bonds.values().next().unwrap().stereo, stereo::DOWN);
+        assert_eq!(s.bonds.values().next().unwrap().stereo, BondStereo::Down);
         half.apply(&mut s);
         for id in ids {
             assert!((s.pos(id) - start.pos(id)).len() < 1e-9);

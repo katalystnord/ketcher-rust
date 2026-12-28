@@ -187,6 +187,9 @@ fn num(v: Option<&Value>) -> Option<f64> {
 fn int(v: Option<&Value>) -> Option<i32> {
     num(v).map(|x| x as i32)
 }
+fn small(v: Option<&Value>) -> Option<u8> {
+    int(v).map(|n| n as u8)
+}
 fn string(v: Option<&Value>) -> Option<String> {
     v?.as_str().map(Into::into)
 }
@@ -233,9 +236,9 @@ pub(crate) fn read_molecule(v: &Value, rgroup: Option<u32>) -> Option<(Struct, V
         s.bonds.add(Bond {
             begin,
             end,
-            kind: int(b.get("type")).unwrap_or(1) as u8,
-            stereo: int(b.get("stereo")).unwrap_or(0) as u8,
-            topology: int(b.get("topology")).unwrap_or(0) as u8,
+            kind: small(b.get("type")).map_or(BondKind::Single, Into::into),
+            stereo: small(b.get("stereo")).unwrap_or(0).into(),
+            topology: small(b.get("topology")).unwrap_or(0).into(),
             reacting_center: int(b.get("center")).unwrap_or(0),
             cip: string(b.get("cip")),
             custom_query: string(b.get("customQuery")),
@@ -250,7 +253,7 @@ pub(crate) fn read_molecule(v: &Value, rgroup: Option<u32>) -> Option<(Struct, V
         let text = |key: &str| string(g.get(key));
         let points = g.get("attachmentPoints").and_then(Value::as_array);
         s.sgroups.add(SGroup {
-            kind: text("type").unwrap_or_else(|| "GEN".into()),
+            kind: text("type").map_or(SGroupKind::Generic, |t| t.as_str().into()),
             atoms,
             mul: int(g.get("mul")).map(|m| m.max(1) as u32),
             subscript: text("subscript").unwrap_or_default(),
@@ -325,7 +328,7 @@ fn read_atom(v: &Value) -> Option<Atom> {
     a.charge = int(v.get("charge")).unwrap_or(0);
     a.explicit_valence = int(v.get("explicitValence")).unwrap_or(-1);
     a.isotope = int(v.get("isotope"));
-    a.radical = int(v.get("radical")).unwrap_or(0) as u8;
+    a.radical = small(v.get("radical")).unwrap_or(0).into();
     a.cip = string(v.get("cip"));
     a.stereo_label = string(v.get("stereoLabel"));
     a.stereo_parity = int(v.get("stereoParity")).unwrap_or(0);
@@ -333,7 +336,7 @@ fn read_atom(v: &Value) -> Option<Atom> {
     a.substitution_count = int(v.get("substitutionCount")).unwrap_or(0);
     a.unsaturated = flag(v.get("unsaturatedAtom"));
     a.h_count = int(v.get("hCount")).unwrap_or(0);
-    a.inv_ret = int(v.get("invRet")).unwrap_or(0) as u8;
+    a.inv_ret = small(v.get("invRet")).unwrap_or(0).into();
     a.exact_change = flag(v.get("exactChangeFlag"));
     a.implicit_h_count = int(v.get("implicitHCount"));
     if let Some(q) = v.get("queryProperties") {
@@ -370,7 +373,7 @@ fn read_rgroup(v: &Value) -> Option<Struct> {
 fn read_arrow(v: &Value) -> Option<Arrow> {
     let d = v.get("data")?;
     Some(Arrow {
-        mode: string(d.get("mode"))?,
+        mode: d.get("mode")?.as_str()?.into(),
         pos: point_pair(d.get("pos"))?,
         height: num(d.get("height")),
     })
@@ -378,9 +381,10 @@ fn read_arrow(v: &Value) -> Option<Arrow> {
 
 fn read_shape(v: &Value) -> Option<Shape> {
     let d = v.get("data")?;
-    let mode = string(d.get("mode"))?;
-    let known = matches!(mode.as_str(), "ellipse" | "rectangle" | "line");
-    known.then_some(Shape { mode, pos: point_pair(d.get("pos"))? })
+    Some(Shape {
+        mode: ShapeMode::named(d.get("mode")?.as_str()?)?,
+        pos: point_pair(d.get("pos"))?,
+    })
 }
 
 fn read_image(v: &Value) -> Option<Image> {
@@ -616,7 +620,7 @@ pub fn write(s: &Struct) -> String {
         nodes.push(json!({"type": "plus", "location": location(*p, 0.0), "prop": {}}));
     }
     for o in s.shapes.values() {
-        let data = json!({"mode": o.mode, "pos": o.pos.map(xy)});
+        let data = json!({"mode": o.mode.as_str(), "pos": o.pos.map(xy)});
         nodes.push(json!({"type": "simpleObject", "data": data}));
     }
     nodes.extend(s.texts.values().map(text));
@@ -778,8 +782,8 @@ fn molecule(s: &Struct, atoms: &BTreeSet<Id>, body: &mut Obj) {
         if let Some(q) = &b.custom_query {
             o.set("atoms", vec![*begin, *end]).set("customQuery", q.as_str());
         } else {
-            o.set("type", b.kind).set("atoms", vec![*begin, *end]);
-            o.unless("stereo", b.stereo, 0).unless("topology", b.topology, 0);
+            o.set("type", b.kind.number()).set("atoms", vec![*begin, *end]);
+            o.unless("stereo", b.stereo.number(), 0).unless("topology", b.topology.number(), 0);
             o.unless("center", b.reacting_center, 0).opt("cip", b.cip.as_deref());
         }
         bonds.push(o.0.into());
@@ -800,19 +804,19 @@ fn molecule(s: &Struct, atoms: &BTreeSet<Id>, body: &mut Obj) {
             "" => "HT".to_owned(),
             c => c.to_uppercase(),
         };
-        match g.kind.as_str() {
-            "MUL" => {
+        match g.kind {
+            SGroupKind::Multiple => {
                 o.set("mul", g.mul.unwrap_or(1));
             }
-            "SRU" => {
+            SGroupKind::Sru => {
                 let subscript = if g.subscript.is_empty() { "n" } else { &g.subscript };
                 o.set("subscript", subscript).set("connectivity", connectivity());
             }
-            "COP" => {
+            SGroupKind::Copolymer => {
                 o.opt("subtype", g.subtype.as_ref().map(|t| t.to_uppercase()));
                 o.set("connectivity", connectivity());
             }
-            "SUP" => {
+            SGroupKind::Superatom => {
                 o.set("name", g.name.as_str()).opt("expanded", g.expanded).set("id", id);
                 o.opt("class", g.class.as_deref());
                 let points: Vec<Value> = g
@@ -830,7 +834,7 @@ fn molecule(s: &Struct, atoms: &BTreeSet<Id>, body: &mut Obj) {
                     o.set("attachmentPoints", points);
                 }
             }
-            "DAT" => {
+            SGroupKind::Data => {
                 o.opt("placement", g.absolute.filter(|a| !a))
                     .opt("display", g.attached.filter(|a| *a));
                 o.opt("context", g.context.as_deref());
@@ -881,7 +885,7 @@ fn write_atom(a: &Atom) -> Value {
     }
     o.opt("alias", a.alias.as_deref()).set("location", location(a.pos, a.z));
     o.unless("charge", a.charge, 0).unless("explicitValence", a.explicit_valence, -1);
-    o.opt("isotope", a.isotope).unless("radical", a.radical, 0);
+    o.opt("isotope", a.isotope).unless("radical", a.radical.number(), 0);
     o.unless("attachmentPoints", a.attachment_points, 0).opt("cip", a.cip.as_deref());
     o.opt("stereoLabel", a.stereo_label.as_deref()).unless("stereoParity", a.stereo_parity, 0);
     o.unless("ringBondCount", a.ring_bond_count, 0);
@@ -895,7 +899,7 @@ fn write_atom(a: &Atom) -> Value {
         p.opt("chirality", q.chirality.as_deref()).opt("customQuery", q.custom_query.as_deref());
         o.set("queryProperties", p.0);
     }
-    o.unless("invRet", a.inv_ret, 0).unless("exactChangeFlag", a.exact_change, false);
+    o.unless("invRet", a.inv_ret.number(), 0).unless("exactChangeFlag", a.exact_change, false);
     o.opt("implicitHCount", a.implicit_h_count);
     o.0.into()
 }

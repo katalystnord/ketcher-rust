@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use ketcher_core::create::Draft;
-use ketcher_core::model::{Id, Struct};
+use ketcher_core::model::{Id, SGroupKind, Struct};
 use ketcher_core::monomers::{Kinds, Library};
 use ketcher_core::{ket, library, mol, scene::Options, svg};
 use serde_json::{Value, json};
@@ -362,7 +362,7 @@ fn an_attachment_point_on_a_repeat_moves_to_what_is_repeated() {
                      M  SAP   1  1   3   4 1 \nM  SMT   1 X\n";
     let s = mol::read(&chain(&format!("{superatom}{TWICE}"))).unwrap();
     let ids: Vec<Id> = s.atoms.ids().collect();
-    let group = s.sgroups.values().find(|g| g.kind == "SUP").unwrap();
+    let group = s.sgroups.values().find(|g| g.kind == SGroupKind::Superatom).unwrap();
     assert_eq!(group.atoms, [ids[0]]);
     let point = &group.attachment_points[0];
     assert_eq!((point.atom, point.leaving), (ids[0], Some(ids[1])));

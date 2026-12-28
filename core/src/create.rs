@@ -8,7 +8,7 @@ use crate::edit::Selection;
 use crate::elements::element;
 use crate::geom::Vec2;
 use crate::ket;
-use crate::model::{Atom, Bond, Id, Struct, bond_type, stereo};
+use crate::model::{Atom, Bond, BondKind, BondStereo, Id, Struct};
 use crate::monomers::{Class, Library, Link, LinkEnd, Monomer};
 use crate::topology::{Topology, ValenceMode};
 
@@ -66,7 +66,8 @@ impl About {
 }
 
 fn can_attach(b: &Bond) -> bool {
-    b.kind == bond_type::SINGLE && [stereo::NONE, stereo::UP, stereo::DOWN].contains(&b.stereo)
+    b.kind == BondKind::Single
+        && [BondStereo::None, BondStereo::Up, BondStereo::Down].contains(&b.stereo)
 }
 
 fn neighbors(s: &Struct) -> BTreeMap<Id, Vec<(Id, Id)>> {
@@ -236,7 +237,7 @@ impl Draft {
 
     fn add_hydrogen(&mut self, atom: Id, pos: Vec2, number: u8, outside: Option<Id>) {
         let leaving = self.part.atoms.add(Atom::new("H", pos));
-        self.part.bonds.add(Bond::new(atom, leaving, bond_type::SINGLE, stereo::NONE));
+        self.part.bonds.add(Bond::new(atom, leaving, BondKind::Single, BondStereo::None));
         self.points.push(Point { number, atom, leaving, outside, is_added: true });
     }
 

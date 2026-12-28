@@ -165,7 +165,9 @@ fn main() {
                         let s = form.draft.part.clone();
                         let near =
                             |id| s.bonds.values().filter(move |b| b.begin == id || b.end == id);
-                        let fits = |id: &u32| near(*id).all(|b| b.kind == 1);
+                        let fits = |id: &u32| {
+                            near(*id).all(|b| b.kind == ketcher_core::model::BondKind::Single)
+                        };
                         let mut of = s.atoms.iter().filter(|(_, a)| a.label == label).map(|a| a.0);
                         let id = of.find(fits).unwrap();
                         form.draft.toggle(id);

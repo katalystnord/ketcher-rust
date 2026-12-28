@@ -11,7 +11,9 @@ use ketcher_core::elements::element;
 use ketcher_core::geom::{Vec2, v2};
 use ketcher_core::ket;
 use ketcher_core::library;
-use ketcher_core::model::{Atom, Id, Image, SGroup, Struct, bond_type, stereo};
+use ketcher_core::model::{
+    Atom, BondKind, BondStereo, Id, Image, SGroup, SGroupKind, ShapeMode, Struct,
+};
 use ketcher_core::monomers::Library;
 use ketcher_core::scene::{Item, Scene};
 use ketcher_indigo::{Action, Format, Input};
@@ -484,7 +486,6 @@ impl Ketcher {
     }
 
     fn tool(&self, id: &str) -> Option<Tool> {
-        use bond_type as b;
         let bond = |kind, stereo| Some(Tool::Bond { kind, stereo });
         match id {
             "bond-single" if self.is_macro => return Some(Tool::Link { hydrogen: false }),
@@ -498,7 +499,7 @@ impl Ketcher {
             return self.rings.get(n).cloned().map(Tool::Template);
         }
         if let Some(mode) = id.strip_prefix("shape-") {
-            return Some(Tool::Shape(mode.into()));
+            return ShapeMode::named(mode).map(Tool::Shape);
         }
         Some(match id {
             "hand" => Tool::Hand,
@@ -506,20 +507,20 @@ impl Ketcher {
             "select-lasso" => Tool::Select(SelectMode::Lasso),
             "select-structure" => Tool::Select(SelectMode::Structure),
             "erase" => Tool::Erase,
-            "bond-single" => return bond(b::SINGLE, stereo::NONE),
-            "bond-up" => return bond(b::SINGLE, stereo::UP),
-            "bond-down" => return bond(b::SINGLE, stereo::DOWN),
-            "bond-updown" => return bond(b::SINGLE, stereo::EITHER),
-            "bond-double" => return bond(b::DOUBLE, stereo::NONE),
-            "bond-crossed" => return bond(b::DOUBLE, stereo::CIS_TRANS),
-            "bond-triple" => return bond(b::TRIPLE, stereo::NONE),
-            "bond-aromatic" => return bond(b::AROMATIC, stereo::NONE),
-            "bond-any" => return bond(b::ANY, stereo::NONE),
-            "bond-hydrogen" => return bond(b::HYDROGEN, stereo::NONE),
-            "bond-dative" => return bond(b::DATIVE, stereo::NONE),
-            "bond-singledouble" => return bond(b::SINGLE_OR_DOUBLE, stereo::NONE),
-            "bond-singlearomatic" => return bond(b::SINGLE_OR_AROMATIC, stereo::NONE),
-            "bond-doublearomatic" => return bond(b::DOUBLE_OR_AROMATIC, stereo::NONE),
+            "bond-single" => return bond(BondKind::Single, BondStereo::None),
+            "bond-up" => return bond(BondKind::Single, BondStereo::Up),
+            "bond-down" => return bond(BondKind::Single, BondStereo::Down),
+            "bond-updown" => return bond(BondKind::Single, BondStereo::Either),
+            "bond-double" => return bond(BondKind::Double, BondStereo::None),
+            "bond-crossed" => return bond(BondKind::Double, BondStereo::CisTrans),
+            "bond-triple" => return bond(BondKind::Triple, BondStereo::None),
+            "bond-aromatic" => return bond(BondKind::Aromatic, BondStereo::None),
+            "bond-any" => return bond(BondKind::Any, BondStereo::None),
+            "bond-hydrogen" => return bond(BondKind::Hydrogen, BondStereo::None),
+            "bond-dative" => return bond(BondKind::Dative, BondStereo::None),
+            "bond-singledouble" => return bond(BondKind::SingleOrDouble, BondStereo::None),
+            "bond-singlearomatic" => return bond(BondKind::SingleOrAromatic, BondStereo::None),
+            "bond-doublearomatic" => return bond(BondKind::DoubleOrAromatic, BondStereo::None),
             "chain" => Tool::Chain,
             "charge-plus" => Tool::Charge(1),
             "charge-minus" => Tool::Charge(-1),
@@ -1475,7 +1476,7 @@ impl Ketcher {
 
     fn group_menu(&mut self, ui: &mut Ui, id: Id, ask: &mut Option<Request>) {
         let Some(g) = self.editor.doc.sgroups.get(id) else { return };
-        let (contracted, sup) = (SGroup::is_contracted(g), g.kind == "SUP");
+        let (contracted, sup) = (SGroup::is_contracted(g), g.kind == SGroupKind::Superatom);
         let atoms = g.atoms.iter().copied().collect();
         if sup {
             let name = if contracted { "Expand Abbreviation" } else { "Contract Abbreviation" };

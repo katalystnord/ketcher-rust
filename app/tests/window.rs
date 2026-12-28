@@ -9,7 +9,7 @@ use ketcher::app::{Ketcher, screen_of_atom};
 use ketcher::dialogs::Dialog;
 use ketcher::worker::Purpose;
 use ketcher_core::editor::Tool;
-use ketcher_core::model::{Id, bond_type};
+use ketcher_core::model::{BondKind, BondStereo, Id};
 
 type Window = Harness<'static, Ketcher>;
 
@@ -106,8 +106,8 @@ fn menus_hold_the_other_tools() {
     press_button(&mut h, "Double Bond (2)");
     assert_eq!(h.state().active, "bond-double");
     click(&mut h, middle());
-    let kinds: Vec<u8> = h.state().editor.doc.bonds.values().map(|b| b.kind).collect();
-    assert_eq!(kinds, [bond_type::DOUBLE]);
+    let kinds: Vec<BondKind> = h.state().editor.doc.bonds.values().map(|b| b.kind).collect();
+    assert_eq!(kinds, [BondKind::Double]);
 }
 
 #[test]
@@ -149,10 +149,10 @@ fn keys_go_through_bonds_in_turn() {
     point(&mut h, bond);
     let kind = |h: &Window| h.state().editor.doc.bonds.values().next().unwrap().kind;
     type_key(&mut h, "2");
-    assert_eq!(kind(&h), bond_type::DOUBLE);
+    assert_eq!(kind(&h), BondKind::Double);
     point(&mut h, bond);
     type_key(&mut h, "3");
-    assert_eq!(kind(&h), bond_type::TRIPLE);
+    assert_eq!(kind(&h), BondKind::Triple);
 }
 
 #[test]
@@ -506,8 +506,11 @@ fn a_new_monomer_can_be_used_in_sequences() {
     (form.about.code, form.about.analog) = ("MyCys".into(), "C".into());
     let part = &form.draft.part;
     let find = |label: &str| {
-        let is_double =
-            |id| part.bonds.values().any(|b| b.kind == 2 && (b.begin == id || b.end == id));
+        let is_double = |id| {
+            part.bonds
+                .values()
+                .any(|b| b.kind == BondKind::Double && (b.begin == id || b.end == id))
+        };
         part.atoms.iter().find(|(id, a)| a.label == label && !is_double(*id)).unwrap().0
     };
     for id in [find("N"), find("O")] {
@@ -791,13 +794,18 @@ fn a_picture_larger_than_the_graphics_card_takes_is_shown() {
 #[test]
 fn a_drawing_with_an_atom_far_away_can_be_opened() {
     // Any, hydrogen and aromatic bonds are the dashed ones.
-    for kind in [bond_type::ANY, bond_type::HYDROGEN, bond_type::AROMATIC] {
+    for kind in [BondKind::Any, BondKind::Hydrogen, BondKind::Aromatic] {
         for far in [1e6, 1e12, 1e300] {
             let mut h = window();
             h.state_mut().editor.edit(|s| {
                 let atom = |x| ketcher_core::model::Atom::new("C", ketcher_core::geom::v2(x, 0.0));
                 let ends = [0.0, far].map(|x| s.atoms.add(atom(x)));
-                s.bonds.add(ketcher_core::model::Bond::new(ends[0], ends[1], kind, 0));
+                s.bonds.add(ketcher_core::model::Bond::new(
+                    ends[0],
+                    ends[1],
+                    kind,
+                    BondStereo::None,
+                ));
             });
             h.run_steps(5);
         }

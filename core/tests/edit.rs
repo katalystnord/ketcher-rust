@@ -12,7 +12,7 @@ fn carbon(x: f64, y: f64) -> Atom {
     Atom::new("C", v2(x, y))
 }
 fn single() -> Bond {
-    Bond::new(0, 0, bond_type::SINGLE, 0)
+    Bond::new(0, 0, BondKind::Single, BondStereo::None)
 }
 fn ring(name: &str) -> Template {
     let text = include_str!("../data/rings.sdf");
@@ -23,7 +23,7 @@ fn ring(name: &str) -> Template {
     Template { name: name.into(), mol, atom, bond, ..Default::default() }
 }
 fn doubles(s: &Struct) -> usize {
-    s.bonds.values().filter(|b| b.kind == bond_type::DOUBLE).count()
+    s.bonds.values().filter(|b| b.kind == BondKind::Double).count()
 }
 fn overfull(s: &Struct) -> usize {
     let t = Topology::new(s, ValenceMode::Default);
@@ -45,14 +45,14 @@ fn new_bond_continues_the_zigzag_and_triple_is_linear() {
     let mut s = Struct::default();
     let atoms = s.add_chain(End::New(carbon(0.0, 0.0)), Vec2::default(), 0.0, 3);
     let (last, before) = (atoms[3], atoms[1]);
-    let (_, end) = s.new_bond_end(last, bond_type::SINGLE);
+    let (_, end) = s.new_bond_end(last, BondKind::Single);
     let next = v2(4.0 * (std::f64::consts::PI / 6.0).cos(), 0.0);
     assert!(end.dist(next) < 1e-6, "{end:?} is not {next:?}");
-    let (_, end) = s.new_bond_end(last, bond_type::TRIPLE);
+    let (_, end) = s.new_bond_end(last, BondKind::Triple);
     let along = s.pos(last) - s.pos(atoms[2]);
     assert!((end - s.pos(last)).angle_to(along).abs() < 1e-6);
     // Between two bonds, the new one goes into the wide gap.
-    let (_, end) = s.new_bond_end(before, bond_type::SINGLE);
+    let (_, end) = s.new_bond_end(before, BondKind::Single);
     assert!(s.atoms.values().all(|a| a.pos.dist(end) > 0.9));
 }
 
@@ -60,11 +60,11 @@ fn new_bond_continues_the_zigzag_and_triple_is_linear() {
 fn bond_tool_cycles_and_wedges_turn() {
     let mut s = Struct::default();
     let (a, b, id) = s.add_bond(End::New(carbon(0.0, 0.0)), End::New(carbon(1.0, 0.0)), &single());
-    for want in [bond_type::DOUBLE, bond_type::TRIPLE, bond_type::SINGLE] {
+    for want in [BondKind::Double, BondKind::Triple, BondKind::Single] {
         s.change_bond(id, &single());
         assert_eq!(s.bonds.get(id).unwrap().kind, want);
     }
-    let wedge = Bond::new(0, 0, bond_type::SINGLE, stereo::UP);
+    let wedge = Bond::new(0, 0, BondKind::Single, BondStereo::Up);
     s.change_bond(id, &wedge);
     assert_eq!(s.bonds.get(id).unwrap().begin, a);
     s.change_bond(id, &wedge);
@@ -79,7 +79,7 @@ fn wedge_makes_and_unmakes_a_stereo_center() {
         s.add_bond(End::Atom(c), End::New(Atom::new(label, v2(x, y))), &single());
     }
     let first = s.bonds.ids().next().unwrap();
-    s.change_bond(first, &Bond::new(0, 0, bond_type::SINGLE, stereo::UP));
+    s.change_bond(first, &Bond::new(0, 0, BondKind::Single, BondStereo::Up));
     assert_eq!(s.atoms.get(c).unwrap().stereo_label.as_deref(), Some("abs"));
     s.change_bond(first, &single());
     assert_eq!(s.atoms.get(c).unwrap().stereo_label, None);
@@ -163,4 +163,33 @@ fn undo_and_redo() {
     assert!(h.undo(&mut s) && s.atoms.is_empty());
     assert!(h.redo(&mut s) && s.atoms.len() == 1);
     assert!(!h.redo(&mut s));
+}
+
+#[test]
+fn kinds_this_program_does_not_know_are_saved_as_they_were() {
+    let pos = |x: f64| serde_json::json!({"x": x, "y": 0.0, "z": 0.0});
+    let file = serde_json::json!({
+        "root": {"nodes": [
+            {"$ref": "mol0"},
+            {"type": "arrow", "data": {"mode": "zigzag", "pos": [pos(3.0), pos(4.0)]}},
+        ]},
+        "mol0": {
+            "type": "molecule",
+            "atoms": [
+                {"label": "C", "location": [0.0, 0.0, 0.0], "radical": 7, "invRet": 5},
+                {"label": "C", "location": [1.0, 0.0, 0.0]},
+            ],
+            "bonds": [{"type": 14, "atoms": [0, 1], "stereo": 9, "topology": 8}],
+            "sgroups": [{"type": "MIX", "atoms": [0, 1]}],
+        },
+    });
+    let s = ketcher_core::ket::read(&file.to_string()).unwrap();
+    let saved: serde_json::Value = serde_json::from_str(&ketcher_core::ket::write(&s)).unwrap();
+    assert_eq!(saved["root"]["nodes"][1]["data"]["mode"], "zigzag");
+    let (before, after) = (&file["mol0"], &saved["mol0"]);
+    assert_eq!(after["bonds"], before["bonds"]);
+    assert_eq!(after["sgroups"], before["sgroups"]);
+    for key in ["radical", "invRet"] {
+        assert_eq!(after["atoms"][0][key], before["atoms"][0][key], "{key}");
+    }
 }

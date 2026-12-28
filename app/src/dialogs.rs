@@ -33,7 +33,7 @@ pub enum Dialog {
     Bond {
         ids: Vec<Id>,
         kind: usize,
-        topology: usize,
+        topology: BondTopology,
         center: usize,
         query: Option<String>,
     },
@@ -152,14 +152,14 @@ pub struct SaveForm {
     pub job: Option<u64>,
 }
 
-const GROUP_KINDS: [(&str, &str); 7] = [
-    ("DAT", "Data"),
-    ("MUL", "Multiple group"),
-    ("SRU", "SRU polymer"),
-    ("COP", "Copolymer"),
-    ("SUP", "Superatom"),
-    ("queryComponent", "Query component"),
-    ("nucleotideComponent", "Nucleotide Component"),
+const GROUP_KINDS: [(SGroupKind, &str); 7] = [
+    (SGroupKind::Data, "Data"),
+    (SGroupKind::Multiple, "Multiple group"),
+    (SGroupKind::Sru, "SRU polymer"),
+    (SGroupKind::Copolymer, "Copolymer"),
+    (SGroupKind::Superatom, "Superatom"),
+    (SGroupKind::QueryComponent, "Query component"),
+    (SGroupKind::NucleotideComponent, "Nucleotide Component"),
 ];
 const CONTEXTS: [&str; 5] = ["Atom", "Bond", "Fragment", "Group", "Multifragment"];
 /// Field names of data groups by context, with their usual values.
@@ -217,21 +217,26 @@ const FIELDS: &[(&str, &str, &[&str])] = &[
     ("Group", "MDLBG_STEREO_KEY", &["cis", "trans"]),
 ];
 
-pub const BONDS: [(&str, u8, u8); 14] = [
-    ("Single", bond_type::SINGLE, stereo::NONE),
-    ("Single Up", bond_type::SINGLE, stereo::UP),
-    ("Single Down", bond_type::SINGLE, stereo::DOWN),
-    ("Single Up/Down", bond_type::SINGLE, stereo::EITHER),
-    ("Double", bond_type::DOUBLE, stereo::NONE),
-    ("Double Cis/Trans", bond_type::DOUBLE, stereo::CIS_TRANS),
-    ("Triple", bond_type::TRIPLE, stereo::NONE),
-    ("Aromatic", bond_type::AROMATIC, stereo::NONE),
-    ("Any", bond_type::ANY, stereo::NONE),
-    ("Hydrogen", bond_type::HYDROGEN, stereo::NONE),
-    ("Single/Double", bond_type::SINGLE_OR_DOUBLE, stereo::NONE),
-    ("Single/Aromatic", bond_type::SINGLE_OR_AROMATIC, stereo::NONE),
-    ("Double/Aromatic", bond_type::DOUBLE_OR_AROMATIC, stereo::NONE),
-    ("Dative", bond_type::DATIVE, stereo::NONE),
+pub const BONDS: [(&str, BondKind, BondStereo); 14] = [
+    ("Single", BondKind::Single, BondStereo::None),
+    ("Single Up", BondKind::Single, BondStereo::Up),
+    ("Single Down", BondKind::Single, BondStereo::Down),
+    ("Single Up/Down", BondKind::Single, BondStereo::Either),
+    ("Double", BondKind::Double, BondStereo::None),
+    ("Double Cis/Trans", BondKind::Double, BondStereo::CisTrans),
+    ("Triple", BondKind::Triple, BondStereo::None),
+    ("Aromatic", BondKind::Aromatic, BondStereo::None),
+    ("Any", BondKind::Any, BondStereo::None),
+    ("Hydrogen", BondKind::Hydrogen, BondStereo::None),
+    ("Single/Double", BondKind::SingleOrDouble, BondStereo::None),
+    ("Single/Aromatic", BondKind::SingleOrAromatic, BondStereo::None),
+    ("Double/Aromatic", BondKind::DoubleOrAromatic, BondStereo::None),
+    ("Dative", BondKind::Dative, BondStereo::None),
+];
+const TOPOLOGIES: [(BondTopology, &str); 3] = [
+    (BondTopology::Either, "Either"),
+    (BondTopology::Ring, "Ring"),
+    (BondTopology::Chain, "Chain"),
 ];
 const CENTERS: [(i32, &str); 7] = [
     (0, "Unmarked"),
@@ -288,12 +293,12 @@ impl Dialog {
                 let kind = BONDS.iter().position(|k| (k.1, k.2) == (b.kind, b.stereo)).unwrap_or(0);
                 let center = CENTERS.iter().position(|c| c.0 == b.reacting_center).unwrap_or(0);
                 let query = b.custom_query.clone();
-                Dialog::Bond { kind, topology: b.topology.into(), center, query, ids }
+                Dialog::Bond { kind, topology: b.topology, center, query, ids }
             }
             Request::SGroup { id, atoms } => {
                 let sel = s.selection_of(&atoms);
                 let group = id.and_then(|id| s.sgroups.get(id)).cloned().unwrap_or_else(|| {
-                    let mut g = SGroup::new("DAT", atoms.into_iter().collect());
+                    let mut g = SGroup::new(SGroupKind::Data, atoms.into_iter().collect());
                     g.context = Some(s.context_of(&sel).into());
                     g.absolute = Some(true);
                     g
@@ -536,7 +541,7 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
             let answer = window(ctx, "Bond Properties", 260.0, APPLY, true, |ui| {
                 ui.add_enabled_ui(query.is_none(), |ui| {
                     combo(ui, "Type", kind, &BONDS.map(|b| b.0));
-                    combo(ui, "Topology", topology, &["Either", "Ring", "Chain"]);
+                    number(ui, "Topology", topology, &TOPOLOGIES);
                     combo(ui, "Reacting Center", center, &CENTERS.map(|c| c.1));
                 });
                 fine = query_field(ui, query, || bond_smarts(BONDS[*kind].1, *topology).into());
@@ -544,7 +549,7 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
             });
             if answer == Answer::Apply && fine {
                 let like = Bond {
-                    topology: *topology as u8,
+                    topology: *topology,
                     reacting_center: CENTERS[*center].0,
                     custom_query: query.clone(),
                     ..Bond::new(0, 0, BONDS[*kind].1, BONDS[*kind].2)
@@ -980,17 +985,17 @@ fn range_is_valid(text: &str) -> bool {
             })
 }
 
-fn bond_smarts(kind: u8, topology: usize) -> &'static str {
+fn bond_smarts(kind: BondKind, topology: BondTopology) -> &'static str {
     match (kind, topology) {
-        (_, 1) => "@",
-        (_, 2) => "!@",
-        (bond_type::DOUBLE, _) => "=",
-        (bond_type::TRIPLE, _) => "#",
-        (bond_type::AROMATIC, _) => ":",
-        (bond_type::ANY, _) => "~",
-        (bond_type::SINGLE_OR_DOUBLE, _) => "-,=",
-        (bond_type::SINGLE_OR_AROMATIC, _) => "-,:",
-        (bond_type::DOUBLE_OR_AROMATIC, _) => "=,:",
+        (_, BondTopology::Ring) => "@",
+        (_, BondTopology::Chain) => "!@",
+        (BondKind::Double, _) => "=",
+        (BondKind::Triple, _) => "#",
+        (BondKind::Aromatic, _) => ":",
+        (BondKind::Any, _) => "~",
+        (BondKind::SingleOrDouble, _) => "-,=",
+        (BondKind::SingleOrAromatic, _) => "-,:",
+        (BondKind::DoubleOrAromatic, _) => "=,:",
         _ => "-",
     }
 }
@@ -1164,10 +1169,10 @@ impl AtomForm {
             valence.extend((0..).zip(names));
             number(ui, "Valence", &mut a.explicit_valence, &valence);
             let radicals = [
-                (0, ""),
-                (2, "Monoradical"),
-                (1, "Diradical (singlet)"),
-                (3, "Diradical (triplet)"),
+                (Radical::None, ""),
+                (Radical::Doublet, "Monoradical"),
+                (Radical::Singlet, "Diradical (singlet)"),
+                (Radical::Triplet, "Diradical (triplet)"),
             ];
             number(ui, "Radical", &mut a.radical, &radicals);
         });
@@ -1203,7 +1208,12 @@ impl AtomForm {
         });
         ui.collapsing("Reaction flags", |ui| {
             grid(ui, "reaction", |ui| {
-                number(ui, "Inversion", &mut a.inv_ret, &[(0, ""), (1, "Inverts"), (2, "Retains")]);
+                let inversions = [
+                    (Inversion::None, ""),
+                    (Inversion::Inverts, "Inverts"),
+                    (Inversion::Retains, "Retains"),
+                ];
+                number(ui, "Inversion", &mut a.inv_ret, &inversions);
                 row(ui, "Exact change", |ui| theme::check(ui, &mut a.exact_change, ""));
             });
         });
@@ -1215,24 +1225,24 @@ impl AtomForm {
 impl GroupForm {
     fn show(&mut self, app: &mut Ketcher, ctx: &Context) -> bool {
         let g = &mut self.group;
-        let ready = match g.kind.as_str() {
-            "DAT" => !g.field_name.is_empty() && !g.field_value.is_empty(),
-            "SRU" => !g.subscript.trim().is_empty() && !g.subscript.contains('"'),
-            "SUP" => !g.name.trim().is_empty(),
+        let ready = match g.kind {
+            SGroupKind::Data => !g.field_name.is_empty() && !g.field_value.is_empty(),
+            SGroupKind::Sru => !g.subscript.trim().is_empty() && !g.subscript.contains('"'),
+            SGroupKind::Superatom => !g.name.trim().is_empty(),
             _ => true,
         };
         let problem = &self.problem;
         let answer = window(ctx, "S-Group Properties", 300.0, APPLY, ready, |ui| {
             let mut kind = GROUP_KINDS.iter().position(|k| k.0 == g.kind).unwrap_or(0);
             let before = kind;
-            combo(ui, "Type", &mut kind, &GROUP_KINDS.map(|k| k.1));
+            combo(ui, "Type", &mut kind, &GROUP_KINDS.each_ref().map(|k| k.1));
             if kind != before {
-                let fresh = SGroup::new(GROUP_KINDS[kind].0, g.atoms.clone());
+                let fresh = SGroup::new(GROUP_KINDS[kind].0.clone(), g.atoms.clone());
                 *g = SGroup { context: g.context.take(), absolute: g.absolute, ..fresh };
-                match g.kind.as_str() {
-                    "MUL" => g.mul = Some(1),
-                    "SUP" => g.expanded = Some(true),
-                    "nucleotideComponent" => g.class = Some("SUGAR".into()),
+                match g.kind {
+                    SGroupKind::Multiple => g.mul = Some(1),
+                    SGroupKind::Superatom => g.expanded = Some(true),
+                    SGroupKind::NucleotideComponent => g.class = Some("SUGAR".into()),
                     _ => {}
                 }
             }
@@ -1266,8 +1276,8 @@ impl GroupForm {
             combo(ui, "Repeat Pattern", &mut i, &repeat.map(|r| r.1));
             *v = repeat[i].0.into();
         };
-        match g.kind.as_str() {
-            "DAT" => {
+        match g.kind {
+            SGroupKind::Data => {
                 let context = g.context.get_or_insert_with(|| "Fragment".into());
                 let mut i = CONTEXTS.iter().position(|c| c == context).unwrap_or(2);
                 combo(ui, "Context", &mut i, &CONTEXTS);
@@ -1291,19 +1301,19 @@ impl GroupForm {
                 });
                 (g.absolute, g.attached) = (Some(at == 0), Some(at == 2));
             }
-            "MUL" => {
+            SGroupKind::Multiple => {
                 let mut n = g.mul.unwrap_or(1);
                 row(ui, "Repeat count", |ui| {
                     ui.add(egui::DragValue::new(&mut n).range(1..=200));
                 });
                 g.mul = Some(n);
             }
-            "SRU" => {
+            SGroupKind::Sru => {
                 let fine = !g.subscript.trim().is_empty() && !g.subscript.contains('"');
                 field(ui, "Polymer label", &mut g.subscript, fine);
                 pattern(ui, &mut g.connectivity);
             }
-            "COP" => {
+            SGroupKind::Copolymer => {
                 let all = [
                     (None, "<Blank>"),
                     (Some("ran"), "Random"),
@@ -1316,11 +1326,11 @@ impl GroupForm {
                 g.subtype = kind.map(str::to_string);
                 pattern(ui, &mut g.connectivity);
             }
-            "SUP" => {
+            SGroupKind::Superatom => {
                 let fine = !g.name.trim().is_empty();
                 field(ui, "Name", &mut g.name, fine);
             }
-            "nucleotideComponent" => {
+            SGroupKind::NucleotideComponent => {
                 let all = ["SUGAR", "BASE", "PHOSPHATE"];
                 let mut i = all.iter().position(|a| g.class.as_deref() == Some(a)).unwrap_or(0);
                 combo(ui, "Component", &mut i, &["Sugar", "Base", "Phosphate"]);
@@ -1739,7 +1749,7 @@ impl Libraries {
         self.scenes.entry((tab, i)).or_insert_with(|| {
             let mut mol = mol;
             // Show the structure behind the abbreviation.
-            mol.sgroups.retain(|_, g| g.kind != "SUP");
+            mol.sgroups.retain(|_, g| g.kind != SGroupKind::Superatom);
             let scene = Scene::new(&mol, o);
             (mol, scene)
         })

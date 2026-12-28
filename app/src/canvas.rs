@@ -8,7 +8,7 @@ use egui::{Color32, FontFamily, FontId, Painter, Pos2, Shape, Stroke, pos2, vec2
 use ketcher_core::edit::Selection;
 use ketcher_core::font::Style;
 use ketcher_core::geom::{Rect, Vec2, v2};
-use ketcher_core::model::{Id, SGroup, Struct};
+use ketcher_core::model::{Id, SGroup, ShapeMode, Struct};
 use ketcher_core::scene::{Color, Form, Item, Options, Paint, Scene, Seg};
 
 pub const SELECTED: Color32 = Color32::from_rgb(0x57, 0xff, 0x8f);
@@ -395,9 +395,12 @@ impl Highlights<'_> {
                     };
                     let ends = match other {
                         Item::Arrow(i) => self.doc.arrows.get(i).map(|a| a.pos),
-                        Item::Shape(i) => {
-                            self.doc.shapes.get(i).filter(|s| s.mode == "line").map(|s| s.pos)
-                        }
+                        Item::Shape(i) => self
+                            .doc
+                            .shapes
+                            .get(i)
+                            .filter(|s| s.mode == ShapeMode::Line)
+                            .map(|s| s.pos),
                         _ => None,
                     };
                     let scale = self.options.scale;

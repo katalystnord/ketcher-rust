@@ -477,7 +477,7 @@ impl Builder<'_> {
             || self.o.hydrogen_labels == HydrogenLabels::On
             || a.alias.is_some()
             || a.isotope.is_some()
-            || a.radical != 0
+            || a.radical != Radical::None
             || a.charge != 0
             || a.explicit_valence >= 0
             || a.atom_list.is_some()
@@ -495,8 +495,8 @@ impl Builder<'_> {
             return false;
         };
         bx.kind == by.kind
-            && bx.stereo == stereo::NONE
-            && by.stereo == stereo::NONE
+            && bx.stereo == BondStereo::None
+            && by.stereo == BondStereo::None
             && hx.dir.cross(hy.dir).abs() < 0.2
     }
 
@@ -606,7 +606,7 @@ impl Builder<'_> {
             let n = (implicit_h + 1).to_string();
             boxes.push(beside(self, &n, &mut right, 1.0, 0.5, 0.2));
         }
-        if a.radical != 0 {
+        if a.radical != Radical::None {
             boxes.push(self.radical(item, a.radical, ps - v2(0.0, h / 2.0), color));
         }
         if let Some(isotope) = a.isotope {
@@ -665,13 +665,13 @@ impl Builder<'_> {
     }
 
     /// Dots or carets sitting on `base`.
-    fn radical(&mut self, item: Item, kind: u8, base: Vec2, color: Color) -> Rect {
+    fn radical(&mut self, item: Item, kind: Radical, base: Vec2, color: Color) -> Rect {
         let lw = self.o.line_width();
         let spread = 1.6 * lw;
-        let xs: &[f64] = if kind == 2 { &[0.0] } else { &[-1.0, 1.0] };
+        let xs: &[f64] = if kind == Radical::Doublet { &[0.0] } else { &[-1.0, 1.0] };
         let mut out: Option<Rect> = None;
         for x in xs {
-            let r = if kind == 3 {
+            let r = if kind == Radical::Triplet {
                 let s = 0.9 * lw;
                 let top = base + v2(x * spread, -2.0 * s - lw / 2.0);
                 let paint = Paint { width: 0.7 * lw, ..self.o.line(color) };
@@ -795,7 +795,7 @@ impl Builder<'_> {
                 [h] => {
                     let hb = &self.t.half_bonds[*h];
                     let triple =
-                        self.s.bonds.get(hb.bond).is_some_and(|b| b.kind == bond_type::TRIPLE);
+                        self.s.bonds.get(hb.bond).is_some_and(|b| b.kind == BondKind::Triple);
                     let turn = if triple { 180f64 } else { 120f64 };
                     Vec2::from_angle(hb.angle + turn.to_radians())
                 }
@@ -925,10 +925,10 @@ impl Builder<'_> {
             let near = &self.t.half_bonds[*n];
             near.bond != half.bond
                 && self.s.bonds.get(near.bond).is_some_and(|b| match (b.kind, b.stereo) {
-                    (bond_type::SINGLE, stereo::UP) => {
+                    (BondKind::Single, BondStereo::Up) => {
                         b.end == near.begin || (or_bold && self.is_bold(near.bond))
                     }
-                    (bond_type::DOUBLE, stereo::NONE) => or_bold && self.is_bold(near.bond),
+                    (BondKind::Double, BondStereo::None) => or_bold && self.is_bold(near.bond),
                     _ => false,
                 })
         })
@@ -957,7 +957,9 @@ impl Builder<'_> {
             matches!(self.o.stereo_colors, StereoColors::BondsOnly | StereoColors::LabelsAndBonds);
         let label = |a: Id| self.s.atoms.get(a).and_then(|a| a.stereo_label.as_deref());
         match (label(b.begin), label(b.end)) {
-            (Some(l), None) | (None, Some(l)) if colored && b.stereo != 0 => self.stereo_color(l),
+            (Some(l), None) | (None, Some(l)) if colored && b.stereo != BondStereo::None => {
+                self.stereo_color(l)
+            }
             _ => BLACK,
         }
     }
@@ -1011,7 +1013,7 @@ impl Builder<'_> {
         let mut segs: Vec<Seg> = Vec::new();
         let mut paint = line;
         match (b.kind, b.stereo) {
-            (bond_type::SINGLE, stereo::UP) => {
+            (BondKind::Single, BondStereo::Up) => {
                 let near = wedges[1].filter(|_| !self.visible.contains(&b.end));
                 paint = o.solid(color);
                 segs = if let ([Some(n1), Some(n2)], true) = (wedges, bold) {
@@ -1025,7 +1027,7 @@ impl Builder<'_> {
                     polygon(&[e.a, e.b + e.norm * wide, e.b - e.norm * wide])
                 };
             }
-            (bond_type::SINGLE, stereo::DOWN) => {
+            (BondKind::Single, BondStereo::Down) => {
                 paint = o.line(color);
                 let lw = o.line_width();
                 let length = length + 0.2;
@@ -1042,7 +1044,7 @@ impl Builder<'_> {
                     segs.extend(stroke(r + w, r - w));
                 }
             }
-            (bond_type::SINGLE, stereo::EITHER) => {
+            (BondKind::Single, BondStereo::Either) => {
                 paint = o.line(color);
                 let lw = o.line_width();
                 let n = pieces((length - lw) / (1.6 * lw)) + 2.0;
@@ -1054,12 +1056,12 @@ impl Builder<'_> {
                     segs.push(Seg::Line(r + e.norm * (side * wide * i / (n - 0.5))));
                 }
             }
-            (bond_type::DOUBLE, stereo::CIS_TRANS) => {
+            (BondKind::Double, BondStereo::CisTrans) => {
                 let [(a1, b1), (a2, b2)] = self.pair(&e, b, 0.0);
                 segs.extend(stroke(a1, b2));
                 segs.extend(stroke(a2, b1));
             }
-            (bond_type::DOUBLE, _) => {
+            (BondKind::Double, _) => {
                 if let ([Some(n1), Some(n2)], true) = (wedges, bold) {
                     let (a1, a2) = self.miter(e.a, e.hb, n1);
                     let (a3, a4) = self.miter(e.b, e.hb + 1, n2);
@@ -1073,13 +1075,13 @@ impl Builder<'_> {
                     }
                 }
             }
-            (bond_type::TRIPLE, _) => {
+            (BondKind::Triple, _) => {
                 for s in [0.0, 1.0, -1.0] {
                     let n = e.norm * (s * o.bond_space);
                     segs.extend(stroke(e.a + n, e.b + n));
                 }
             }
-            (bond_type::AROMATIC, _) => {
+            (BondKind::Aromatic, _) => {
                 let halves = [e.hb, e.hb + 1];
                 let in_ring = halves
                     .iter()
@@ -1095,8 +1097,8 @@ impl Builder<'_> {
                     self.path(item, BOND, stroke(dashed.0, dashed.1), o.dashed(4.0, 3.0));
                 }
             }
-            (bond_type::SINGLE_OR_AROMATIC | bond_type::DOUBLE_OR_AROMATIC, _) => {
-                let both = b.kind == bond_type::DOUBLE_OR_AROMATIC;
+            (BondKind::SingleOrAromatic | BondKind::DoubleOrAromatic, _) => {
+                let both = b.kind == BondKind::DoubleOrAromatic;
                 let first_dotted = both || shift > 0.0;
                 let second_dotted = both || shift <= 0.0;
                 let [first, second] = self.pair(&e, b, shift);
@@ -1108,7 +1110,7 @@ impl Builder<'_> {
                     }
                 }
             }
-            (bond_type::SINGLE_OR_DOUBLE, _) => {
+            (BondKind::SingleOrDouble, _) => {
                 let mut n = pieces(length / (o.bond_space + o.line_width()).round()) as usize;
                 n += usize::from(n.is_multiple_of(2));
                 let side = e.norm * (o.bond_space / 2.0);
@@ -1122,15 +1124,15 @@ impl Builder<'_> {
                     }
                 }
             }
-            (bond_type::ANY, _) => {
+            (BondKind::Any, _) => {
                 paint = o.dashed(4.0, 3.0);
                 segs.extend(stroke(e.a, e.b));
             }
-            (bond_type::HYDROGEN, _) => {
+            (BondKind::Hydrogen, _) => {
                 paint = o.dashed(1.0, 1.0);
                 segs.extend(stroke(e.a, e.b));
             }
-            (bond_type::DATIVE, _) => {
+            (BondKind::Dative, _) => {
                 let lw = o.bond_thickness;
                 let back = e.b - along * (5.0 * lw).min(length);
                 segs.extend(stroke(e.a, back));
@@ -1190,8 +1192,8 @@ impl Builder<'_> {
         let item = Item::Bond(id);
         let text = match (&b.custom_query, b.topology) {
             (Some(q), _) => shorten(q),
-            (None, 1) => "rng".into(),
-            (None, 2) => "chn".into(),
+            (None, BondTopology::Ring) => "rng".into(),
+            (None, BondTopology::Chain) => "chn".into(),
             _ => String::new(),
         };
         let space = self.o.bond_space;
@@ -1205,7 +1207,7 @@ impl Builder<'_> {
             } else if shift == 0.0 {
                 fixed += space / 2.0;
             }
-            if b.kind == bond_type::TRIPLE {
+            if b.kind == BondKind::Triple {
                 fixed += space;
             }
             let at = c + v2(n.x * (2.0 * space + fixed), n.y * (space + fixed));
@@ -1292,7 +1294,7 @@ impl Builder<'_> {
         let item = Item::SGroup(id);
         let scale = self.o.scale;
         let border = 0.15 * scale;
-        let pad = if g.kind == "COP" { v2(1.2, 1.2) } else { v2(0.2, 0.4) } * scale;
+        let pad = if g.kind == SGroupKind::Copolymer { v2(1.2, 1.2) } else { v2(0.2, 0.4) } * scale;
         let boxes = g.atoms.iter().filter_map(|a| self.atom_box(*a));
         let Some(r) = boxes.reduce(Rect::union) else {
             return;
@@ -1302,21 +1304,21 @@ impl Builder<'_> {
             return;
         }
         self.scene.brackets.insert(id, r);
-        if g.kind == "DAT" {
+        if g.kind == SGroupKind::Data {
             self.data_group(id, g, r);
             return;
         }
         self.bracket_pair(item, r);
         let connectivity = if g.connectivity.is_empty() { "eu" } else { &g.connectivity };
         let mut italic = Style::default();
-        let (lower, upper) = match g.kind.as_str() {
-            "MUL" => (g.mul.unwrap_or(1).to_string(), ""),
-            "SRU" => {
+        let (lower, upper) = match g.kind {
+            SGroupKind::Multiple => (g.mul.unwrap_or(1).to_string(), ""),
+            SGroupKind::Sru => {
                 let n = if g.subscript.is_empty() { "n" } else { &g.subscript };
                 (n.to_string(), if connectivity == "ht" { "" } else { connectivity })
             }
-            "COP" => (g.subtype.clone().unwrap_or_default(), connectivity),
-            "SUP" => {
+            SGroupKind::Copolymer => (g.subtype.clone().unwrap_or_default(), connectivity),
+            SGroupKind::Superatom => {
                 italic.italic = true;
                 (g.name.clone(), "")
             }
@@ -1421,13 +1423,13 @@ impl Builder<'_> {
         for (id, shape) in self.s.shapes.iter() {
             let [a, b] = shape.pos.map(|p| p * scale);
             let rect = Rect::new(a, b);
-            let form = match shape.mode.as_str() {
-                "ellipse" => {
+            let form = match shape.mode {
+                ShapeMode::Ellipse => {
                     let radius = v2(rect.width(), rect.height()) * 0.5;
                     Form::Ellipse { center: rect.center(), radius, paint }
                 }
-                "rectangle" => Form::Rect { rect, corner: 0.0, paint },
-                _ => Form::Path(stroke(a, b).to_vec(), paint),
+                ShapeMode::Rectangle => Form::Rect { rect, corner: 0.0, paint },
+                ShapeMode::Line => Form::Path(stroke(a, b).to_vec(), paint),
             };
             self.add(Item::Shape(id), DATA, form);
         }
@@ -1531,9 +1533,9 @@ fn mapping_text(a: &Atom) -> String {
         parts.push(a.aam.to_string());
     }
     match a.inv_ret {
-        1 => parts.push("Inv".into()),
-        2 => parts.push("Ret".into()),
-        _ => {}
+        Inversion::Inverts => parts.push("Inv".into()),
+        Inversion::Retains => parts.push("Ret".into()),
+        Inversion::None | Inversion::Other(_) => {}
     }
     if a.exact_change {
         parts.push("ext".into());
@@ -1645,16 +1647,27 @@ fn arrow(a: &Arrow, scale: f64) -> Vec<(Vec<Seg>, bool)> {
     };
     let shaft = |y: f64, from: f64, to: f64| (open(&[(from, y), (to, y)]), false);
     let u = 0.2 * scale;
-    let mode = a.mode.as_str();
-    if mode.starts_with("elliptical-arc") {
-        return arc_arrow(mode, len, a.height.unwrap_or(0.0) * scale, hl, hw, notch, &place);
+    if a.mode.is_arc() {
+        return arc_arrow(&a.mode, len, a.height.unwrap_or(0.0) * scale, hl, hw, notch, &place);
     }
-    match mode {
-        "filled-triangle" => vec![
+    // Two half arrows, with a head of these three points from the tip back.
+    let halves = |inset: f64, hw: f64, notch: f64, filled: bool| {
+        let mut parts = vec![shaft(-off, 0.0, len), shaft(off, inset, len - inset)];
+        for points in [
+            [(len, -off), (len - hl, -hw - off), (len - hl + notch, -off)],
+            [(inset, off), (inset + hl, hw + off), (inset + hl - notch, off)],
+        ] {
+            let segs = if filled { closed(&points) } else { open(&points[..2]) };
+            parts.push((segs, filled));
+        }
+        parts
+    };
+    match a.mode {
+        ArrowMode::FilledTriangle => vec![
             shaft(0.0, 0.0, len),
             (closed(&[(len, 0.0), (len - hl, hw), (len - hl, -hw)]), true),
         ],
-        "filled-bow" | "failed" => {
+        ArrowMode::FilledBow | ArrowMode::Failed => {
             let mut parts = vec![
                 shaft(0.0, 0.0, len),
                 (
@@ -1662,14 +1675,14 @@ fn arrow(a: &Arrow, scale: f64) -> Vec<(Vec<Seg>, bool)> {
                     true,
                 ),
             ];
-            if mode == "failed" {
+            if a.mode == ArrowMode::Failed {
                 let (c, f) = (len / 2.0, 0.2 * scale);
                 parts.push((open(&[(c + f, f), (c - f, -f)]), false));
                 parts.push((open(&[(c + f, -f), (c - f, f)]), false));
             }
             parts
         }
-        "dashed-open-angle" => {
+        ArrowMode::DashedOpenAngle => {
             let step = (0.0875 * scale).max(len / MOST_PIECES);
             let mut parts: Vec<_> = (0..(len / step).ceil() as usize)
                 .step_by(2)
@@ -1679,40 +1692,31 @@ fn arrow(a: &Arrow, scale: f64) -> Vec<(Vec<Seg>, bool)> {
             parts.push((open(&[(len - hl, hw), (len, 0.0), (len - hl, -hw)]), false));
             parts
         }
-        "retrosynthetic" => [-1.0, 1.0]
+        ArrowMode::Retrosynthetic => [-1.0, 1.0]
             .map(|s| {
                 let points =
                     [(0.0, s * off), (len, s * off), (len - hl, s * (hw + off)), (len + hl, 0.0)];
                 (open(&points), false)
             })
             .to_vec(),
-        "both-ends-filled-triangle" => vec![
+        ArrowMode::BothEndsFilledTriangle => vec![
             shaft(0.0, 0.0, len),
             (closed(&[(len, 0.0), (len - hl, hw), (len - hl, -hw)]), true),
             (closed(&[(0.0, 0.0), (hl, hw), (hl, -hw)]), true),
         ],
-        "equilibrium-filled-triangle" => vec![
+        ArrowMode::EquilibriumFilledTriangle => vec![
             shaft(-off, 0.0, len),
             (closed(&[(len, -off), (len - hl, hw - off), (len - hl, -hw - off)]), true),
             shaft(off, 0.0, len),
             (closed(&[(0.0, off), (hl, hw + off), (hl, -hw + off)]), true),
         ],
-        m if m.contains("equilibrium") => {
-            // Two half arrows; in the unbalanced kinds the lower one is shorter.
-            let u = if m.starts_with("unbalanced") { u } else { 0.0 };
-            let hw = if m.contains("large") { 1.5 * hw } else { hw };
-            let mut parts = vec![shaft(-off, 0.0, len), shaft(off, u, len - u)];
-            let filled = m.contains("filled");
-            let notch = if m.ends_with("triangle") { 0.0 } else { notch };
-            for points in [
-                [(len, -off), (len - hl, -hw - off), (len - hl + notch, -off)],
-                [(u, off), (u + hl, hw + off), (u + hl - notch, off)],
-            ] {
-                let segs = if filled { closed(&points) } else { open(&points[..2]) };
-                parts.push((segs, filled));
-            }
-            parts
-        }
+        ArrowMode::EquilibriumFilledHalfBow => halves(0.0, hw, notch, true),
+        ArrowMode::EquilibriumOpenAngle => halves(0.0, hw, notch, false),
+        // In the unbalanced kinds the lower one is shorter.
+        ArrowMode::UnbalancedFilledHalfBow => halves(u, hw, notch, true),
+        ArrowMode::UnbalancedOpenHalfAngle => halves(u, hw, notch, false),
+        ArrowMode::UnbalancedLargeFilledHalfBow => halves(u, 1.5 * hw, notch, true),
+        ArrowMode::UnbalancedFilledHalfTriangle => halves(u, hw, 0.0, true),
         _ => vec![
             shaft(0.0, 0.0, len),
             (open(&[(len - hl, notch), (len, 0.0), (len - hl, -notch)]), false),
@@ -1721,7 +1725,7 @@ fn arrow(a: &Arrow, scale: f64) -> Vec<(Vec<Seg>, bool)> {
 }
 
 fn arc_arrow(
-    mode: &str,
+    mode: &ArrowMode,
     len: f64,
     height: f64,
     hl: f64,
@@ -1742,15 +1746,15 @@ fn arc_arrow(
     let tip = place(len, 0.0);
     let (left, right) = (place(len - hw, -hl), place(len + hw, -hl));
     match mode {
-        m if m.ends_with("filled-bow") => {
+        ArrowMode::ArcFilledBow => {
             vec![(arc, false), (polygon(&[tip, left, place(len, -hl + notch), right]), true)]
         }
-        m if m.ends_with("filled-triangle") => {
+        ArrowMode::ArcFilledTriangle => {
             vec![(arc, false), (polygon(&[tip, left, right]), true)]
         }
-        m => {
+        _ => {
             arc.push(Seg::Line(right));
-            if !m.ends_with("half-angle") {
+            if *mode != ArrowMode::ArcOpenHalfAngle {
                 arc.extend(stroke(tip, left));
             }
             vec![(arc, false)]

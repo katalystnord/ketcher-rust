@@ -4,7 +4,7 @@ use ketcher_core::create::{About, Draft};
 use ketcher_core::edit::Selection;
 use ketcher_core::geom::v2;
 use ketcher_core::ket;
-use ketcher_core::model::{Atom, Bond, Id, Struct};
+use ketcher_core::model::{Atom, Bond, BondStereo, Id, Struct};
 use ketcher_core::monomers::{Class, Kinds, Library, LinkEnd};
 use ketcher_core::scene::Item;
 
@@ -16,7 +16,7 @@ fn alanine() -> (Struct, Vec<Id>) {
     let ids: Vec<Id> =
         atoms.iter().map(|(l, x, y)| s.atoms.add(Atom::new(l, v2(*x, *y)))).collect();
     for (a, b, kind) in [(0, 1, 1), (1, 2, 1), (2, 3, 1), (2, 4, 2), (1, 5, 1)] {
-        s.bonds.add(Bond::new(ids[a], ids[b], kind, 0));
+        s.bonds.add(Bond::new(ids[a], ids[b], kind.into(), BondStereo::None));
     }
     (s, ids)
 }

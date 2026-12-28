@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::geom::{Vec2, v2};
 use crate::ket;
-use crate::model::{Id, Struct};
+use crate::model::{Bond, BondKind, BondStereo, Id, Struct};
 use crate::monomers::LinkEnd;
 use crate::scene::Item;
 
@@ -179,7 +179,7 @@ impl Struct {
                 })
                 .collect();
             if let (Some(Some(a)), Some(Some(b))) = (ends.first(), ends.get(1)) {
-                whole.bonds.add(crate::model::Bond::new(**a, **b, 1, 0));
+                whole.bonds.add(Bond::new(**a, **b, BondKind::Single, BondStereo::None));
                 joined.push(link);
             }
         }

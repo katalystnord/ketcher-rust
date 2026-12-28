@@ -12,6 +12,10 @@ use crate::elements::{by_number, element};
 use crate::geom::{Rect, Vec2, v2};
 use crate::monomers::{Link, LinkEnd, Monomer, REACH};
 
+pub use crate::kinds::{
+    ArrowMode, BondKind, BondStereo, BondTopology, Inversion, Radical, SGroupKind, ShapeMode,
+};
+
 pub type Id = u32;
 
 /// Items by id, in id order. Ids are never reused while a pool lives.
@@ -114,8 +118,7 @@ pub struct Atom {
     pub alias: Option<String>,
     pub charge: i32,
     pub isotope: Option<i32>,
-    /// 0 none, 1 singlet, 2 doublet, 3 triplet.
-    pub radical: u8,
+    pub radical: Radical,
     /// -1 when not set.
     pub explicit_valence: i32,
     pub implicit_h_count: Option<i32>,
@@ -126,8 +129,7 @@ pub struct Atom {
     pub h_count: i32,
     pub query: QueryProps,
     pub atom_list: Option<AtomList>,
-    /// 0 none, 1 inverts, 2 retains.
-    pub inv_ret: u8,
+    pub inv_ret: Inversion,
     pub exact_change: bool,
     /// Reaction atom mapping number, 0 when not set.
     pub aam: i32,
@@ -152,7 +154,7 @@ impl Default for Atom {
             alias: None,
             charge: 0,
             isotope: None,
-            radical: 0,
+            radical: Radical::None,
             explicit_valence: -1,
             implicit_h_count: None,
             ring_bond_count: 0,
@@ -161,7 +163,7 @@ impl Default for Atom {
             h_count: 0,
             query: QueryProps::default(),
             atom_list: None,
-            inv_ret: 0,
+            inv_ret: Inversion::None,
             exact_change: false,
             aam: 0,
             rglabel: None,
@@ -171,14 +173,6 @@ impl Default for Atom {
             cip: None,
             rgroup: None,
         }
-    }
-}
-
-pub fn radical_electrons(radical: u8) -> i32 {
-    match radical {
-        2 => 1,
-        1 | 3 => 2,
-        _ => 0,
     }
 }
 
@@ -215,7 +209,7 @@ impl Atom {
     pub fn is_plain_carbon(&self) -> bool {
         self.label == "C"
             && self.isotope.is_none()
-            && self.radical == 0
+            && self.radical == Radical::None
             && self.charge == 0
             && self.explicit_valence < 0
             && self.ring_bond_count == 0
@@ -230,49 +224,26 @@ impl Atom {
     }
 }
 
-/// Bond types as numbered in KET and molfiles.
-pub mod bond_type {
-    pub const SINGLE: u8 = 1;
-    pub const DOUBLE: u8 = 2;
-    pub const TRIPLE: u8 = 3;
-    pub const AROMATIC: u8 = 4;
-    pub const SINGLE_OR_DOUBLE: u8 = 5;
-    pub const SINGLE_OR_AROMATIC: u8 = 6;
-    pub const DOUBLE_OR_AROMATIC: u8 = 7;
-    pub const ANY: u8 = 8;
-    pub const DATIVE: u8 = 9;
-    pub const HYDROGEN: u8 = 10;
-}
-
-pub mod stereo {
-    pub const NONE: u8 = 0;
-    pub const UP: u8 = 1;
-    pub const CIS_TRANS: u8 = 3;
-    pub const EITHER: u8 = 4;
-    pub const DOWN: u8 = 6;
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bond {
     pub begin: Id,
     pub end: Id,
-    pub kind: u8,
-    pub stereo: u8,
-    /// 0 either, 1 ring, 2 chain.
-    pub topology: u8,
+    pub kind: BondKind,
+    pub stereo: BondStereo,
+    pub topology: BondTopology,
     pub reacting_center: i32,
     pub cip: Option<String>,
     pub custom_query: Option<String>,
 }
 
 impl Bond {
-    pub fn new(begin: Id, end: Id, kind: u8, stereo: u8) -> Bond {
+    pub fn new(begin: Id, end: Id, kind: BondKind, stereo: BondStereo) -> Bond {
         Bond {
             begin,
             end,
             kind,
             stereo,
-            topology: 0,
+            topology: BondTopology::Either,
             reacting_center: 0,
             cip: None,
             custom_query: None,
@@ -286,8 +257,15 @@ impl Bond {
     }
     pub fn is_query(&self) -> bool {
         self.custom_query.is_some()
-            || matches!(self.kind, 4..=8)
-            || (self.kind == bond_type::SINGLE && self.stereo == stereo::EITHER)
+            || matches!(
+                self.kind,
+                BondKind::Aromatic
+                    | BondKind::SingleOrDouble
+                    | BondKind::SingleOrAromatic
+                    | BondKind::DoubleOrAromatic
+                    | BondKind::Any
+            )
+            || (self.kind == BondKind::Single && self.stereo == BondStereo::Either)
     }
 }
 
@@ -301,8 +279,7 @@ pub struct AttachmentPoint {
 /// S-group. Fields not used by a type stay at their default.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SGroup {
-    /// `DAT`, `MUL`, `SRU`, `SUP`, `COP`, `GEN`, `queryComponent`, ...
-    pub kind: String,
+    pub kind: SGroupKind,
     pub atoms: Vec<Id>,
     pub mul: Option<u32>,
     pub subscript: String,
@@ -323,22 +300,22 @@ pub struct SGroup {
 }
 
 impl SGroup {
-    pub fn new(kind: &str, atoms: Vec<Id>) -> SGroup {
+    pub fn new(kind: SGroupKind, atoms: Vec<Id>) -> SGroup {
         SGroup {
-            kind: kind.into(),
             atoms,
             connectivity: "ht".into(),
-            subscript: if kind == "SRU" { "n".into() } else { String::new() },
+            subscript: if kind == SGroupKind::Sru { "n".into() } else { String::new() },
+            kind,
             ..SGroup::default()
         }
     }
     /// Collapsed superatoms draw as their name only.
     pub fn is_contracted(&self) -> bool {
-        self.kind == "SUP" && self.expanded != Some(true)
+        self.kind == SGroupKind::Superatom && self.expanded != Some(true)
     }
     /// Such a group shows numbered attachment points instead of brackets.
     pub fn is_unnamed_superatom(&self) -> bool {
-        self.kind == "SUP" && self.name.is_empty() && self.class.is_none()
+        self.kind == SGroupKind::Superatom && self.name.is_empty() && self.class.is_none()
     }
 }
 
@@ -353,8 +330,7 @@ pub struct RGroup {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arrow {
-    /// KET mode name, e.g. `open-angle`.
-    pub mode: String,
+    pub mode: ArrowMode,
     pub pos: [Vec2; 2],
     pub height: Option<f64>,
 }
@@ -368,8 +344,7 @@ pub struct MultitailArrow {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shape {
-    /// `ellipse`, `rectangle` or `line`.
-    pub mode: String,
+    pub mode: ShapeMode,
     pub pos: [Vec2; 2],
 }
 
@@ -576,7 +551,7 @@ impl Struct {
         points.extend(self.arrows.values().flat_map(|a| a.pos));
         points.extend(self.pluses.values());
         points.extend(self.shapes.values().flat_map(|s| {
-            if s.mode == "ellipse" {
+            if s.mode == ShapeMode::Ellipse {
                 let r = s.pos[0].dist(s.pos[1]);
                 [s.pos[0] - v2(r, r), s.pos[0] + v2(r, r)]
             } else {

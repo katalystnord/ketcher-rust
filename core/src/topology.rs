@@ -8,7 +8,7 @@ use std::f64::consts::PI;
 
 use crate::elements::element;
 use crate::geom::{Vec2, segments_cross, v2};
-use crate::model::{Atom, Id, Struct, bond_type, radical_electrons};
+use crate::model::{Atom, BondKind, Id, Struct};
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum ValenceMode {
@@ -180,10 +180,10 @@ impl Topology {
                 if !self.is_inner(&part) || self.crosses_itself(s, &part) {
                     continue;
                 }
-                let kind = |h: &usize| s.bonds.get(self.half_bonds[*h].bond).map_or(0, |b| b.kind);
+                let kind = |h: &usize| s.bonds.get(self.half_bonds[*h].bond).map(|b| b.kind);
                 let ring = Ring {
-                    double_bonds: part.iter().filter(|h| kind(h) == bond_type::DOUBLE).count(),
-                    aromatic: part.iter().all(|h| kind(h) == bond_type::AROMATIC),
+                    double_bonds: part.iter().filter(|h| kind(h) == Some(BondKind::Double)).count(),
+                    aromatic: part.iter().all(|h| kind(h) == Some(BondKind::Aromatic)),
                     convex: (0..part.len())
                         .all(|i| self.turn(part[i], part[(i + 1) % part.len()]) <= 0.0),
                     half_bonds: part,
@@ -243,15 +243,22 @@ impl Topology {
         let list = self.neighbors(atom);
         let mut sum = 0;
         for h in list {
-            match s.bonds.get(self.half_bonds[*h].bond).map_or(0, |b| b.kind) {
-                bond_type::SINGLE => sum += 1,
-                bond_type::DOUBLE => sum += 2,
-                bond_type::TRIPLE => sum += 3,
-                bond_type::DATIVE | bond_type::HYDROGEN => {}
-                bond_type::AROMATIC => {
+            let Some(b) = s.bonds.get(self.half_bonds[*h].bond) else {
+                return (-1, false);
+            };
+            match b.kind {
+                BondKind::Single => sum += 1,
+                BondKind::Double => sum += 2,
+                BondKind::Triple => sum += 3,
+                BondKind::Dative | BondKind::Hydrogen => {}
+                BondKind::Aromatic => {
                     return (if list.len() == 1 { -1 } else { list.len() as i32 }, true);
                 }
-                _ => return (-1, false),
+                BondKind::SingleOrDouble
+                | BondKind::SingleOrAromatic
+                | BondKind::DoubleOrAromatic
+                | BondKind::Any
+                | BondKind::Other(_) => return (-1, false),
             }
         }
         (sum, false)
@@ -263,8 +270,8 @@ impl Topology {
         if aromatic {
             if atom.charge == 0 && atom.label == "C" {
                 match conn {
-                    3 => return h(-radical_electrons(atom.radical)),
-                    2 => return h(1 - radical_electrons(atom.radical)),
+                    3 => return h(-atom.radical.electrons()),
+                    2 => return h(1 - atom.radical.electrons()),
                     _ => {}
                 }
             } else if atom.implicit_h_count.unwrap_or(0) == 0 {
@@ -298,7 +305,7 @@ fn charge(atom: &Atom) -> i32 {
 }
 
 fn valence_without_hydrogens(atom: &Atom, conn: i32) -> i32 {
-    let rad = radical_electrons(atom.radical);
+    let rad = atom.radical.electrons();
     let q = charge(atom);
     let charge_is_free = match atom.label.as_str() {
         "B" | "Al" | "Ga" | "In" => q == -1 && rad + conn <= 4,
@@ -315,7 +322,7 @@ fn valence_without_hydrogens(atom: &Atom, conn: i32) -> i32 {
 fn default_hydrogens(atom: &Atom, conn: i32, mode: ValenceMode) -> Option<i32> {
     let label = atom.label.as_str();
     let q = charge(atom);
-    let rad = radical_electrons(atom.radical);
+    let rad = atom.radical.electrons();
     let abs = q.abs();
     let Some(el) = element(label) else {
         return matches!(label, "D" | "T").then_some(1 - rad - conn - abs);

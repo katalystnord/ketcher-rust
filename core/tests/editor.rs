@@ -30,7 +30,7 @@ fn drag(e: &mut Editor, from: Pointer, to: Pointer) {
 fn atom(label: &str) -> Tool {
     Tool::Atom(Box::new(Atom::new(label, Vec2::default())))
 }
-const SINGLE: Tool = Tool::Bond { kind: bond_type::SINGLE, stereo: stereo::NONE };
+const SINGLE: Tool = Tool::Bond { kind: BondKind::Single, stereo: BondStereo::None };
 
 fn template(file: &str, name: &str) -> Rc<Template> {
     library::read(file).into_iter().find(|t| t.name == name).expect("in the file")
@@ -181,14 +181,14 @@ fn rotation_handle_turns_in_steps() {
 #[test]
 fn arrows_shapes_and_their_handles() {
     let mut e = Editor::default();
-    e.choose(Tool::Arrow("open-angle".into()));
+    e.choose(Tool::Arrow(ArrowMode::OpenAngle));
     drag(&mut e, at(0.0, 0.0), at(3.0, 0.05));
     let end = e.doc.arrows.values().next().unwrap().pos[1];
     assert_eq!(end.y, 0.0, "snaps to the axis");
     drag(&mut e, at(end.x, end.y), at(3.0, 3.0));
     assert_eq!(e.doc.arrows.len(), 1);
     assert_eq!(e.doc.arrows.values().next().unwrap().pos[1], v2(3.0, 3.0));
-    e.choose(Tool::Shape("ellipse".into()));
+    e.choose(Tool::Shape(ShapeMode::Ellipse));
     drag(&mut e, at(5.0, 0.0), Pointer { shift: true, ..at(8.0, 2.0) });
     assert_eq!(e.doc.shapes.values().next().unwrap().pos, [v2(5.0, 0.0), v2(7.0, 2.0)]);
     e.choose(Tool::MultitailArrow);
@@ -297,8 +297,8 @@ fn data_groups_follow_their_context() {
     let atom =
         |s: &mut Struct, x: f64| s.atoms.add(ketcher_core::model::Atom::new("C", v2(x, 0.0)));
     let ids: Vec<_> = [0.0, 1.0, 2.0, 5.0].map(|x| atom(&mut s, x)).to_vec();
-    s.bonds.add(Bond::new(ids[0], ids[1], 1, 0));
-    s.bonds.add(Bond::new(ids[1], ids[2], 1, 0));
+    s.bonds.add(Bond::new(ids[0], ids[1], BondKind::Single, BondStereo::None));
+    s.bonds.add(Bond::new(ids[1], ids[2], BondKind::Single, BondStereo::None));
     let sel = s.selection_of(&ids[..2].iter().copied().collect());
     assert_eq!(s.context_of(&sel), "Bond");
     assert_eq!(s.context_of(&s.select_all()), "Multifragment");
@@ -306,7 +306,8 @@ fn data_groups_follow_their_context() {
         [("Atom", vec![1, 1]), ("Bond", vec![2]), ("Fragment", vec![3]), ("Group", vec![2])]
     {
         let mut s = s.clone();
-        let like = SGroup { context: Some(context.into()), ..SGroup::new("DAT", Vec::new()) };
+        let like =
+            SGroup { context: Some(context.into()), ..SGroup::new(SGroupKind::Data, Vec::new()) };
         let made = s.add_sgroups(&sel, &like);
         let found: Vec<_> = made.iter().map(|g| s.sgroups.get(*g).unwrap().atoms.len()).collect();
         assert_eq!(found, sizes, "{context}");

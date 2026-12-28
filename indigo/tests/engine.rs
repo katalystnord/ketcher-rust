@@ -56,11 +56,11 @@ fn transforms() {
     let k = e.convert("c1ccccc1", Input::Auto, Format::Ket, &[]).unwrap();
     let kinds =
         |k: &str, kind| ket::read(k).unwrap().bonds.values().filter(|b| b.kind == kind).count();
-    assert_eq!(kinds(&k, bond_type::AROMATIC), 6);
+    assert_eq!(kinds(&k, BondKind::Aromatic), 6);
     let d = e.transform(&k, &Action::Dearomatize, &[]).unwrap();
-    assert_eq!(kinds(&d, bond_type::DOUBLE), 3);
+    assert_eq!(kinds(&d, BondKind::Double), 3);
     let a = e.transform(&d, &Action::Aromatize, &[]).unwrap();
-    assert_eq!(kinds(&a, bond_type::AROMATIC), 6);
+    assert_eq!(kinds(&a, BondKind::Aromatic), 6);
     let h = e.transform(&k, &Action::ToggleHydrogens, &[]).unwrap();
     assert_eq!(ket::read(&h).unwrap().atoms.len(), 12);
     for action in [Action::Layout, Action::Clean(vec![]), Action::Clean(vec![0, 1, 2])] {
@@ -85,7 +85,7 @@ fn properties_checks_and_errors() {
     for i in 0..5 {
         let (sin, cos) = (f64::from(i) * 1.2566).sin_cos();
         let end = edit::End::New(Atom::new("C", ketcher_core::geom::v2(cos, sin)));
-        s.add_bond(edit::End::Atom(c), end, &Bond::new(0, 0, bond_type::SINGLE, 0));
+        s.add_bond(edit::End::Atom(c), end, &Bond::new(0, 0, BondKind::Single, BondStereo::None));
     }
     let report = e.check(&ket::write(&s), "valence", &[]).unwrap();
     assert!(report.contains("valence"), "{report}");

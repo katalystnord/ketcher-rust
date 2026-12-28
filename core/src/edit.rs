@@ -93,7 +93,7 @@ impl Struct {
     }
 
     /// Where a new bond from an atom goes, and the atom already there, if any.
-    pub fn new_bond_end(&self, atom: Id, kind: u8) -> (Option<Id>, Vec2) {
+    pub fn new_bond_end(&self, atom: Id, kind: BondKind) -> (Option<Id>, Vec2) {
         let pos = self.pos(atom);
         let near = self.neighbors(atom);
         let previous = near.first().and_then(|n| self.bond_between(atom, *n));
@@ -146,7 +146,7 @@ impl Struct {
     fn join_groups(&mut self, atoms: &[Id], of: Id) {
         for g in self.sgroups.values_mut().filter(|g| g.atoms.contains(&of)) {
             let fixed = matches!(g.context.as_deref(), Some("Atom" | "Bond" | "Group"));
-            if g.kind == "DAT" && fixed || g.is_contracted() {
+            if g.kind == SGroupKind::Data && fixed || g.is_contracted() {
                 continue;
             }
             for a in atoms {
@@ -219,7 +219,7 @@ impl Struct {
     /// Label the stereo centers that wedge bonds make, and unlabel the rest,
     /// in the components of the given atoms.
     pub fn update_stereo(&mut self, touched: &[Id]) {
-        let any = self.bonds.values().any(|b| b.stereo != 0)
+        let any = self.bonds.values().any(|b| b.stereo != BondStereo::None)
             || self.atoms.values().any(|a| a.stereo_label.is_some());
         if !any {
             return;
@@ -233,7 +233,9 @@ impl Struct {
         let t = Topology::new(self, ValenceMode::Default);
         let degree = |a: Id| t.neighbors(a).len();
         let mut parity: BTreeMap<Id, i32> = BTreeMap::new();
-        for b in self.bonds.values().filter(|b| b.stereo != 0 && atoms.contains(&b.begin)) {
+        for b in
+            self.bonds.values().filter(|b| b.stereo != BondStereo::None && atoms.contains(&b.begin))
+        {
             let even_h = t.info(b.begin).implicit_h % 2 == 0;
             let dead_end = match degree(b.end) {
                 1 => true,
@@ -247,9 +249,9 @@ impl Struct {
                 continue;
             }
             parity.entry(b.begin).or_insert(match b.stereo {
-                stereo::UP => 1,
-                stereo::DOWN => 2,
-                stereo::EITHER => 3,
+                BondStereo::Up => 1,
+                BondStereo::Down => 2,
+                BondStereo::Either => 3,
                 _ => 0,
             });
         }
@@ -277,19 +279,22 @@ impl Struct {
             return;
         };
         let same = b.kind == like.kind && b.stereo == like.stereo;
-        let directed = (like.kind == bond_type::SINGLE && like.stereo != stereo::NONE)
-            || like.kind == bond_type::DATIVE;
+        let directed = (like.kind == BondKind::Single && like.stereo != BondStereo::None)
+            || like.kind == BondKind::Dative;
         let mut kind = like.kind;
         let mut moved_label = None;
         if same && directed {
             (b.begin, b.end) = (b.end, b.begin);
             moved_label = Some((b.end, b.begin));
-        } else if like.kind == bond_type::SINGLE && like.stereo == 0 && b.stereo == 0 {
+        } else if like.kind == BondKind::Single
+            && like.stereo == BondStereo::None
+            && b.stereo == BondStereo::None
+        {
             // The plain bond tool steps through single, double and triple.
             kind = match b.kind {
-                bond_type::SINGLE => bond_type::DOUBLE,
-                bond_type::DOUBLE => bond_type::TRIPLE,
-                _ => bond_type::SINGLE,
+                BondKind::Single => BondKind::Double,
+                BondKind::Double => BondKind::Triple,
+                _ => BondKind::Single,
             };
         }
         (b.kind, b.stereo) = (kind, like.stereo);
@@ -323,7 +328,7 @@ impl Struct {
             End::New(a) => self.atoms.add(a),
         };
         let mut out = vec![first];
-        let single = Bond::new(0, 0, bond_type::SINGLE, 0);
+        let single = Bond::new(0, 0, BondKind::Single, BondStereo::None);
         for i in 0..n {
             let step = v2(dx * (i + 1) as f64, if i % 2 == 1 { 0.0 } else { dy });
             let atom = Atom::new("C", at + step.rotate(angle));
@@ -356,11 +361,11 @@ impl Struct {
             return Vec::new();
         };
         let from = self.pos(atom);
-        let free = |s: &Struct| (s.new_bond_end(atom, bond_type::SINGLE).1 - from).angle();
+        let free = |s: &Struct| (s.new_bond_end(atom, BondKind::Single).1 - from).angle();
         let angle = angle.unwrap_or_else(|| free(self));
         let on = if extra_bond {
             let new = Atom::new("C", from + Vec2::from_angle(angle));
-            let single = Bond::new(0, 0, bond_type::SINGLE, 0);
+            let single = Bond::new(0, 0, BondKind::Single, BondStereo::None);
             self.add_bond(End::Atom(atom), End::New(new), &single).1
         } else {
             atom
@@ -387,7 +392,7 @@ impl Struct {
         let scale = z.dist(a) / tz.dist(ta).max(1e-9);
         let place = |p: Vec2| (p - ta).rotate(turn) * scale + a;
         let kinds = self.fusing_kinds(t, bond, &b);
-        let kept = b.kind.max(tb.kind);
+        let kept = if tb.kind.number() > b.kind.number() { tb.kind } else { b.kind };
         let new = self.graft(t, &map, &place, b.begin);
         if let Some(shared) = self.bonds.get_mut(bond) {
             shared.kind = kinds.as_ref().map_or(kept, |k| k.0);
@@ -400,8 +405,7 @@ impl Struct {
                 };
                 let id = find(x.begin).zip(find(x.end)).and_then(|(a, b)| self.bond_between(a, b));
                 if let Some(x) = id.filter(|i| *i != bond).and_then(|i| self.bonds.get_mut(i)) {
-                    x.kind =
-                        if doubles.contains(&i) { bond_type::DOUBLE } else { bond_type::SINGLE };
+                    x.kind = if doubles.contains(&i) { BondKind::Double } else { BondKind::Single };
                 }
             }
         }
@@ -410,8 +414,8 @@ impl Struct {
 
     /// Bond orders that keep a fused benzene or cyclopentadiene conjugated: that
     /// of the shared bond, and which template bonds become double.
-    fn fusing_kinds(&self, t: &Template, id: Id, b: &Bond) -> Option<(u8, Vec<usize>)> {
-        use bond_type::{DOUBLE as D, SINGLE as S};
+    fn fusing_kinds(&self, t: &Template, id: Id, b: &Bond) -> Option<(BondKind, Vec<usize>)> {
+        use BondKind::{Double as D, Single as S};
         let beside = |atom: Id| {
             let others: Vec<Id> = self.bonds_of(atom).into_iter().filter(|x| *x != id).collect();
             match others[..] {
@@ -843,10 +847,10 @@ impl Struct {
         let atoms = self.atoms_of(sel);
         for b in self.bonds.values_mut() {
             let inside = atoms.contains(&b.begin) && atoms.contains(&b.end);
-            if inside && b.kind == bond_type::SINGLE {
+            if inside && b.kind == BondKind::Single {
                 b.stereo = match b.stereo {
-                    stereo::UP => stereo::DOWN,
-                    stereo::DOWN => stereo::UP,
+                    BondStereo::Up => BondStereo::Down,
+                    BondStereo::Down => BondStereo::Up,
                     other => other,
                 };
             }
@@ -967,10 +971,10 @@ impl Struct {
     /// whole molecules.
     pub fn add_sgroups(&mut self, sel: &Selection, like: &SGroup) -> Vec<Id> {
         let atoms = self.atoms_of(sel);
-        let context = like.context.as_deref().filter(|_| like.kind == "DAT");
+        let context = like.context.as_deref().filter(|_| like.kind == SGroupKind::Data);
         let parts = || self.components().into_iter().filter(|p| !p.is_disjoint(&atoms));
         let sets: Vec<BTreeSet<Id>> = match context {
-            _ if like.kind == "queryComponent" => vec![parts().flatten().collect()],
+            _ if like.kind == SGroupKind::QueryComponent => vec![parts().flatten().collect()],
             Some("Atom") => atoms.iter().map(|a| BTreeSet::from([*a])).collect(),
             Some("Bond") => {
                 let chosen = |id: Id, b: &Bond| {
@@ -1006,16 +1010,16 @@ impl Struct {
     }
 
     /// Whether a new S-group of these atoms would partly overlap another.
-    pub fn sgroup_overlaps(&self, atoms: &BTreeSet<Id>, kind: &str) -> bool {
-        kind != "DAT"
-            && self.sgroups.values().filter(|g| g.kind != "DAT").any(|g| {
+    pub fn sgroup_overlaps(&self, atoms: &BTreeSet<Id>, kind: &SGroupKind) -> bool {
+        *kind != SGroupKind::Data
+            && self.sgroups.values().filter(|g| g.kind != SGroupKind::Data).any(|g| {
                 let other: BTreeSet<Id> = g.atoms.iter().copied().collect();
                 !other.is_disjoint(atoms) && !other.is_superset(atoms) && !other.is_subset(atoms)
             })
     }
 
     pub fn set_expanded(&mut self, group: Id, expanded: bool) {
-        if let Some(g) = self.sgroups.get_mut(group).filter(|g| g.kind == "SUP") {
+        if let Some(g) = self.sgroups.get_mut(group).filter(|g| g.kind == SGroupKind::Superatom) {
             g.expanded = Some(expanded);
         }
     }
@@ -1040,11 +1044,11 @@ fn known(e: &End) -> Option<Id> {
 }
 
 /// Whether two bonds at an atom make it linear.
-fn straight(previous: u8, kind: u8) -> bool {
-    use bond_type::{DOUBLE, SINGLE, TRIPLE};
+fn straight(previous: BondKind, kind: BondKind) -> bool {
+    use BondKind::{Double, Single, Triple};
     matches!(
         (previous, kind),
-        (DOUBLE, DOUBLE) | (TRIPLE, TRIPLE) | (SINGLE, TRIPLE) | (TRIPLE, SINGLE)
+        (Double, Double) | (Triple, Triple) | (Single, Triple) | (Triple, Single)
     )
 }
 

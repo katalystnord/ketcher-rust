@@ -35,8 +35,8 @@ pub enum Tool {
     Erase,
     Atom(Box<Atom>),
     Bond {
-        kind: u8,
-        stereo: u8,
+        kind: BondKind,
+        stereo: BondStereo,
     },
     Chain,
     Charge(i32),
@@ -51,11 +51,11 @@ pub enum Tool {
     RGroupFragment,
     AttachmentPoint,
     Plus,
-    Arrow(String),
+    Arrow(ArrowMode),
     MultitailArrow,
     Map,
     Unmap,
-    Shape(String),
+    Shape(ShapeMode),
     Text,
     Image,
     Paste(Rc<Struct>),
@@ -207,10 +207,6 @@ fn arrow_end(from: Vec2, to: Vec2, free: bool) -> Vec2 {
     if near && !free { from + Vec2::from_angle(axis) * v.len() } else { to }
 }
 
-fn is_curved(mode: &str) -> bool {
-    mode.starts_with("elliptical-arc")
-}
-
 impl Editor {
     pub fn new(doc: Struct, options: Options) -> Editor {
         let topology = Topology::new(&doc, options.valence_mode);
@@ -321,7 +317,7 @@ impl Editor {
 
     /// The named abbreviation an atom is inside of, if any.
     pub fn abbreviation_of(&self, atom: Id) -> Option<Id> {
-        let named = |g: &SGroup| g.kind == "SUP" && !g.is_unnamed_superatom();
+        let named = |g: &SGroup| g.kind == SGroupKind::Superatom && !g.is_unnamed_superatom();
         let mut groups = self.doc.sgroups.iter();
         groups.find(|(_, g)| named(g) && g.atoms.contains(&atom)).map(|(id, _)| id)
     }
@@ -594,8 +590,8 @@ impl Editor {
             Item::Shape(i) => s.shapes.get(i).map_or(Vec::new(), |x| {
                 let corner =
                     |a: usize, b: usize| (Handle::ShapeCorner(i, a, b), v2(x.pos[a].x, x.pos[b].y));
-                match x.mode.as_str() {
-                    "line" => vec![corner(0, 0), corner(1, 1)],
+                match x.mode {
+                    ShapeMode::Line => vec![corner(0, 0), corner(1, 1)],
                     _ => vec![corner(0, 0), corner(1, 1), corner(0, 1), corner(1, 0)],
                 }
             }),
@@ -907,7 +903,9 @@ impl Editor {
     fn show_merge(&mut self, moved: &Selection) {
         // Abbreviations, salts and solvents never merge with what they land on.
         let atoms = self.doc.atoms_of(moved);
-        let group = |g: &SGroup| g.kind == "SUP" && g.atoms.iter().any(|a| atoms.contains(a));
+        let group = |g: &SGroup| {
+            g.kind == SGroupKind::Superatom && g.atoms.iter().any(|a| atoms.contains(a))
+        };
         if !self.doc.sgroups.values().any(group) {
             self.merge = self.doc.find_merge(&atoms);
         }
@@ -971,7 +969,7 @@ impl Editor {
                 if let Some(a) = from {
                     let end = bond_end(self.doc.pos(a), p);
                     self.info = degrees((end - self.doc.pos(a)).angle());
-                    let single = Bond::new(0, 0, bond_type::SINGLE, 0);
+                    let single = Bond::new(0, 0, BondKind::Single, BondStereo::None);
                     self.doc.add_bond(End::Atom(a), End::New(Atom { pos: end, ..*like }), &single);
                 }
             }
@@ -1011,14 +1009,14 @@ impl Editor {
                 let end = arrow_end(g.start, p.at, p.ctrl);
                 let v = end - g.start;
                 let end = if v.len() < 0.5 { g.start + Vec2::from_angle(v.angle()) } else { end };
-                self.doc.arrows.add(new_arrow(&mode, g.start, end));
+                self.doc.arrows.add(new_arrow(mode, g.start, end));
             }
             Tool::MultitailArrow => {
                 let r = Rect::new(g.start, p.at);
                 self.doc.multitail_arrows.add(new_multitail(r.min, r.max));
             }
             Tool::Shape(mode) => {
-                let end = if p.shift { even(g.start, p.at, &mode) } else { p.at };
+                let end = if p.shift { even(g.start, p.at, mode) } else { p.at };
                 self.doc.shapes.add(Shape { mode, pos: [g.start, end] });
             }
             Tool::Map => {
@@ -1184,7 +1182,7 @@ impl Editor {
                     }
                     (_, Some(Item::Bond(b))) => self.doc.change_bond(b, &like),
                     _ => {
-                        let turn = if kind == bond_type::SINGLE { -PI / 6.0 } else { 0.0 };
+                        let turn = if kind == BondKind::Single { -PI / 6.0 } else { 0.0 };
                         let half = Vec2::from_angle(turn) * 0.5;
                         let end = |p| End::New(Atom::new("C", p));
                         self.doc.add_bond(end(p.at - half), end(p.at + half), &like);
@@ -1193,7 +1191,7 @@ impl Editor {
             }
             Tool::Chain => {
                 if let Some(Item::Bond(b)) = item {
-                    self.doc.change_bond(b, &Bond::new(0, 0, bond_type::SINGLE, 0));
+                    self.doc.change_bond(b, &Bond::new(0, 0, BondKind::Single, BondStereo::None));
                 }
             }
             Tool::Template(t) => match (atom, item) {
@@ -1257,7 +1255,7 @@ impl Editor {
             }
             Tool::Plus => drop(self.doc.pluses.add(p.at)),
             Tool::Arrow(mode) => {
-                self.doc.arrows.add(new_arrow(&mode, p.at, p.at + v2(1.0, 0.0)));
+                self.doc.arrows.add(new_arrow(mode, p.at, p.at + v2(1.0, 0.0)));
             }
             Tool::MultitailArrow => {
                 self.doc.multitail_arrows.add(new_multitail(p.at, p.at + v2(1.5, 1.0)));
@@ -1437,8 +1435,8 @@ fn map_atoms(s: &mut Struct, a: Id, b: Id) {
     }
 }
 
-fn new_arrow(mode: &str, from: Vec2, to: Vec2) -> Arrow {
-    Arrow { mode: mode.into(), pos: [from, to], height: is_curved(mode).then_some(1.0) }
+fn new_arrow(mode: ArrowMode, from: Vec2, to: Vec2) -> Arrow {
+    Arrow { height: mode.is_arc().then_some(1.0), mode, pos: [from, to] }
 }
 
 /// Smallest sizes a multi-tailed arrow can have.
@@ -1481,15 +1479,15 @@ impl MultitailArrow {
 
 /// Top of a curved arrow's arc.
 fn curve_top(a: &Arrow) -> Option<Vec2> {
-    let h = a.height.filter(|_| is_curved(&a.mode))?;
+    let h = a.height.filter(|_| a.mode.is_arc())?;
     let along = (a.pos[1] - a.pos[0]).normalized();
     Some(a.pos[0].lerp(a.pos[1], 0.5) + v2(along.y, -along.x) * h)
 }
 
 /// The end of a circle or square, or of a line at a whole step of 15 degrees.
-fn even(from: Vec2, to: Vec2, mode: &str) -> Vec2 {
+fn even(from: Vec2, to: Vec2, mode: ShapeMode) -> Vec2 {
     let v = to - from;
-    if mode == "line" {
+    if mode == ShapeMode::Line {
         return from + Vec2::from_angle(snap_angle(v.angle(), SNAP)) * v.len();
     }
     let side = v.x.abs().min(v.y.abs());
@@ -1498,13 +1496,13 @@ fn even(from: Vec2, to: Vec2, mode: &str) -> Vec2 {
 
 fn dist_to_shape(p: Vec2, s: &Shape) -> f64 {
     let r = Rect::new(s.pos[0], s.pos[1]);
-    match s.mode.as_str() {
-        "line" => dist_to_segment(p, s.pos[0], s.pos[1]),
-        "rectangle" => {
+    match s.mode {
+        ShapeMode::Line => dist_to_segment(p, s.pos[0], s.pos[1]),
+        ShapeMode::Rectangle => {
             let c = r.corners();
             (0..4).map(|i| dist_to_segment(p, c[i], c[(i + 1) % 4])).fold(f64::INFINITY, f64::min)
         }
-        _ => {
+        ShapeMode::Ellipse => {
             let (a, b) = (r.width() / 2.0, r.height() / 2.0);
             let v = p - r.center();
             let k = (v.x / a.max(1e-6)).hypot(v.y / b.max(1e-6));
@@ -1533,7 +1531,7 @@ fn resize(s: &mut Struct, handle: Handle, p: &Pointer) {
         Handle::ShapeCorner(id, x, y) => {
             if let Some(shape) = s.shapes.get_mut(id) {
                 let fixed = v2(shape.pos[1 - x].x, shape.pos[1 - y].y);
-                let to = if p.shift { even(fixed, p.at, &shape.mode) } else { p.at };
+                let to = if p.shift { even(fixed, p.at, shape.mode) } else { p.at };
                 (shape.pos[x].x, shape.pos[y].y) = (to.x, to.y);
             }
         }
