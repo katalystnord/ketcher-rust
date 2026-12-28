@@ -724,6 +724,17 @@ impl Library {
     }
 
     /// Whether another monomer of this polymer has this code or alias.
+    /// Every modification type the library knows, in order, to offer when a
+    /// monomer of your own is made.
+    pub fn modification_types(&self) -> Vec<String> {
+        let all = self.all.values().filter_map(|v| v["modificationTypes"].as_array());
+        let mut out: Vec<String> =
+            all.flatten().filter_map(|t| t.as_str()).map(String::from).collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
     pub fn has(&self, key: &str, wanted: &str, of: Class) -> bool {
         let polymer = |c: Class| match c {
             Class::Peptide => 0,

@@ -466,7 +466,7 @@ pub fn field(ui: &mut Ui, label: &str, text: &mut String, valid: bool) {
 }
 
 /// Show fields with a wrong value in red.
-fn outlined(ui: &mut Ui, valid: bool, content: impl FnOnce(&mut Ui)) {
+pub fn outlined(ui: &mut Ui, valid: bool, content: impl FnOnce(&mut Ui)) {
     ui.scope(|ui| {
         if !valid {
             let w = &mut ui.visuals_mut().widgets;

@@ -110,3 +110,40 @@ fn clicks_go_through_the_ways_to_attach() {
     assert_eq!([state(ids[1]), state(ids[1]), state(ids[4])], [Some(false), None, None]);
     assert_eq!(d.part.atoms.len(), 6);
 }
+
+/// What was changed from the natural monomer is kept with it.
+#[test]
+fn a_monomer_says_how_it_was_modified() {
+    let (s, _) = alanine();
+    let library = Library::get().clone();
+    let mut d = Draft::new(&s, &Selection::new()).unwrap();
+    let ids: Vec<Id> = d.part.atoms.ids().collect();
+    d.toggle(ids[0]);
+    d.toggle(ids[3]);
+    assert_eq!(d.problems(&about("Mine"), &library), Vec::<&str>::new());
+
+    // The library's own types are offered, Ketcher's eight.
+    let known = library.modification_types();
+    assert!(known.contains(&"N-methylation".to_string()), "{known:?}");
+    assert!(known.contains(&"Natural amino acid".to_string()), "{known:?}");
+
+    let with = |kinds: &[&str]| {
+        let mut a = about("Mine");
+        a.modifications = kinds.iter().map(|k| k.to_string()).collect();
+        a
+    };
+    let two = with(&["N-methylation", "Inversion"]);
+    assert_eq!(d.problems(&two, &library), Vec::<&str>::new());
+    let (_, template) = d.template(&two).unwrap();
+    assert_eq!(template["modificationTypes"], serde_json::json!(["N-methylation", "Inversion"]));
+
+    // An empty one, or the same one twice, is a mistake worth saying.
+    let blank = d.problems(&with(&["N-methylation", " "]), &library);
+    assert!(blank.iter().any(|p| p.contains("must be filled in")), "{blank:?}");
+    let twice = d.problems(&with(&["Inversion", "Inversion"]), &library);
+    assert!(twice.iter().any(|p| p.contains("cannot be given twice")), "{twice:?}");
+
+    // With none, the monomer says nothing about it.
+    let (_, plain) = d.template(&about("Mine")).unwrap();
+    assert!(plain.get("modificationTypes").is_none());
+}

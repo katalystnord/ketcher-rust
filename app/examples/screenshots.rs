@@ -160,6 +160,7 @@ fn main() {
                 h.state_mut().run(&ctx, "create-monomer");
                 if let Some(ketcher::dialogs::Dialog::Create(form)) = &mut h.state_mut().dialog {
                     form.about.class = Some(ketcher_core::monomers::Class::Peptide);
+                    form.about.modifications = vec!["N-methylation".into(), "Inversion".into()];
                     for label in ["N", "O", "S"] {
                         let s = form.draft.part.clone();
                         let near =

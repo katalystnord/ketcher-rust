@@ -48,7 +48,13 @@ pub struct About {
     pub analog: String,
     pub helm: String,
     pub biln: String,
+    /// What was changed from the natural monomer, as Ketcher's library says
+    /// it: "N-methylation", "Inversion" and so on. At most five.
+    pub modifications: Vec<String>,
 }
+
+/// The most modification types one monomer may carry, as in Ketcher.
+pub const MOST_MODIFICATIONS: usize = 5;
 
 impl About {
     pub fn needs_analog(&self) -> bool {
@@ -305,6 +311,13 @@ impl Draft {
                 out.push("The BILN alias must be unique amongst peptide and CHEM monomers.");
             }
         }
+        let kinds: Vec<&str> = about.modifications.iter().map(|m| m.trim()).collect();
+        if kinds.iter().any(|m| m.is_empty()) {
+            out.push("Each modification type must be filled in, or taken away.");
+        }
+        if (1..kinds.len()).any(|i| kinds[i..].contains(&kinds[i - 1])) {
+            out.push("The same modification type cannot be given twice.");
+        }
         if self.points.is_empty() {
             out.push("The monomer must have at least one attachment point.");
         }
@@ -404,6 +417,11 @@ impl Draft {
             if !text.is_empty() {
                 out[key] = text.into();
             }
+        }
+        let kinds: Vec<&str> = about.modifications.iter().map(|m| m.trim()).collect();
+        let kinds: Vec<&str> = kinds.into_iter().filter(|m| !m.is_empty()).collect();
+        if !kinds.is_empty() {
+            out["modificationTypes"] = kinds.into();
         }
         Some((format!("monomerTemplate-{id}"), out))
     }

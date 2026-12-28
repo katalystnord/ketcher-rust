@@ -1,14 +1,14 @@
 //! The Create Monomer dialog.
 
 use egui::{Color32, Context, Stroke, vec2};
-use ketcher_core::create::{About, Draft, POINTS};
+use ketcher_core::create::{About, Draft, MOST_MODIFICATIONS, POINTS};
 use ketcher_core::geom::{Rect, v2};
-use ketcher_core::monomers::Class;
+use ketcher_core::monomers::{Class, Library};
 use ketcher_core::scene::{Options, Scene};
 
 use crate::app::Ketcher;
 use crate::canvas::{self, View};
-use crate::dialogs::{Answer, combo, field, grid, window};
+use crate::dialogs::{Answer, combo, field, grid, outlined, window};
 use crate::theme;
 
 const TYPES: [(&str, Option<Class>); 7] = [
@@ -42,6 +42,7 @@ impl CreateForm {
                 ui.vertical(|ui| {
                     ui.set_width(280.0);
                     self.fields(ui);
+                    self.modifications(ui, &app.library);
                     ui.add_space(4.0);
                     self.points(ui);
                 });
@@ -144,6 +145,45 @@ impl CreateForm {
                 _ => self.about.biln.clear(),
             }
         });
+    }
+
+    /// What was changed from the natural monomer: free text, with the ones
+    /// the library already uses offered.
+    fn modifications(&mut self, ui: &mut egui::Ui, library: &Library) {
+        ui.add_space(4.0);
+        ui.label(theme::bold("Modification types"));
+        let known = library.modification_types();
+        let mut drop = None;
+        for (i, kind) in self.about.modifications.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                let right = !kind.trim().is_empty() || !self.is_tried;
+                outlined(ui, right, |ui| {
+                    ui.add(theme::line(kind).desired_width(188.0));
+                });
+                egui::ComboBox::from_id_salt(("modification", i))
+                    .width(20.0)
+                    .selected_text("")
+                    .show_ui(ui, |ui| {
+                        for one in &known {
+                            if ui.selectable_label(one == kind, one).clicked() {
+                                *kind = one.clone();
+                            }
+                        }
+                    });
+                if theme::icon_button(ui, "delete", "Remove this modification type", false)
+                    .clicked()
+                {
+                    drop = Some(i);
+                }
+            });
+        }
+        if let Some(i) = drop {
+            self.about.modifications.remove(i);
+        }
+        let room = self.about.modifications.len() < MOST_MODIFICATIONS;
+        if theme::button(ui, "Add modification type", false, room).clicked() && room {
+            self.about.modifications.push(String::new());
+        }
     }
 
     fn points(&mut self, ui: &mut egui::Ui) {
