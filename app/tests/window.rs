@@ -1480,3 +1480,33 @@ fn a_repeating_unit_takes_two_clicks() {
     // ChemDraw's format gets it by way of a molfile.
     assert!(ketcher::files::for_engine(&h.state().editor.doc).contains("M  SBT  1   1   1"));
 }
+
+#[test]
+fn a_polymer_weighs_what_its_chain_does() {
+    use ketcher::dialogs::Dialog;
+    let mut h = window();
+    h.state_mut().read(b"COCCOC", ketcher::worker::Purpose::Open);
+    wait(&mut h);
+    press_button(&mut h, "Repeating Unit ( ), click two bonds");
+    let ids = atoms(&h);
+    for pair in [[1, 2], [4, 5]] {
+        let [a, b] = pair.map(|i: usize| screen_of_atom(h.state(), ids[i]));
+        click(&mut h, a.lerp(b, 0.5));
+    }
+    run(&mut h, "analyse");
+    let Some(Dialog::Chains { chains, .. }) = &h.state().dialog else {
+        panic!("no window for polymers");
+    };
+    let ours = chains[0].0.weight(&[3.0]);
+    h.state_mut().dialog = None;
+    // Three units drawn out, by Indigo.
+    h.state_mut().read(b"COCCOCCOCCOC", ketcher::worker::Purpose::Open);
+    wait(&mut h);
+    run(&mut h, "analyse");
+    wait(&mut h);
+    let Some(Dialog::Values { values: Some(v), .. }) = &h.state().dialog else {
+        panic!("no values");
+    };
+    let theirs: f64 = v.weight.parse().unwrap();
+    assert!((ours - theirs).abs() < 0.01, "{ours} is not {theirs}");
+}

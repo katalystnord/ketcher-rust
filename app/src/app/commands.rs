@@ -7,7 +7,9 @@ use ketcher_core::elements::element;
 use ketcher_core::geom::Vec2;
 use ketcher_core::ket;
 use ketcher_core::model::{Atom, BondKind, BondStereo, Brackets, ShapeMode, Struct};
+use ketcher_core::polymer;
 use ketcher_core::scene::Item;
+use ketcher_core::topology::Topology;
 use ketcher_indigo::Action;
 
 use super::Ketcher;
@@ -462,8 +464,16 @@ impl Ketcher {
             "expand-monomers" => self.expand_monomers(),
             "check" => self.dialog = Some(Dialog::check()),
             "analyse" => {
+                let part = self.chosen_part();
+                let t = Topology::new(&part, self.editor.options.valence_mode);
+                let chains = polymer::chains(&part, &t);
+                if !chains.is_empty() {
+                    // Indigo does not weigh repeating units.
+                    self.dialog = Some(Dialog::chains(chains));
+                    return;
+                }
                 self.dialog = Some(Dialog::values());
-                let (ket, set) = (ket::write(&self.chosen_part()), self.settings.engine());
+                let (ket, set) = (ket::write(&part), self.settings.engine());
                 self.worker.run(Purpose::Values, move |e| {
                     e.calculate(&ket, &set).map(|v| Output::Values(Box::new(v)))
                 });

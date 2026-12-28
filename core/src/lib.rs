@@ -17,6 +17,7 @@ pub mod model;
 pub mod modify;
 pub mod mol;
 pub mod monomers;
+pub mod polymer;
 pub mod properties;
 pub mod rebuild;
 pub mod repeat;

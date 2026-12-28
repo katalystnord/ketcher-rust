@@ -4,9 +4,10 @@ use std::collections::BTreeSet;
 
 use egui::{Context, vec2};
 use ketcher_core::model::Id;
+use ketcher_core::polymer::{Chain, Part};
 use ketcher_indigo::{Action, Properties};
 
-use super::parts::{APPLY, Answer, combo, grid, window};
+use super::parts::{APPLY, Answer, combo, grid, row, window};
 use crate::app::Ketcher;
 use crate::theme;
 use crate::worker::{Output, Purpose};
@@ -173,6 +174,65 @@ pub(super) fn values(
         line("Molecular Weight", &v.weight, Some(0), 1);
         line("Exact Mass", &v.monoisotopic_mass, Some(1), 1);
         line("Elemental Analysis", &v.composition, Some(2), 4);
+        Answer::Stay
+    });
+    answer == Answer::Stay
+}
+
+/// Polymers: end groups, units, and what a chain weighs with n of them.
+pub(super) fn chains(
+    ctx: &Context,
+    chains: &mut [(Chain, Vec<f64>)],
+    decimals: &mut usize,
+) -> bool {
+    let answer = window(ctx, "Calculated Values", 330.0, &["Close"], true, |ui| {
+        let shown = |part: &Part| format!("{}   {:.*}", part.formula(), *decimals, part.weight);
+        let scroll = egui::ScrollArea::vertical().max_height(420.0);
+        scroll.show(ui, |ui| {
+            for (i, (chain, n)) in chains.iter_mut().enumerate() {
+                if i > 0 {
+                    ui.separator();
+                }
+                grid(ui, &format!("chain {i}"), |ui| {
+                    let ends = match (chain.ends.weight > 0.0, chain.is_open) {
+                        (true, false) => shown(&chain.ends),
+                        (true, true) => format!("{} + *", shown(&chain.ends)),
+                        (false, _) => "not drawn".to_string(),
+                    };
+                    row(ui, "End groups", |ui| drop(ui.label(ends)));
+                    for (unit, n) in chain.units.iter().zip(n.iter_mut()) {
+                        let name = format!("Repeating unit ({})", unit.label);
+                        row(ui, &name, |ui| drop(ui.label(shown(&unit.part))));
+                        row(ui, &format!("Number of units ({})", unit.label), |ui| {
+                            let edit = egui::DragValue::new(n).range(0.1..=1e7).max_decimals(1);
+                            ui.add(edit.speed(1.0));
+                        });
+                    }
+                    let mut weight = chain.weight(n);
+                    row(ui, "Chain weight (g/mol)", |ui| {
+                        if chain.is_unknown {
+                            ui.label("unknown: some atoms have no weight");
+                        } else if chain.units.len() > 1 {
+                            ui.label(format!("{weight:.*}", *decimals));
+                        } else {
+                            // Typing a weight gives the n for it.
+                            let edit = egui::DragValue::new(&mut weight).range(1.0..=1e10);
+                            let edit = edit.fixed_decimals(*decimals).speed(10.0);
+                            if ui.add(edit).changed()
+                                && let (Some(new), Some(n)) = (chain.n_for(weight), n.first_mut())
+                            {
+                                *n = new;
+                            }
+                        }
+                    });
+                });
+            }
+        });
+        grid(ui, "places", |ui| {
+            row(ui, "Decimal places", |ui| {
+                ui.add(egui::DragValue::new(decimals).range(0..=7));
+            });
+        });
         Answer::Stay
     });
     answer == Answer::Stay

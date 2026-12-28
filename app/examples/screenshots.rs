@@ -48,6 +48,7 @@ fn main() {
         "create",
         "create-preset",
         "repeat",
+        "chains",
         "haptic",
     ];
     // Only some of them, if asked.
@@ -177,7 +178,7 @@ fn main() {
                     }
                 }
             }
-            "repeat" => {
+            "repeat" | "chains" => {
                 use ketcher_core::geom::v2;
                 use ketcher_core::model::{Brackets, Struct};
                 // Polystyrene, a polyether, PMMA standing up, and a branched one.
@@ -221,6 +222,10 @@ fn main() {
                 }
                 let ket = ketcher_core::ket::write(&doc);
                 h.state_mut().read(ket.as_bytes(), ketcher::worker::Purpose::Open);
+                if view == "chains" {
+                    settle(&mut h);
+                    h.state_mut().run(&ctx, "analyse");
+                }
             }
             "create-preset" => {
                 h.state_mut().run(&ctx, "clear");

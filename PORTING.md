@@ -57,3 +57,7 @@ Compared with Ketcher 3.23.0-rc.1.
   through that V3000 and ChemDraw files get it. In KET files it is
   written the way Indigo does from 1.52 on (`brackets`); Ketcher 3.23 passes over it
   and shows the group like any other SRU polymer. S-groups made the usual way look as they do in Ketcher.
+- **What a polymer weighs.** Indigo refuses to weigh repeating units, so for a
+  polymer Calculated Values shows the end groups, each unit, and the weight of the
+  chain for a number of units. Typing a weight gives the number. Ends drawn as `*`
+  weigh nothing.
