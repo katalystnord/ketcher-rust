@@ -5,6 +5,7 @@ use egui::Context;
 use super::Dialog;
 use super::parts::{Answer, combo, field, grid, window};
 use crate::app::Ketcher;
+use crate::error::Result;
 use crate::worker::Purpose;
 use crate::{files, theme};
 
@@ -12,7 +13,7 @@ pub struct SaveForm {
     pub format: usize,
     pub name: String,
     /// The text to save, once it is known.
-    pub text: Option<Result<String, String>>,
+    pub text: Option<Result<String>>,
     /// The job that makes the text, when Indigo does.
     pub job: Option<u64>,
 }
@@ -47,7 +48,7 @@ pub(super) fn save(app: &mut Ketcher, ctx: &Context, form: &mut SaveForm) -> boo
         });
         match &form.text {
             None => drop(ui.spinner()),
-            Some(Err(e)) => drop(ui.colored_label(theme::ERROR, e)),
+            Some(Err(e)) => drop(ui.colored_label(theme::ERROR, e.to_string())),
             Some(Ok(t)) if !binary => {
                 egui::ScrollArea::both().max_height(300.0).show(ui, |ui| {
                     let mut t = t.as_str();

@@ -14,6 +14,7 @@ use std::rc::Rc;
 use super::parts::{Answer, field, grid, window};
 use crate::app::{Ketcher, chevron};
 use crate::canvas::{self, View};
+use crate::error::Result;
 use crate::theme;
 
 /// The template libraries, read when first shown.
@@ -59,8 +60,8 @@ impl Libraries {
         mol: &Struct,
         atom: Option<Id>,
         bond: Option<Id>,
-    ) -> Result<(), String> {
-        let mut text = mol::write(mol).map_err(|e| e.to_string())?;
+    ) -> Result<()> {
+        let mut text = mol::write(mol)?;
         // The first line of a molfile is its name.
         let rest = text.find('\n').map(|i| text.split_off(i)).unwrap_or_default();
         text = name.trim().to_string() + &rest;
@@ -313,7 +314,7 @@ pub(super) fn save_template(
                 false
             }
             Err(e) => {
-                *trouble = Some(e);
+                *trouble = Some(e.to_string());
                 true
             }
         }

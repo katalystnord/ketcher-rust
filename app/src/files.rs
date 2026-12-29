@@ -11,6 +11,8 @@ use ketcher_indigo::{Format, Input};
 
 use resvg::{tiny_skia, usvg};
 
+use crate::error::Error;
+
 /// What reading a file came to.
 #[derive(Debug)]
 pub enum Read {
@@ -21,7 +23,7 @@ pub enum Read {
         input: Input,
         layout: bool,
     },
-    Failed(String),
+    Failed(Error),
 }
 
 /// Read a file or pasted text.
@@ -37,12 +39,12 @@ pub fn read(bytes: &[u8]) -> Read {
     };
     let trimmed = text.trim();
     if trimmed.is_empty() {
-        return Read::Failed("There is nothing in it.".into());
+        return Read::Failed(Error::EmptyFile);
     }
     if trimmed.starts_with('{') {
         return match ket::read(trimmed) {
             Ok(s) => Read::Done(Box::new(s)),
-            Err(e) => Read::Failed(e.to_string()),
+            Err(e) => Read::Failed(e.into()),
         };
     }
     let engine = |layout| Read::Engine { text: text.clone(), input: Input::Auto, layout };

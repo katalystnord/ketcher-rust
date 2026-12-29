@@ -4,6 +4,7 @@ use egui::{Context, Ui, vec2};
 
 use super::parts::{APPLY, Answer, combo, grid, row, window};
 use crate::app::Ketcher;
+use crate::error::{Error, Result};
 use crate::settings::{self, JOURNAL_STYLES, Settings};
 use crate::theme;
 use crate::view3d;
@@ -112,10 +113,10 @@ fn settings_form(ui: &mut Ui, s: &mut Settings, tab: &mut usize, trouble: &mut O
             *s = Settings::default();
         }
         if theme::button(ui, "Save Settings...", false, true).clicked() {
-            *trouble = save_settings(s).err();
+            *trouble = save_settings(s).err().map(|e| e.to_string());
         }
         if theme::button(ui, "Load Settings...", false, true).clicked() {
-            *trouble = load_settings(s).err();
+            *trouble = load_settings(s).err().map(|e| e.to_string());
         }
     });
     if let Some(why) = trouble {
@@ -124,20 +125,20 @@ fn settings_form(ui: &mut Ui, s: &mut Settings, tab: &mut usize, trouble: &mut O
 }
 
 /// Write the settings where the user says. Nothing happens if they say nowhere.
-fn save_settings(s: &Settings) -> Result<(), String> {
+fn save_settings(s: &Settings) -> Result<()> {
     let picked = rfd::FileDialog::new()
         .set_file_name("ketcher-settings.json")
         .add_filter("Settings", &["json"])
         .save_file();
     let Some(path) = picked else { return Ok(()) };
-    std::fs::write(&path, s.to_file()).map_err(|e| format!("{}: {e}", path.display()))
+    std::fs::write(&path, s.to_file()).map_err(|e| Error::File(path, e))
 }
 
 /// Read settings from a file of Ketcher's, or one of ours.
-fn load_settings(s: &mut Settings) -> Result<(), String> {
+fn load_settings(s: &mut Settings) -> Result<()> {
     let picked = rfd::FileDialog::new().add_filter("Settings", &["json"]).pick_file();
     let Some(path) = picked else { return Ok(()) };
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text = std::fs::read_to_string(&path).map_err(|e| Error::File(path, e))?;
     s.from_file(&text)
 }
 

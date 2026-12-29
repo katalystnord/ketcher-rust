@@ -68,7 +68,9 @@ pub struct Ketcher {
     /// What to light up while the pointer is on an entry of a menu.
     pub(crate) lit: Selection,
     pub(crate) center_soon: bool,
-    path: Option<PathBuf>,
+    pub path: Option<PathBuf>,
+    /// The file being read, which is `path` when that is done.
+    opening: Option<PathBuf>,
     saved: Struct,
     pub leaving: bool,
     copied: Option<(String, Struct)>,
@@ -148,6 +150,7 @@ impl Ketcher {
             lit: Selection::new(),
             center_soon: true,
             path: None,
+            opening: None,
             saved: Struct::default(),
             leaving: false,
             copied: None,

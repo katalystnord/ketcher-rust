@@ -7,7 +7,41 @@ use std::path::{Path, PathBuf};
 
 use libloading::Library;
 
-pub type Result<T> = std::result::Result<T, String>;
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Why something did not work.
+#[derive(Debug)]
+pub enum Error {
+    /// The library, by its file name, is in none of the places it could be.
+    NotFound(String),
+    /// The library is there but cannot be loaded.
+    Load(PathBuf, libloading::Error),
+    /// The library lacks a function: it is of another version.
+    Function(libloading::Error),
+    /// What Indigo itself says about it.
+    Refused(String),
+    ZeroByte,
+    NothingToRead,
+    /// Nothing can be calculated while parts are left open.
+    RGroups,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Error::NotFound(file) => write!(f, "{file} was not found"),
+            Error::Load(path, e) => write!(f, "{}: {e}", path.display()),
+            Error::Function(e) => write!(f, "{e}"),
+            Error::Refused(why) => write!(f, "{why}"),
+            Error::ZeroByte => write!(f, "The text contains a zero byte"),
+            Error::NothingToRead => write!(f, "Nothing to read"),
+            Error::RGroups => write!(f, "Cannot calculate properties for RGroups"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
 /// Indigo settings, by Indigo's names.
 pub type Settings = [(String, String)];
 
@@ -22,7 +56,7 @@ macro_rules! api {
                 Ok(Api { $($($name: {
                     let symbol = concat!(stringify!($name), "\0").as_bytes();
                     // SAFETY: the types are those in Indigo's headers.
-                    *unsafe { $lib.get(symbol) }.map_err(|e| e.to_string())?
+                    *unsafe { $lib.get(symbol) }.map_err(Error::Function)?
                 },)*)* })
             }
         }
@@ -229,7 +263,7 @@ impl Engine {
         let places = Engine::places();
         match places.iter().find(|d| d.join(&file).is_file()) {
             Some(dir) => Engine::load(dir),
-            None => Err(format!("{} was not found", file.to_string_lossy())),
+            None => Err(Error::NotFound(file.to_string_lossy().into_owned())),
         }
     }
 
@@ -237,7 +271,7 @@ impl Engine {
         let open = |name: &str| {
             let path = dir.join(libloading::library_filename(name));
             // SAFETY: Indigo's initializers have no requirements.
-            unsafe { Library::new(&path) }.map_err(|e| format!("{}: {e}", path.display()))
+            unsafe { Library::new(&path) }.map_err(|e| Error::Load(path, e))
         };
         // The InChI part needs the main one, so that has to be there first.
         let base = open("indigo")?;
@@ -379,7 +413,7 @@ fn join(parts: &[Properties], with: &str, brackets: bool) -> Properties {
 }
 
 fn c(text: &str) -> Result<CString> {
-    CString::new(text).map_err(|_| "The text contains a zero byte".into())
+    CString::new(text).map_err(|_| Error::ZeroByte)
 }
 
 /// Copy a string Indigo owns.
@@ -443,11 +477,11 @@ impl<'a> Session<'a> {
         text.filter(|t| !t.is_empty()).unwrap_or_else(|| "Unknown error".into())
     }
     fn check(&self, code: c_int) -> Result<c_int> {
-        if code < 0 { Err(self.error()) } else { Ok(code) }
+        if code < 0 { Err(Error::Refused(self.error())) } else { Ok(code) }
     }
     fn text(&self, p: Text) -> Result<String> {
         // SAFETY: only called on what Indigo just returned.
-        unsafe { own(p) }.ok_or_else(|| self.error())
+        unsafe { own(p) }.ok_or_else(|| Error::Refused(self.error()))
     }
     fn hold(&self, id: c_int) -> Result<Object<'a>> {
         self.check(id).map(|id| Object { api: &self.engine.api, id, reaction: false })
@@ -476,13 +510,12 @@ impl<'a> Session<'a> {
         let a = &self.engine.api;
         let text = c(data)?;
         let (p, n) = (text.as_ptr(), data.len() as c_int);
-        let mut errors: Vec<String> = Vec::new();
+        let mut first = None;
         let mut attempt = |id: c_int, reaction: bool| match self.check(id) {
             Ok(id) => Some(Object { api: a, id, reaction }),
             Err(e) => {
-                if !errors.contains(&e) {
-                    errors.push(e);
-                }
+                // The first complaint is about the likeliest reading of the text.
+                first.get_or_insert(e);
                 None
             }
         };
@@ -528,8 +561,7 @@ impl<'a> Session<'a> {
                 }
             }
         }
-        // The first complaint is about the likeliest reading of the text.
-        Err(errors.into_iter().next().unwrap_or_else(|| "Nothing to read".into()))
+        Err(first.unwrap_or(Error::NothingToRead))
     }
 
     fn write(&self, o: &Object, to: Format, library: c_int) -> Result<String> {
@@ -616,7 +648,7 @@ impl<'a> Session<'a> {
         unsafe {
             if (a.indigoCountRGroups)(molecule) > 0 || (a.indigoCountAttachmentPoints)(molecule) > 0
             {
-                return Err("Cannot calculate properties for RGroups".into());
+                return Err(Error::RGroups);
             }
             let mut parts = Vec::new();
             for i in 0..self.check((a.indigoCountComponents)(molecule))? {
@@ -628,10 +660,10 @@ impl<'a> Session<'a> {
                     monoisotopic_mass: mass((a.indigoMonoisotopicMass)(part.id)),
                     composition: self
                         .text((a.indigoMassComposition)(part.id))
-                        .unwrap_or_else(|e| e),
+                        .unwrap_or_else(|e| e.to_string()),
                     formula: {
                         let formula = self.hold((a.indigoGrossFormula)(part.id))?;
-                        self.text((a.indigoToString)(formula.id)).unwrap_or_else(|e| e)
+                        self.text((a.indigoToString)(formula.id)).unwrap_or_else(|e| e.to_string())
                     },
                 });
             }

@@ -488,7 +488,7 @@ fn sequences_are_read_and_written() {
         h.run_steps(3);
         wait(&mut h);
         let Some(Dialog::Save(form)) = &h.state().dialog else { panic!("no dialog") };
-        let out = form.text.clone().unwrap().unwrap();
+        let out = form.text.as_ref().unwrap().as_ref().unwrap().clone();
         println!("{from} {text:?} -> {to} {out:?}");
         let letters = |t: &str| t.replace(">one", "").replace([' ', '\n'], "");
         assert!(letters(&out).contains(&letters(text)), "{to}: {out}");
@@ -538,7 +538,7 @@ fn a_new_monomer_can_be_used_in_sequences() {
     h.run_steps(3);
     wait(&mut h);
     let Some(Dialog::Save(form)) = &h.state().dialog else { panic!("no dialog") };
-    assert_eq!(form.text, Some(Ok(text.into())));
+    assert_eq!(form.text.as_ref().unwrap().as_ref().unwrap(), text);
 }
 
 /// Switch to the sequence layout, type into it, and pair it with a strand.
@@ -603,9 +603,9 @@ fn a_nucleotide_is_marked_and_kept_as_a_preset() {
     wait(&mut h);
     h.run_steps(3);
     let Some(Dialog::Save(form)) = &h.state().dialog else { panic!("no form") };
-    let text = form.text.clone();
+    let text = &form.text;
     let is_right = |t: &String| t.starts_with("RNA1{") && t.contains("MineB");
-    assert!(matches!(&text, Some(Ok(t)) if is_right(t)), "{text:?}");
+    assert!(matches!(text, Some(Ok(t)) if is_right(t)), "{text:?}");
 }
 
 #[test]
@@ -1592,4 +1592,40 @@ fn a_pdf_has_the_size_of_the_drawing() {
     // Two bonds of 14.4 points are 25 wide; the rest is letters and margin.
     assert!((25.0..75.0).contains(&widths[0]), "{widths:?}");
     assert!(widths[1] < widths[0] && widths[0] < widths[2], "{widths:?}");
+}
+
+#[test]
+fn a_file_that_cannot_be_read_does_not_name_the_window() {
+    let mut h = window();
+    let folder = std::env::temp_dir().join(format!("ketcher-rust-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let (good, bad) = (folder.join("good.ket"), folder.join("bad.ket"));
+    let ket = ketcher_core::ket::write(&h.state().editor.doc);
+    std::fs::write(&good, ket).unwrap();
+    std::fs::write(&bad, "{").unwrap();
+    h.state_mut().open_path(&good);
+    h.state_mut().open_path(&bad);
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(h.state().path.as_ref(), Some(&good));
+}
+
+#[test]
+fn a_job_that_breaks_does_not_stop_the_next() {
+    use ketcher::worker::{Output, Purpose};
+    let mut h = window();
+    wait(&mut h);
+    if h.state().worker.is_missing() {
+        return;
+    }
+    let worker = &mut h.state_mut().worker;
+    worker.run(Purpose::Preview, |_| panic!("on purpose"));
+    let next = worker.run(Purpose::Preview, |e| Ok(Output::Text(e.version())));
+    let mut done = Vec::new();
+    while done.len() < 2 {
+        done.extend(worker.poll());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(done[0].2.is_err());
+    assert!(done[1].0 == next && done[1].2.is_ok());
+    assert!(!worker.is_busy());
 }

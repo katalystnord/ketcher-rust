@@ -9,6 +9,7 @@ use ketcher_indigo::{Action, Input};
 
 use super::Ketcher;
 use crate::dialogs::{self, Dialog, SaveForm, SlidesForm};
+use crate::error::{Error, Result};
 use crate::files::{self, Read, Save};
 use crate::slides;
 use crate::worker::{Output, Purpose};
@@ -22,7 +23,10 @@ impl Ketcher {
     pub fn read(&mut self, bytes: &[u8], purpose: Purpose) {
         match files::read(bytes) {
             Read::Done(s) => self.arrived(*s, &purpose),
-            Read::Failed(e) => self.say("Cannot read this", e),
+            Read::Failed(e) => {
+                self.opening = None;
+                self.say("Cannot read this", e.to_string());
+            }
             Read::Engine { text, input, layout } => {
                 let set = self.settings.engine();
                 self.worker
@@ -41,6 +45,10 @@ impl Ketcher {
         if *purpose == Purpose::Insert {
             return self.insert(s);
         }
+        // A file gives the window its name once it has been read.
+        if let Some(path) = self.opening.take() {
+            self.path = Some(path);
+        }
         // Undo brings back what was there before.
         self.editor.edit(|doc| *doc = s.clone());
         self.editor.selection.clear();
@@ -56,10 +64,10 @@ impl Ketcher {
                 self.open_slides(&name, &bytes);
             }
             Ok(bytes) => {
+                self.opening = Some(path.into());
                 self.read(&bytes, Purpose::Open);
-                self.path = Some(path.into());
             }
-            Err(e) => self.say("Cannot open this file", format!("{}: {e}", path.display())),
+            Err(e) => self.say("Cannot open this file", Error::File(path.into(), e).to_string()),
         }
     }
 
@@ -69,10 +77,7 @@ impl Ketcher {
                 let form = SlidesForm::new(name.into(), files);
                 self.dialog = Some(Dialog::Slides(Box::new(form)));
             }
-            Err(_) => self.say(
-                "Cannot open this file",
-                "It is not a PowerPoint file, or it is password protected.",
-            ),
+            Err(e) => self.say("Cannot open this file", e.to_string()),
         }
     }
 
@@ -117,8 +122,10 @@ impl Ketcher {
             }
             _ => Some(text.as_bytes().to_vec()),
         };
-        let result = bytes.ok_or_else(|| "it could not be encoded".to_string());
-        match result.and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
+        let result = bytes
+            .ok_or_else(|| std::io::Error::other("it could not be encoded"))
+            .and_then(|b| std::fs::write(&path, b));
+        match result {
             Ok(()) => {
                 if matches!(how, Save::Ket | Save::Mol | Save::Engine(_)) {
                     self.saved = self.editor.doc.clone();
@@ -127,7 +134,7 @@ impl Ketcher {
                 true
             }
             Err(e) => {
-                self.say("Cannot save this file", format!("{}: {e}", path.display()));
+                self.say("Cannot save this file", Error::File(path, e).to_string());
                 false
             }
         }
@@ -137,7 +144,7 @@ impl Ketcher {
     pub fn start_preview(&mut self, form: &mut SaveForm) {
         let doc = &self.editor.doc;
         form.text = Some(match files::SAVES[form.format].2 {
-            _ if doc.is_empty() => Err("There is nothing on the canvas.".into()),
+            _ if doc.is_empty() => Err(Error::EmptyCanvas),
             Save::Ket => Ok(ket::write(doc)),
             Save::Svg => Ok(ketcher_core::svg::export(doc, &self.editor.options, 10.0)),
             Save::Png => {
@@ -145,11 +152,11 @@ impl Ketcher {
                 files::picture(doc, &self.editor.options, dpi)
                     .and_then(|(size, pixels)| files::png(size, &pixels, dpi))
                     .map(|b| files::to_base64(&b))
-                    .ok_or_else(|| "The image could not be made.".into())
+                    .ok_or(Error::Image)
             }
             Save::Pdf => files::pdf(doc, &self.editor.options)
                 .map(|b| files::to_base64(&b))
-                .ok_or_else(|| "The PDF could not be made.".into()),
+                .ok_or(Error::Pdf),
             how => {
                 let own = if how == Save::Mol { files::write_mol(doc) } else { None };
                 if let Some(text) = own {
@@ -180,7 +187,7 @@ impl Ketcher {
         let Some(path) = picked else { return };
         match std::fs::read(&path) {
             Ok(bytes) => self.add_image(&bytes, at),
-            Err(e) => self.say("Cannot open this file", format!("{}: {e}", path.display())),
+            Err(e) => self.say("Cannot open this file", Error::File(path, e).to_string()),
         }
     }
 
@@ -251,7 +258,7 @@ impl Ketcher {
         self.pending = Some((job, self.editor.revision));
     }
 
-    pub(super) fn finished(&mut self, id: u64, purpose: Purpose, result: Result<Output, String>) {
+    pub(super) fn finished(&mut self, id: u64, purpose: Purpose, result: Result<Output>) {
         match (purpose, result) {
             (Purpose::Preview, r) => {
                 if let Some(Dialog::Save(form)) = &mut self.dialog
@@ -266,7 +273,7 @@ impl Ketcher {
             }
             (Purpose::Slide, result) => {
                 let read = match result {
-                    Ok(Output::Text(t)) => ket::read(&t).map_err(|e| e.to_string()),
+                    Ok(Output::Text(t)) => ket::read(&t).map_err(Error::Ket),
                     Ok(_) => return,
                     Err(e) => Err(e),
                 };
@@ -311,14 +318,22 @@ impl Ketcher {
                         Err(e) => self.say("Indigo", e.to_string()),
                     },
                     Ok(_) => {}
-                    Err(e) => self.say("Indigo", e),
+                    Err(e) => self.say("Indigo", e.to_string()),
                 }
             }
             (purpose, Ok(Output::Text(text))) => match ket::read(&text) {
                 Ok(s) => self.arrived(s, &purpose),
-                Err(e) => self.say("Cannot read this", e.to_string()),
+                Err(e) => {
+                    self.opening = None;
+                    self.say("Cannot read this", e.to_string());
+                }
             },
-            (_, Err(e)) => self.say("Indigo", e),
+            (purpose, Err(e)) => {
+                if purpose == Purpose::Open {
+                    self.opening = None;
+                }
+                self.say("Indigo", e.to_string());
+            }
             _ => {}
         }
     }

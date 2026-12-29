@@ -2,14 +2,16 @@
 
 use std::io::{Cursor, Read};
 
+use crate::error::Result;
+
 /// How binary ChemDraw starts.
 const CDX: &[u8] = b"VjCD0100\x04\x03";
 /// Embedded objects larger than this are not structures.
 const LARGEST: u64 = 1 << 28;
 
 /// Each structure as binary ChemDraw, in the order of the file.
-pub fn structures(bytes: &[u8]) -> Result<Vec<Vec<u8>>, String> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+pub fn structures(bytes: &[u8]) -> Result<Vec<Vec<u8>>> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
     let mut out = Vec::new();
     for i in 0..archive.len() {
         let Ok(entry) = archive.by_index(i) else { continue };

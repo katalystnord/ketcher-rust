@@ -4,6 +4,7 @@ use ketcher_core::scene::{Color, HydrogenLabels, Options, StereoColors, StereoLa
 use ketcher_core::topology::ValenceMode;
 use serde::{Deserialize, Serialize};
 
+use crate::error::{Error, Result};
 use crate::view3d::Look;
 
 pub const RESET: [&str; 3] = ["Auto-Select On", "Auto-Select After Paste", "Manual Select"];
@@ -362,11 +363,11 @@ impl Settings {
     }
 
     /// Take in a settings file. Anything it does not mention stays as it is.
-    pub fn from_file(&mut self, text: &str) -> Result<(), String> {
+    pub fn from_file(&mut self, text: &str) -> Result<()> {
         let all: serde_json::Value =
-            serde_json::from_str(text).map_err(|e| format!("This is no settings file: {e}"))?;
+            serde_json::from_str(text).map_err(|e| Error::Settings(Some(e)))?;
         let Some(all) = all.as_object() else {
-            return Err("This is no settings file.".into());
+            return Err(Error::Settings(None));
         };
         let flag = |key: &str, to: &mut bool| {
             if let Some(v) = all.get(key).and_then(serde_json::Value::as_bool) {

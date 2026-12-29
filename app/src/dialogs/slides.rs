@@ -8,6 +8,7 @@ use ketcher_core::scene::Scene;
 use super::parts::{Answer, window};
 use crate::app::Ketcher;
 use crate::canvas::{self, View};
+use crate::error::Result;
 use crate::theme;
 use crate::worker::Purpose;
 
@@ -16,7 +17,7 @@ pub struct SlidesForm {
     /// Binary ChemDraw.
     files: Vec<Vec<u8>>,
     /// What came of those that were looked at.
-    read: Vec<Option<Result<(Struct, Scene), String>>>,
+    read: Vec<Option<Result<(Struct, Scene)>>>,
     chosen: usize,
     /// The one Indigo is reading.
     job: Option<(u64, usize)>,
@@ -29,7 +30,7 @@ impl SlidesForm {
     }
 
     /// Take what Indigo made of one.
-    pub fn arrived(&mut self, app: &Ketcher, job: u64, result: Result<Struct, String>) {
+    pub fn arrived(&mut self, app: &Ketcher, job: u64, result: Result<Struct>) {
         if let Some((_, i)) = self.job.take_if(|j| j.0 == job) {
             self.read[i] = Some(result.map(|s| {
                 let scene = Scene::new(&s, &app.editor.options);

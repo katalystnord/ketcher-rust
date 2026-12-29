@@ -45,7 +45,7 @@ fn caffeine_in_and_out() {
         assert!(!text.trim().is_empty(), "{f:?}");
         if !matches!(f, CdxBase64 | Smarts | InChIAux) {
             let again = e.convert(&text, Input::Auto, InChIKey, &[]);
-            assert_eq!(again.as_deref(), Ok("RYYVLZVUVIJVGH-UHFFFAOYSA-N"), "{f:?}");
+            assert_eq!(again.unwrap(), "RYYVLZVUVIJVGH-UHFFFAOYSA-N", "{f:?}");
         }
     }
 }

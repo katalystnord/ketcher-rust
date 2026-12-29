@@ -5,10 +5,10 @@ use std::io::Read;
 
 use ketcher_indigo::{Action, Engine, Format, Input};
 
-fn main() -> Result<(), String> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let to = std::env::args().nth(1).unwrap_or_default();
     let mut text = String::new();
-    std::io::stdin().read_to_string(&mut text).map_err(|e| e.to_string())?;
+    std::io::stdin().read_to_string(&mut text)?;
     let engine = Engine::find()?;
     let format = match to.to_lowercase().as_str() {
         "cip" => {
@@ -23,7 +23,7 @@ fn main() -> Result<(), String> {
         "inchikey" => Format::InChIKey,
         "cml" => Format::Cml,
         "cdxml" => Format::Cdxml,
-        other => return Err(format!("unknown format {other:?}")),
+        other => return Err(format!("unknown format {other:?}").into()),
     };
     print!("{}", engine.convert(&text, Input::Auto, format, &[])?);
     Ok(())

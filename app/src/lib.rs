@@ -5,6 +5,7 @@ pub mod canvas;
 pub mod chains;
 pub mod create;
 pub mod dialogs;
+pub mod error;
 pub mod files;
 pub mod icons;
 pub mod macromolecules;
