@@ -105,12 +105,30 @@ pub(super) fn row<T>(ui: &mut Ui, label: &str, content: impl FnOnce(&mut Ui) -> 
 }
 
 pub fn field(ui: &mut Ui, label: &str, text: &mut String, valid: bool) {
+    edit(ui, label, text, valid);
+}
+
+/// The same, to do something with what is typed in.
+pub fn edit(ui: &mut Ui, label: &str, text: &mut String, valid: bool) -> egui::Response {
     let l = ui.label(label);
-    outlined(ui, valid, |ui| {
+    let edit = outlined(ui, valid, |ui| {
         let width = wide(ui);
-        ui.add(theme::line(text).desired_width(width)).labelled_by(l.id);
+        ui.add(theme::line(text).desired_width(width)).labelled_by(l.id)
     });
     ui.end_row();
+    edit
+}
+
+/// Start in a field, with what is there to be replaced by typing.
+pub fn focus_all(ui: &Ui, edit: &egui::Response, text: &str) {
+    edit.request_focus();
+    let mut state = egui::TextEdit::load_state(ui.ctx(), edit.id).unwrap_or_default();
+    let all = egui::text::CCursorRange::two(
+        egui::text::CCursor::new(0),
+        egui::text::CCursor::new(text.chars().count()),
+    );
+    state.cursor.set_char_range(Some(all));
+    state.store(ui.ctx(), edit.id);
 }
 
 /// Show fields with a wrong value in red.

@@ -216,7 +216,13 @@ impl Dialog {
                     g.absolute = Some(true);
                     g
                 });
-                Dialog::SGroup(Box::new(GroupForm { id, sel, group, problem: String::new() }))
+                Dialog::SGroup(Box::new(GroupForm {
+                    id,
+                    sel,
+                    group,
+                    problem: String::new(),
+                    started: false,
+                }))
             }
             Request::RGroupLabel { atom, at } => {
                 let mask = atom.and_then(|a| s.atoms.get(a)?.rglabel).unwrap_or(0);

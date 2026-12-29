@@ -25,6 +25,22 @@ pub struct Bracket {
     pub height: f64,
 }
 
+/// A bracket under the pointer, to be taken along.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Grip {
+    pub group: Id,
+    /// The bond it sits on.
+    pub bond: Id,
+    pub at: Vec2,
+    /// Whether this is where it crosses that bond.
+    pub is_at_bond: bool,
+}
+
+/// How near a bracket the pointer has to be.
+pub const REACH: f64 = 0.25;
+/// Bonds to try, the nearest first, for a place that a bracket can go to.
+const TRIED: usize = 20;
+
 impl Bracket {
     /// Its two ends, the lower one first. Of a lying one that is the right one.
     pub fn ends(&self) -> [Vec2; 2] {
@@ -107,21 +123,49 @@ impl Struct {
         })
     }
 
-    /// The bond that the bracket of a group nearest to here sits on.
-    pub fn bond_of_bracket(&self, group: Id, near: Vec2) -> Option<Id> {
-        let g = self.sgroups.get(group)?;
-        let atoms = g.atoms.iter().copied().collect();
-        let pair = self.brackets_of(g).filter(|_| self.is_unit(&atoms))?;
-        let away = |b: &Bracket| {
-            let [p, q] = b.ends();
-            dist_to_segment(near, p, q)
-        };
-        let nearest = pair.into_iter().min_by(|a, b| away(a).total_cmp(&away(b)))?;
-        let off = |b: &crate::model::Bond| {
-            self.seen_pos(b.begin).lerp(self.seen_pos(b.end), 0.5).dist(nearest.at)
-        };
-        let cut = self.bonds.iter().filter(|(_, b)| is_crossing(&atoms, b));
-        cut.min_by(|(_, a), (_, b)| off(a).total_cmp(&off(b))).map(|(id, _)| id)
+    /// The bracket of a unit that is here, and how far away. Two units may have
+    /// one at the same place: then it is that of the unit on this side. Where it
+    /// crosses its bond, that may have to be reached beside it.
+    pub fn grip(&self, p: Vec2, reach_at_bond: f64) -> Option<(f64, Grip)> {
+        let mut best: Option<(f64, Grip)> = None;
+        for (group, g) in self.sgroups.iter().filter(|(_, g)| !g.is_contracted()) {
+            let Some(pair) = self.brackets_of(g) else { continue };
+            let atoms: BTreeSet<Id> = g.atoms.iter().copied().collect();
+            for b in pair {
+                let is_at_bond = b.at.dist(p) < REACH;
+                let [a, z] = b.ends();
+                let away = dist_to_segment(p, a, z);
+                let behind = if (p - b.at).dot(b.out) > 0.0 { 1e-3 } else { 0.0 };
+                if away >= if is_at_bond { reach_at_bond } else { REACH }
+                    || best.is_some_and(|best| away + behind >= best.0)
+                    || !self.is_unit(&atoms)
+                {
+                    continue;
+                }
+                let off = |b2: &crate::model::Bond| {
+                    self.seen_pos(b2.begin).lerp(self.seen_pos(b2.end), 0.5).dist(b.at)
+                };
+                let cut = self.bonds.iter().filter(|(_, b)| is_crossing(&atoms, b));
+                let bond = cut.min_by(|(_, a), (_, b)| off(a).total_cmp(&off(b)));
+                if let Some((bond, _)) = bond {
+                    best = Some((away + behind, Grip { group, bond, at: b.at, is_at_bond }));
+                }
+            }
+        }
+        best
+    }
+
+    /// Take a bracket to the bond nearest to here that it can sit on, which may
+    /// be the one where it is.
+    pub fn drag_bracket(&mut self, grip: Grip, to: Vec2) {
+        let off = |b: &crate::model::Bond| self.pos(b.begin).lerp(self.pos(b.end), 0.5).dist(to);
+        let mut bonds: Vec<(f64, Id)> = self.bonds.iter().map(|(id, b)| (off(b), id)).collect();
+        bonds.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, bond) in bonds.into_iter().take(TRIED) {
+            if bond == grip.bond || self.move_bracket(grip.group, grip.bond, bond).is_ok() {
+                return;
+            }
+        }
     }
 
     /// Take the bracket of a unit from one bond to another.

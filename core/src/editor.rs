@@ -13,8 +13,8 @@ use crate::haptic::{Haptic, HapticEnd, LENGTH, NOT_HAPTIC, ONLY_HAPTIC, Side};
 use crate::label::Typed;
 use crate::model::*;
 use crate::monomers::{Joint, Kinds, REACH as REACH_OF_MONOMER};
-use crate::repeat::{NO_UNIT, OVERLAP};
-use crate::scene::{Form, Item, Mark, Options, Scene};
+use crate::repeat::{Bracket, Grip, NO_UNIT, OVERLAP};
+use crate::scene::{Form, Item, Options, Scene};
 use crate::topology::Topology;
 
 /// Directions of new bonds, rings and chains snap to this step.
@@ -141,6 +141,8 @@ enum Drag {
         from: f64,
     },
     Resize(Handle),
+    /// A bracket of a repeating unit goes along, without its atoms.
+    Bracket(Grip),
     /// The tool's own drag.
     Tool,
 }
@@ -183,10 +185,16 @@ pub struct Editor {
     gesture: Option<Gesture>,
     /// Why what is being drawn cannot stay.
     refused: Option<&'static str>,
+    on_bracket: bool,
 }
 
 /// How near the middle of an attachment group picks it up.
 const REACH_OF_GROUP: f64 = 0.5;
+/// How near the n of a repeating unit, which is a small one to hit.
+const REACH_OF_TEXT: f64 = 0.25;
+/// How near a bracket to take it along, where the bond it crosses can be
+/// selected beside it.
+const REACH_AT_BOND: f64 = 0.15;
 
 impl Default for Editor {
     fn default() -> Self {
@@ -231,6 +239,7 @@ impl Editor {
             tool: Tool::Select(SelectMode::Rectangle),
             options,
             hover: None,
+            on_bracket: false,
             merge: Merge::default(),
             marquee: Vec::new(),
             link: None,
@@ -588,12 +597,16 @@ impl Editor {
 
     /// The closest item at a point, of the kinds wanted.
     pub fn pick(&self, p: Vec2, wanted: &dyn Fn(Item) -> bool) -> Option<Item> {
+        self.nearest(p, wanted).map(|found| found.1)
+    }
+
+    fn nearest(&self, p: Vec2, wanted: &dyn Fn(Item) -> bool) -> Option<(f64, Item)> {
         let (s, scale) = (&self.doc, self.options.scale);
         // In the sequence layout only the letters are there to be picked.
         if self.options.sequence && !s.monomers.is_empty() {
             let inside = |r: &Rect| r.scale(1.0 / scale).contains(p);
             let found = self.scene.letters.iter().find(|(_, r)| inside(r));
-            return found.map(|(id, _)| Item::Monomer(*id)).filter(|i| wanted(*i));
+            return found.map(|(id, _)| (0.0, Item::Monomer(*id))).filter(|f| wanted(f.1));
         }
         let mut best: Option<(f64, Item)> = None;
         let mut offer = |d: f64, limit: f64, item: Item| {
@@ -604,7 +617,7 @@ impl Editor {
         if wanted(Item::SGroupData(0)) {
             let inside = |r: &Rect| r.scale(1.0 / scale).contains(p);
             if let Some((id, _)) = self.scene.data.iter().find(|(_, r)| inside(r)) {
-                return Some(Item::SGroupData(*id));
+                return Some((0.0, Item::SGroupData(*id)));
             }
         }
         if wanted(Item::AttachmentGroup(0)) {
@@ -658,11 +671,9 @@ impl Editor {
                             offer(dist_to_segment(p, a, z), 0.2, Item::SGroup(id));
                         }
                     }
-                    if self.is_on_text(id, p) {
-                        offer(0.0, 0.2, Item::SGroup(id));
-                    }
+                    offer(self.dist_to_text(id, p), REACH_OF_TEXT, Item::SGroup(id));
                 } else if self.is_on_subscript(id, p) {
-                    offer(0.0, 0.2, Item::SGroup(id));
+                    offer(self.dist_to_text(id, p), REACH_OF_TEXT, Item::SGroup(id));
                 } else if let Some(r) = self.scene.brackets.get(&id) {
                     let r = r.scale(1.0 / scale);
                     if p.y > r.min.y && p.y < r.max.y {
@@ -756,7 +767,7 @@ impl Editor {
                 }
             }
         }
-        best.map(|b| b.1)
+        best
     }
 
     /// Bond two monomers, or ask for what is needed to do so.
@@ -933,6 +944,25 @@ impl Editor {
         }
     }
 
+    /// A bracket that a drag from here takes along, if nothing else is closer.
+    fn grip(&self, p: &Pointer) -> Option<Grip> {
+        let takes = matches!(self.tool, Tool::Select(_) | Tool::Repeat(_));
+        if !takes || p.shift || p.ctrl || p.alt || self.options.sequence {
+            return None;
+        }
+        let selects = matches!(self.tool, Tool::Select(_));
+        let at_bond = if selects { REACH_AT_BOND } else { crate::repeat::REACH };
+        let (away, grip) = self.doc.grip(p.at, at_bond)?;
+        let other =
+            self.nearest(p.at, &|i| self.wants(i) && !matches!(i, Item::Bond(_) | Item::SGroup(_)));
+        other.is_none_or(|(d, _)| away < d).then_some(grip)
+    }
+
+    /// Whether the pointer is on a bracket that can be dragged.
+    pub fn is_on_bracket(&self) -> bool {
+        self.on_bracket
+    }
+
     // ---- the pointer ----
 
     /// Move without a button down.
@@ -940,6 +970,11 @@ impl Editor {
         self.hover = self.find(p.at);
         if matches!(self.tool, Tool::Select(_)) {
             self.hover = self.hover.map(|i| self.group_at(i, p.at));
+        }
+        let grip = self.grip(p);
+        self.on_bracket = grip.is_some();
+        if let Some(grip) = grip {
+            self.hover = Some(Item::SGroup(grip.group));
         }
         self.ghost = match &self.tool {
             Tool::Monomer(s) => {
@@ -959,12 +994,18 @@ impl Editor {
 
     pub fn leave(&mut self) {
         self.hover = None;
+        self.on_bracket = false;
         self.ghost = None;
     }
 
     pub fn press(&mut self, p: &Pointer) {
         self.cancel();
-        let item = self.find(p.at);
+        let grip = self.grip(p);
+        let item = match grip {
+            Some(grip) if !self.is_for_bond(grip) => Some(Item::SGroup(grip.group)),
+            Some(grip) => Some(Item::Bond(grip.bond)),
+            None => self.find(p.at),
+        };
         let mut g = Gesture {
             start: p.at,
             base: self.doc.clone(),
@@ -997,7 +1038,11 @@ impl Editor {
                     } else if let Some(i) = item {
                         self.press_item(i, mode == SelectMode::Structure || p.alt, p.shift);
                         // Letters stay in their row; they are not dragged.
-                        g.drag = if self.options.sequence { Drag::Idle } else { Drag::Move };
+                        g.drag = match grip {
+                            Some(grip) => Drag::Bracket(grip),
+                            None if self.options.sequence => Drag::Idle,
+                            None => Drag::Move,
+                        };
                     } else {
                         if p.shift {
                             g.kept = self.selection.clone();
@@ -1007,6 +1052,7 @@ impl Editor {
                         g.drag = Drag::Marquee;
                     }
                 }
+                Tool::Repeat(_) => g.drag = grip.map_or(Drag::Tool, Drag::Bracket),
                 Tool::Erase | Tool::SGroup if item.is_none() => {
                     self.selection.clear();
                     g.drag = Drag::Marquee;
@@ -1026,6 +1072,15 @@ impl Editor {
             }
         }
         self.gesture = Some(g);
+    }
+
+    /// Whether a click with the repeating unit tool is for the bond under a
+    /// bracket: the next unit of a chain can start where this one ends.
+    fn is_for_bond(&self, grip: Grip) -> bool {
+        let Tool::Repeat(shape) = self.tool else { return false };
+        let has_shape = self.doc.sgroups.get(grip.group).is_some_and(|g| g.brackets == Some(shape));
+        let has_first = self.selection.iter().any(|i| matches!(i, Item::Bond(_)));
+        grip.is_at_bond && (has_shape || has_first)
     }
 
     fn press_item(&mut self, item: Item, whole: bool, add: bool) {
@@ -1078,7 +1133,7 @@ impl Editor {
         let Some(mut g) = self.gesture.take() else { return };
         if !g.moved
             && g.start.dist(p.at) < DRAG * px
-            && matches!(g.drag, Drag::Tool | Drag::Move | Drag::Idle)
+            && matches!(g.drag, Drag::Tool | Drag::Move | Drag::Idle | Drag::Bracket(_))
         {
             self.gesture = Some(g);
             return;
@@ -1120,6 +1175,15 @@ impl Editor {
                 self.show_merge(&self.selection.clone());
                 self.refresh();
             }
+            Drag::Bracket(grip) => {
+                self.doc = g.base.clone();
+                self.doc.drag_bracket(grip, grip.at + (p.at - g.start));
+                if self.has_moved(grip, &g.base) {
+                    self.selection.clear();
+                }
+                self.hover = None;
+                self.refresh();
+            }
             Drag::Resize(h) => {
                 self.doc = g.base.clone();
                 resize(&mut self.doc, h, p);
@@ -1132,6 +1196,12 @@ impl Editor {
             }
         }
         self.gesture = Some(g);
+    }
+
+    /// Whether a bracket is on another bond than it was.
+    fn has_moved(&self, grip: Grip, base: &Struct) -> bool {
+        let atoms = |s: &Struct| s.sgroups.get(grip.group).map(|g| g.atoms.clone());
+        atoms(&self.doc) != atoms(base)
     }
 
     fn show_merge(&mut self, moved: &Selection) {
@@ -1345,22 +1415,38 @@ impl Editor {
         }
     }
 
-    /// Whether this is on a text by the brackets of a group.
-    fn is_on_text(&self, group: Id, p: Vec2) -> bool {
-        let r = |m: &Mark| m.form.bounds().filter(|_| matches!(m.form, Form::Text { .. }));
-        let mut marks = self.scene.marks.iter().filter(|m| m.item == Item::SGroup(group));
+    /// How far this is from a text by the brackets of a group.
+    fn dist_to_text(&self, group: Id, p: Vec2) -> f64 {
         let scale = 1.0 / self.options.scale;
-        marks.any(|m| r(m).is_some_and(|r| r.scale(scale).expand(0.1, 0.1).contains(p)))
+        let marks = self.scene.marks.iter().filter(|m| m.item == Item::SGroup(group));
+        let texts = marks.filter(|m| matches!(m.form, Form::Text { .. }));
+        let away = texts.filter_map(|m| m.form.bounds()).map(|r| {
+            let r = r.scale(scale);
+            v2(p.x.clamp(r.min.x, r.max.x), p.y.clamp(r.min.y, r.max.y)).dist(p)
+        });
+        away.fold(f64::INFINITY, f64::min)
     }
 
     /// Whether this is on the n of a repeating unit, which a click changes.
     fn is_on_subscript(&self, group: Id, p: Vec2) -> bool {
-        self.doc.sgroups.get(group).is_some_and(|g| g.kind == SGroupKind::Sru)
-            && self.is_on_text(group, p)
+        let Some(g) = self.doc.sgroups.get(group) else { return false };
+        let away = self.dist_to_text(group, p);
+        // The bracket is right beside it.
+        let is_closer = |b: Bracket| {
+            let [a, z] = b.ends();
+            dist_to_segment(p, a, z) > away
+        };
+        g.kind == SGroupKind::Sru
+            && away < REACH_OF_TEXT
+            && self.doc.brackets_of(g).is_none_or(|pair| pair.into_iter().all(is_closer))
     }
 
     pub fn release(&mut self, p: &Pointer) {
-        let Some(g) = self.gesture.take() else { return };
+        let Some(mut g) = self.gesture.take() else { return };
+        if let Drag::Bracket(grip) = g.drag {
+            // One that stays where it was is only clicked.
+            g.moved = self.has_moved(grip, &g.base);
+        }
         let merge = std::mem::take(&mut self.merge);
         self.info.clear();
         self.link = None;
@@ -1400,15 +1486,8 @@ impl Editor {
             }
             (Drag::Tool, true) if matches!(self.tool, Tool::Repeat(_)) => {
                 let over = self.find(p.at);
-                if let Some(Item::SGroup(group)) = g.item {
-                    // A bracket goes to the bond where it is let go.
-                    let from = self.doc.bond_of_bracket(group, g.start);
-                    if let (Some(from), Some(Item::Bond(to))) = (from, over)
-                        && from != to
-                        && let Err(why) = self.doc.move_bracket(group, from, to)
-                    {
-                        self.requests.push(Request::Refuse(why));
-                    }
+                if let Some(Item::SGroup(_)) = g.item {
+                    // The n does not go anywhere.
                 } else if over != g.item {
                     // From one bond to the other does for two clicks.
 
@@ -1427,7 +1506,9 @@ impl Editor {
             }
             (_, true) => self.doc.apply_merge(&merge),
             (Drag::Move, false) if matches!(self.tool, Tool::Text) => self.click(p, g.item),
-            (Drag::Move, false) if !p.shift && !p.ctrl => {
+            (Drag::Move | Drag::Bracket(_), false)
+                if !p.shift && !p.ctrl && !matches!(self.tool, Tool::Repeat(_)) =>
+            {
                 if let Some(Item::SGroup(id)) = g.item
                     && self.is_on_subscript(id, p.at)
                     && let Some(group) = self.doc.sgroups.get(id)
@@ -1436,7 +1517,7 @@ impl Editor {
                     self.requests.push(Request::SGroup { id: Some(id), atoms });
                 }
             }
-            (Drag::Tool | Drag::Idle, false) => self.click(p, g.item),
+            (Drag::Tool | Drag::Idle | Drag::Bracket(_), false) => self.click(p, g.item),
             _ => {}
         }
         if copied {
@@ -1612,6 +1693,10 @@ impl Editor {
                     _ => None,
                 });
                 match (item, first) {
+                    (Some(Item::SGroup(g)), _) if self.is_on_subscript(g, p.at) => {
+                        let atoms = self.doc.atoms_of(&Selection::from([Item::SGroup(g)]));
+                        self.requests.push(Request::SGroup { id: Some(g), atoms });
+                    }
                     (Some(Item::SGroup(g)), _) => {
                         if let Some(g) = self.doc.sgroups.get_mut(g) {
                             g.brackets = Some(shape);

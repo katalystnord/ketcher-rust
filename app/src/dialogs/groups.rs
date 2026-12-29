@@ -16,6 +16,8 @@ pub struct GroupForm {
     pub(super) sel: Selection,
     pub(super) group: SGroup,
     pub(super) problem: String,
+    /// Whether typing has gone to the first field.
+    pub(super) started: bool,
 }
 
 const GROUP_KINDS: [(SGroupKind, &str); 7] = [
@@ -94,7 +96,7 @@ impl GroupForm {
             SGroupKind::Superatom => !g.name.trim().is_empty(),
             _ => true,
         };
-        let problem = &self.problem;
+        let (problem, started) = (&self.problem, &mut self.started);
         let answer = window(ctx, "S-Group Properties", 300.0, APPLY, ready, |ui| {
             let mut kind = GROUP_KINDS.iter().position(|k| k.0 == g.kind).unwrap_or(0);
             let before = kind;
@@ -114,7 +116,7 @@ impl GroupForm {
                     _ => {}
                 }
             }
-            Self::fields(ui, g);
+            Self::fields(ui, g, started);
             if !problem.is_empty() {
                 ui.colored_label(theme::ERROR, problem);
             }
@@ -137,7 +139,7 @@ impl GroupForm {
         false
     }
 
-    fn fields(ui: &mut Ui, g: &mut SGroup) {
+    fn fields(ui: &mut Ui, g: &mut SGroup, started: &mut bool) {
         let repeat = [("ht", "Head-to-tail"), ("hh", "Head-to-head"), ("eu", "Either unknown")];
         let pattern = |ui: &mut Ui, v: &mut String| {
             let mut i = repeat.iter().position(|r| r.0 == v.as_str()).unwrap_or(0);
@@ -178,7 +180,10 @@ impl GroupForm {
             }
             SGroupKind::Sru => {
                 let fine = !g.subscript.trim().is_empty() && !g.subscript.contains('"');
-                field(ui, "Polymer label", &mut g.subscript, fine);
+                let edit = parts::edit(ui, "Polymer label", &mut g.subscript, fine);
+                if !std::mem::replace(started, true) {
+                    parts::focus_all(ui, &edit, &g.subscript);
+                }
                 pattern(ui, &mut g.connectivity);
                 brackets(ui, &mut g.brackets);
             }

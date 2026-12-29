@@ -197,10 +197,51 @@ fn a_bracket_can_be_dragged_to_another_bond() {
     assert!(e.requests.is_empty());
     // Not halfway into another unit.
     click_bonds(&mut e, [1, 3]);
-    let (from, to) = (grip(&e, 5), middle(&e, 2));
+    let (from, to) = (grip(&e, 5), grip(&e, 2) + v2(0.1, 0.0));
     drag(&mut e, from, to);
-    assert_eq!(e.requests.pop(), Some(Request::Refuse(OVERLAP)));
-    assert_eq!(units(&e.doc)[0].0, [6, 7]);
+    assert!(e.requests.is_empty());
+    assert_eq!(units(&e.doc)[0].0, [4, 5, 6, 7]);
+}
+
+#[test]
+fn a_bracket_goes_along_with_the_pointer() {
+    for tool in [Tool::Repeat(Brackets::Square), Tool::Select(SelectMode::Rectangle)] {
+        let mut e = editor(chain(9));
+        click_bonds(&mut e, [1, 3]);
+        let before = e.doc.clone();
+        e.choose(tool);
+        let at = |at: Vec2| Pointer { at, ..Default::default() };
+        // From its very middle, where the bond is as well.
+        let from = middle(&e, 3);
+        e.hover(&at(from));
+        assert!(e.is_on_bracket());
+        e.press(&at(from));
+        // It is seen on its way, and can be let go anywhere.
+        e.drag(&at(middle(&e, 4)), 1.0 / 40.0);
+        assert_eq!(units(&e.doc)[0].0, [2, 3, 4]);
+        let to = at(middle(&e, 5) + v2(0.2, 2.0));
+        e.drag(&to, 1.0 / 40.0);
+        e.release(&to);
+        assert_eq!(units(&e.doc), [(vec![2, 3, 4, 5], Some(Brackets::Round))]);
+        assert!(e.doc.atoms.iter().all(|(id, a)| a.pos == before.pos(id)));
+        e.undo();
+        assert_eq!(e.doc, before);
+
+        // Escape puts it back.
+        e.press(&at(from));
+        e.drag(&to, 1.0 / 40.0);
+        e.cancel();
+        assert_eq!(e.doc, before);
+    }
+}
+
+#[test]
+fn the_next_unit_can_start_where_one_ends() {
+    let mut e = editor(chain(9));
+    click_bonds(&mut e, [1, 3]);
+    click_bonds(&mut e, [3, 5]);
+    let round = Some(Brackets::Round);
+    assert_eq!(units(&e.doc), [(vec![2, 3], round), (vec![4, 5], round)]);
 }
 
 #[test]
@@ -217,6 +258,13 @@ fn a_click_on_the_n_asks_for_another() {
     click(&mut e, at);
     assert!(matches!(e.requests.pop(), Some(Request::SGroup { id: Some(_), .. })));
     assert!(e.requests.is_empty());
+    // It is small, so near it will do, and with the tool that drew it too.
+    click(&mut e, at + v2(0.3, 0.1));
+    assert!(matches!(e.requests.pop(), Some(Request::SGroup { id: Some(_), .. })));
+    e.choose(Tool::Repeat(Brackets::Round));
+    click(&mut e, at + v2(0.2, 0.1));
+    assert!(matches!(e.requests.pop(), Some(Request::SGroup { id: Some(_), .. })));
+    e.choose(Tool::Select(SelectMode::Rectangle));
     // On a bracket itself a click only selects.
     let on_bracket = middle(&e, 3) + v2(0.0, 0.4);
     click(&mut e, on_bracket);

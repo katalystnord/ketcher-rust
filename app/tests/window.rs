@@ -13,7 +13,7 @@ use ketcher::dialogs::Dialog;
 use ketcher::worker::Purpose;
 use ketcher_core::editor::Tool;
 use ketcher_core::geom::v2;
-use ketcher_core::model::{BondKind, BondStereo, Id};
+use ketcher_core::model::{Atom, Bond, BondKind, BondStereo, Id};
 use ketcher_core::monomers::{Class, Entry};
 use ketcher_core::scene::Item;
 
@@ -1628,4 +1628,52 @@ fn a_job_that_breaks_does_not_stop_the_next() {
     assert!(done[0].2.is_err());
     assert!(done[1].0 == next && done[1].2.is_ok());
     assert!(!worker.is_busy());
+}
+
+#[test]
+fn a_bracket_is_dragged_and_its_n_typed_over() {
+    let mut h = window();
+    run(&mut h, "atom-C");
+    click(&mut h, middle());
+    let first = atoms(&h)[0];
+    h.state_mut().editor.edit(|s| {
+        let from = s.pos(first);
+        let mut last = first;
+        for i in 1..8 {
+            let at = from + v2(f64::from(i) * 0.866, f64::from(i % 2) * 0.5);
+            let next = s.atoms.add(Atom::new("C", at));
+            s.bonds.add(Bond::new(last, next, BondKind::Single, BondStereo::None));
+            last = next;
+        }
+    });
+    h.run_steps(3);
+    let chain = atoms(&h);
+    let on_bond = |h: &Window, i: usize| at(h, chain[i]).lerp(at(h, chain[i + 1]), 0.5);
+    run(&mut h, "repeat-round");
+    for i in [1, 3] {
+        let p = on_bond(&h, i);
+        click(&mut h, p);
+    }
+    let unit = |h: &Window| {
+        let groups: Vec<_> = h.state().editor.doc.sgroups.values().collect();
+        assert_eq!(groups.len(), 1);
+        (groups[0].atoms.clone(), groups[0].subscript.clone())
+    };
+    assert_eq!(unit(&h), (chain[2..4].to_vec(), "n".into()));
+
+    // With the select tool, by its middle, and let go well below the chain.
+    run(&mut h, "select-rectangle");
+    let (from, to) = (on_bond(&h, 3), on_bond(&h, 5) + vec2(0.0, 60.0));
+    drag(&mut h, from, to);
+    assert_eq!(unit(&h).0, chain[2..6]);
+
+    // The n is by the lower end of the right bracket.
+    let length = (at(&h, chain[1]) - at(&h, chain[0])).length();
+    let n = on_bond(&h, 5) + vec2(0.25, 0.8) * length;
+    click(&mut h, n);
+    assert!(matches!(h.state().dialog, Some(Dialog::SGroup(_))));
+    type_key(&mut h, "25");
+    press_key(&mut h, Key::Enter);
+    assert!(h.state().dialog.is_none());
+    assert_eq!(unit(&h), (chain[2..6].to_vec(), "25".into()));
 }

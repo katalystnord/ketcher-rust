@@ -7,7 +7,9 @@ use ketcher_core::model::{
     Atom, AtomList, Bond, BondKind, BondStereo, BondTopology, Id, Inversion, Radical,
 };
 
-use super::parts::{APPLY, Answer, combo, field, grid, number, outlined, query_field, row, window};
+use super::parts::{
+    self, APPLY, Answer, combo, field, grid, number, outlined, query_field, row, window,
+};
 use ketcher_core::scene::Item;
 
 use crate::app::Ketcher;
@@ -39,15 +41,7 @@ pub(super) fn label(app: &mut Ketcher, ctx: &Context, item: Item, text: &mut Str
             ui.add(theme::line(text).desired_width(276.0).hint_text("N, O-, 13C, OH, Ph, Boc"))
         });
         if ui.memory(|m| m.focused().is_none()) {
-            edit.request_focus();
-            // What is there is replaced by typing.
-            let mut state = egui::TextEdit::load_state(ui.ctx(), edit.id).unwrap_or_default();
-            let all = egui::text::CCursorRange::two(
-                egui::text::CCursor::new(0),
-                egui::text::CCursor::new(text.chars().count()),
-            );
-            state.cursor.set_char_range(Some(all));
-            state.store(ui.ctx(), edit.id);
+            parts::focus_all(ui, &edit, text);
         }
         let start = text.trim().to_lowercase();
         let mut chosen = None;

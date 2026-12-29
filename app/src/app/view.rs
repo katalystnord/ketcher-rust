@@ -184,6 +184,12 @@ impl Ketcher {
         }
         ui.ctx().set_cursor_icon(match self.editor.tool {
             _ if !over => egui::CursorIcon::Default,
+            Tool::Select(_) | Tool::Repeat(_) if self.editor.is_on_bracket() && down => {
+                egui::CursorIcon::Grabbing
+            }
+            Tool::Select(_) | Tool::Repeat(_) if self.editor.is_on_bracket() => {
+                egui::CursorIcon::Grab
+            }
             Tool::Select(_) if self.editor.hover.is_some() => egui::CursorIcon::PointingHand,
             Tool::Select(_) => egui::CursorIcon::Default,
             Tool::Text => egui::CursorIcon::Text,
