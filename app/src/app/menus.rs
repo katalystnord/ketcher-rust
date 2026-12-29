@@ -111,6 +111,15 @@ impl Ketcher {
         if bonds.iter().any(directed) && ui.button("Change Direction").clicked() {
             self.editor.edit(|s| bonds.iter().for_each(|b| s.turn_bond(*b)));
         }
+        if let ([bond], false) = (&bonds[..], self.is_macro) {
+            ui.menu_button("Turn Molecule", |ui| {
+                for (name, upright) in [("Bond Level", false), ("Bond Upright", true)] {
+                    if ui.button(name).clicked() {
+                        self.editor.edit(|s| s.straighten(*bond, upright));
+                    }
+                }
+            });
+        }
         if !(atoms.is_empty() && bonds.is_empty()) {
             ui.menu_button("Highlight", |ui| self.highlight_menu(ui, &chosen));
         }
@@ -278,6 +287,9 @@ impl Ketcher {
             }
         } else if ui.button("Edit S-Group...").clicked() {
             *ask = Some(Request::SGroup { id: Some(id), atoms, shape: None });
+        }
+        if self.editor.doc.can_unroll(id) && ui.button("Write Out Units...").clicked() {
+            self.dialog = Dialog::unroll(&self.editor.doc, id);
         }
         let name = if sup { "Remove Abbreviation" } else { "Remove S-Group" };
         if ui.button(name).clicked() {

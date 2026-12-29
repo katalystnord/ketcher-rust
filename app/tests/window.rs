@@ -1694,3 +1694,72 @@ fn the_s_group_button_holds_three_kinds_of_brackets() {
     let Some(Dialog::SGroup(form)) = &h.state().dialog else { panic!("no window") };
     assert_eq!(form.brackets(), Some(Brackets::Curly));
 }
+
+#[test]
+fn keys_walk_along_a_chain_and_repeat_a_label() {
+    let mut h = window();
+    h.state_mut().read(b"CCCCC", Purpose::Open);
+    wait(&mut h);
+    let ids = atoms(&h);
+    let first = at(&h, ids[0]);
+    point(&mut h, first);
+    assert_eq!(h.state().editor.hover, Some(Item::Atom(ids[0])));
+    press_key(&mut h, Key::ArrowRight);
+    press_key(&mut h, Key::ArrowRight);
+    assert_eq!(h.state().editor.hover, Some(Item::Atom(ids[2])));
+    // Without a label typed before, it is asked for.
+    press_key_with(&mut h, Modifiers::SHIFT, Key::Enter);
+    assert!(matches!(h.state().dialog, Some(Dialog::Label { .. })));
+    type_key(&mut h, "NH2");
+    press_key(&mut h, Key::Enter);
+    assert!(h.state().dialog.is_none());
+    press_key(&mut h, Key::ArrowRight);
+    press_key(&mut h, Key::ArrowRight);
+    press_key_with(&mut h, Modifiers::SHIFT, Key::Enter);
+    assert!(h.state().dialog.is_none());
+    let labels: String = h.state().editor.doc.atoms.values().map(|a| a.label.as_str()).collect();
+    assert_eq!(labels, "CCNCN");
+
+    // With a selection the same keys move it, by a pixel or by ten.
+    let before = h.state().editor.doc.pos(ids[0]);
+    h.state_mut().editor.selection = [Item::Atom(ids[0])].into();
+    press_key(&mut h, Key::ArrowUp);
+    press_key_with(&mut h, Modifiers::SHIFT, Key::ArrowLeft);
+    let pixel = 1.0 / h.state().settings.bond_length;
+    let moved = h.state().editor.doc.pos(ids[0]) - before;
+    assert!(moved.dist(v2(-10.0 * pixel, -pixel)) < 1e-9, "{moved:?}");
+}
+
+#[test]
+fn a_unit_is_written_out_from_the_menu() {
+    let mut h = window();
+    h.state_mut().read(b"FCOCl", Purpose::Open);
+    wait(&mut h);
+    let ids = atoms(&h);
+    let unit = [ids[1], ids[2]].into();
+    h.state_mut().editor.edit(|s| s.add_unit(&unit, Brackets::Round));
+    h.run_steps(3);
+    // The n is by the lower end of the right bracket.
+    let [o, cl] = [at(&h, ids[2]), at(&h, ids[3])];
+    let n = o.lerp(cl, 0.5) + vec2(0.25, 0.8) * (cl - o).length();
+    right_click(&mut h, n);
+    press_button(&mut h, "Write Out Units...");
+    assert!(matches!(h.state().dialog, Some(Dialog::Unroll { count: 3, .. })));
+    press_button(&mut h, "Apply");
+    let doc = &h.state().editor.doc;
+    assert_eq!((doc.atoms.len(), doc.bonds.len(), doc.sgroups.len()), (8, 7, 0));
+}
+
+#[test]
+fn a_bond_is_set_level_from_the_menu() {
+    let mut h = window();
+    press_button(&mut h, "Single Bond (1)");
+    click(&mut h, middle());
+    let ids = atoms(&h);
+    let half = at(&h, ids[0]).lerp(at(&h, ids[1]), 0.5);
+    right_click(&mut h, half);
+    press_button(&mut h, "Turn Molecule \u{23f5}");
+    press_button(&mut h, "Bond Upright");
+    let doc = &h.state().editor.doc;
+    assert!((doc.pos(ids[0]).x - doc.pos(ids[1]).x).abs() < 1e-9);
+}

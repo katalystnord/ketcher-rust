@@ -857,6 +857,8 @@ impl Struct {
     /// Move every point of a selection.
     fn map_selection(&mut self, sel: &Selection, f: &dyn Fn(Vec2) -> Vec2) {
         let atoms = self.atoms_of(sel);
+        let arrow = |i: &Item| if let Item::Arrow(a) = i { Some(*a) } else { None };
+        let ends = self.ends_after(&atoms, &sel.iter().filter_map(arrow).collect(), f);
         for a in &atoms {
             if let Some(a) = self.atoms.get_mut(*a) {
                 a.pos = f(a.pos);
@@ -911,6 +913,11 @@ impl Struct {
                 _ => {}
             }
         }
+        for (held, to) in ends {
+            if let Some(a) = self.arrows.get_mut(held.arrow) {
+                a.pos[held.end] = to;
+            }
+        }
     }
 
     pub fn move_by(&mut self, sel: &Selection, d: Vec2) {
@@ -923,25 +930,45 @@ impl Struct {
 
     /// Mirror a selection left to right, or top to bottom.
     pub fn flip(&mut self, sel: &Selection, center: Vec2, vertical: bool) {
-        self.map_selection(sel, &|p| {
+        let mirror = |p: Vec2| {
             if vertical { v2(p.x, 2.0 * center.y - p.y) } else { v2(2.0 * center.x - p.x, p.y) }
-        });
+        };
+        self.shift_selection(sel, &mirror, true);
+    }
+
+    /// Move every point of a selection, which may be mirrored by that.
+    pub(crate) fn shift_selection(
+        &mut self,
+        sel: &Selection,
+        f: &dyn Fn(Vec2) -> Vec2,
+        mirrored: bool,
+    ) {
         let atoms = self.atoms_of(sel);
+        // Mirroring reverses which side a curved arrow bends to.
+        let mut arrows: BTreeSet<Id> = BTreeSet::new();
+        if mirrored {
+            let none = BTreeSet::new();
+            let ends: Vec<Id> =
+                self.ends_after(&atoms, &none, f).into_iter().map(|(h, _)| h.arrow).collect();
+            let has_both = |a: &&Id| ends.iter().filter(|e| e == a).count() == 2;
+            arrows.extend(ends.iter().filter(has_both));
+            arrows.extend(sel.iter().filter_map(|i| match i {
+                Item::Arrow(a) => Some(*a),
+                _ => None,
+            }));
+        }
+        self.map_selection(sel, f);
+        if !mirrored {
+            return;
+        }
         for b in self.bonds.values_mut() {
             let inside = atoms.contains(&b.begin) && atoms.contains(&b.end);
             if inside && b.kind == BondKind::Single {
-                b.stereo = match b.stereo {
-                    BondStereo::Up => BondStereo::Down,
-                    BondStereo::Down => BondStereo::Up,
-                    other => other,
-                };
+                b.stereo = b.stereo.mirrored();
             }
         }
-        // Mirroring reverses which side a curved arrow bends to.
-        for item in sel {
-            if let Item::Arrow(i) = item
-                && let Some(a) = self.arrows.get_mut(*i)
-            {
+        for i in arrows {
+            if let Some(a) = self.arrows.get_mut(i) {
                 a.height = a.height.map(|h| -h);
             }
         }

@@ -65,6 +65,9 @@ impl Struct {
                     | Item::Image(_)
             )
         };
+        // Arrows that hold on to something go along with it.
+        let held: BTreeSet<Item> = self.held().iter().map(|h| Item::Arrow(h.arrow)).collect();
+        let alone = |i: &&Item| alone(i) && !held.contains(*i);
         pieces.extend(sel.iter().filter(alone).map(|i| Selection::from([*i])));
         let with_bounds = |p: Selection| self.selection_bounds(&p).map(|b| (p, b));
         pieces.into_iter().filter_map(with_bounds).collect()

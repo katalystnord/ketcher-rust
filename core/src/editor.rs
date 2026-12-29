@@ -188,7 +188,16 @@ pub struct Editor {
     /// Why what is being drawn cannot stay.
     refused: Option<&'static str>,
     on_bracket: bool,
+    /// The atom that arrow keys went to, until the pointer moves from here.
+    stepped: Option<(Id, Vec2)>,
+    at: Vec2,
+    /// What was typed on an atom last, to be put on others.
+    last_typed: Option<Typed>,
 }
+
+/// The least an atom has to lie in the direction of an arrow key: 0 is at a
+/// right angle to it.
+const AHEAD: f64 = 0.3;
 
 /// How near the middle of an attachment group picks it up.
 const REACH_OF_GROUP: f64 = 0.5;
@@ -242,6 +251,9 @@ impl Editor {
             options,
             hover: None,
             on_bracket: false,
+            stepped: None,
+            at: Vec2::default(),
+            last_typed: None,
             merge: Merge::default(),
             marquee: Vec::new(),
             link: None,
@@ -568,6 +580,7 @@ impl Editor {
 
     /// Put a typed label on an atom or in place of a collapsed group.
     pub fn set_typed(&mut self, item: Item, typed: Typed) {
+        self.last_typed = Some(typed.clone());
         match (typed, item) {
             (Typed::Group(template), _) => {
                 self.edit_with_tool(&Tool::Group { template, lone: false }, item);
@@ -581,6 +594,16 @@ impl Editor {
             }),
             (Typed::Atom(like), _) => self.edit_with_tool(&Tool::Atom(like), item),
         }
+    }
+
+    /// Put what was typed last on what is under the pointer. Returns whether
+    /// anything has been typed yet.
+    pub fn repeat_typed(&mut self) -> bool {
+        let Some(typed) = self.last_typed.clone() else { return false };
+        if let Some(item) = self.labelled_item() {
+            self.set_typed(item, typed);
+        }
+        true
     }
 
     /// Put the selected molecules in line.
@@ -969,7 +992,14 @@ impl Editor {
 
     /// Move without a button down.
     pub fn hover(&mut self, p: &Pointer) {
+        self.at = p.at;
         self.hover = self.find(p.at);
+        if self.hover.is_none()
+            && let Tool::Arrow(mode) = &self.tool
+            && mode.is_arc()
+        {
+            self.hover = self.doc.holder_at(p.at);
+        }
         if matches!(self.tool, Tool::Select(_)) {
             self.hover = self.hover.map(|i| self.group_at(i, p.at));
         }
@@ -992,12 +1022,60 @@ impl Editor {
             _ => None,
         };
         self.merge = Merge::default();
+        self.keep_step(p.at);
+    }
+
+    /// What the arrow keys went to stays while the pointer rests.
+    fn keep_step(&mut self, at: Vec2) {
+        self.stepped =
+            self.stepped.filter(|(a, p)| p.dist(at) < 1e-6 && self.doc.atoms.contains(*a));
+        if let Some((atom, _)) = self.stepped {
+            self.hover = Some(Item::Atom(atom));
+            self.on_bracket = false;
+        }
     }
 
     pub fn leave(&mut self) {
         self.hover = None;
         self.on_bracket = false;
         self.ghost = None;
+        self.keep_step(self.at);
+    }
+
+    /// Go from the atom or bond under the pointer to the next atom that way.
+    /// Returns whether there is one.
+    pub fn step(&mut self, toward: Vec2) -> bool {
+        let doc = &self.doc;
+        let (from, near) = match self.hover {
+            Some(Item::Atom(a)) => {
+                let bonds = doc.bonds_of(a).into_iter().filter_map(|b| doc.bonds.get(b));
+                (doc.pos(a), bonds.map(|b| b.other(a)).collect())
+            }
+            Some(Item::Bond(b)) => match doc.bonds.get(b) {
+                Some(b) => (doc.pos(b.begin).lerp(doc.pos(b.end), 0.5), vec![b.begin, b.end]),
+                None => return false,
+            },
+            _ => return false,
+        };
+        let ahead = |a: Id| (doc.pos(a) - from).normalized().dot(toward);
+        let near = near.into_iter().filter(|a| doc.contracted_group_of(*a).is_none());
+        let best = near.map(|a| (ahead(a), a)).filter(|(d, _)| *d > AHEAD);
+        // Of two that are as good, the upper or left one.
+        let order = |a: Id| doc.pos(a).x + doc.pos(a).y;
+        let best = best.max_by(|a, b| {
+            let is_same = (a.0 - b.0).abs() < 1e-3;
+            if is_same { order(b.1).total_cmp(&order(a.1)) } else { a.0.total_cmp(&b.0) }
+        });
+        let Some((_, atom)) = best else { return false };
+        self.stepped = Some((atom, self.at));
+        self.hover = Some(Item::Atom(atom));
+        true
+    }
+
+    /// Move what is selected.
+    pub fn nudge(&mut self, d: Vec2) {
+        let sel = self.selection.clone();
+        self.edit(|s| s.move_by(&sel, d));
     }
 
     pub fn press(&mut self, p: &Pointer) {
@@ -1189,6 +1267,10 @@ impl Editor {
             Drag::Resize(h) => {
                 self.doc = g.base.clone();
                 resize(&mut self.doc, h, p);
+                if let Handle::ArrowEnd(id, end) = h {
+                    let held = self.doc.held().into_iter().find(|h| (h.arrow, h.end) == (id, end));
+                    self.hover = Some(held.map_or(Item::Arrow(id), |h| h.by));
+                }
                 self.refresh();
             }
             Drag::Tool => {
@@ -1351,10 +1433,16 @@ impl Editor {
                 self.drag_template(item, g.start, p, &template, false);
             }
             Tool::Arrow(mode) => {
-                let end = arrow_end(g.start, p.at, p.ctrl);
-                let v = end - g.start;
-                let end = if v.len() < 0.5 { g.start + Vec2::from_angle(v.angle()) } else { end };
-                self.doc.arrows.add(new_arrow(mode, g.start, end));
+                let start = if mode.is_arc() { self.doc.arrow_spot(g.start) } else { g.start };
+                self.hover = self.doc.holder_at(p.at).filter(|_| mode.is_arc());
+                let end = if self.hover.is_some() {
+                    self.doc.arrow_spot(p.at)
+                } else {
+                    arrow_end(start, p.at, p.ctrl)
+                };
+                let v = end - start;
+                let end = if v.len() < 0.5 { start + Vec2::from_angle(v.angle()) } else { end };
+                self.doc.arrows.add(new_arrow(mode, start, end));
             }
             Tool::MultitailArrow => {
                 let r = Rect::new(g.start, p.at);
@@ -1751,7 +1839,8 @@ impl Editor {
             }
             Tool::Plus => drop(self.doc.pluses.add(p.at)),
             Tool::Arrow(mode) => {
-                self.doc.arrows.add(new_arrow(mode, p.at, p.at + v2(1.0, 0.0)));
+                let start = if mode.is_arc() { self.doc.arrow_spot(p.at) } else { p.at };
+                self.doc.arrows.add(new_arrow(mode, start, start + v2(1.0, 0.0)));
             }
             Tool::MultitailArrow => {
                 self.doc.multitail_arrows.add(new_multitail(p.at, p.at + v2(1.5, 1.0)));
@@ -2024,8 +2113,10 @@ fn dist_to_shape(p: Vec2, s: &Shape) -> f64 {
 fn resize(s: &mut Struct, handle: Handle, p: &Pointer) {
     match handle {
         Handle::ArrowEnd(id, end) => {
+            let is_arc = s.arrows.get(id).is_some_and(|a| a.mode.is_arc());
+            let spot = s.holder_at(p.at).filter(|_| is_arc).map(|_| s.arrow_spot(p.at));
             if let Some(a) = s.arrows.get_mut(id) {
-                let to = arrow_end(a.pos[1 - end], p.at, p.ctrl);
+                let to = spot.unwrap_or_else(|| arrow_end(a.pos[1 - end], p.at, p.ctrl));
                 if to.dist(a.pos[1 - end]) > 0.1 {
                     a.pos[end] = to;
                 }

@@ -21,6 +21,7 @@ use ketcher_core::model::{BondTopology, Id, RGroup, SGroup, SGroupKind, Struct};
 use ketcher_core::monomers::{Kinds, LinkEnd};
 use ketcher_core::polymer::{Chain, Unit};
 use ketcher_core::scene::Item;
+use ketcher_core::unroll;
 use ketcher_indigo::Properties;
 
 use crate::app::Ketcher;
@@ -97,6 +98,11 @@ pub enum Dialog {
     Label {
         item: Item,
         text: String,
+    },
+    /// How many units of a polymer to write out.
+    Unroll {
+        group: Id,
+        count: u32,
     },
     Values {
         values: Option<Box<Properties>>,
@@ -177,6 +183,12 @@ impl Dialog {
             _ => None,
         };
         Dialog::Label { item, text: text.unwrap_or_default() }
+    }
+    /// Starts from the n that is drawn, if it is a number.
+    pub fn unroll(s: &Struct, group: Id) -> Option<Dialog> {
+        let drawn = s.sgroups.get(group)?.subscript.trim().parse().ok();
+        let count = drawn.filter(|n| (1..=unroll::MOST).contains(n)).unwrap_or(3);
+        Some(Dialog::Unroll { group, count })
     }
     pub fn chains(chains: Vec<Chain>) -> Dialog {
         // The n that is drawn, if it is a number.
@@ -335,6 +347,7 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
         Dialog::Automap { mode } => checks::automap(app, ctx, mode),
         Dialog::Check { on, results } => checks::check(app, ctx, on, results),
         Dialog::Label { item, text } => atoms::label(app, ctx, *item, text),
+        Dialog::Unroll { group, count } => groups::unroll(app, ctx, *group, count),
         Dialog::Values { values, decimals } => checks::values(ctx, values, decimals),
         Dialog::Chains { chains, decimals } => checks::chains(ctx, chains, decimals),
         Dialog::Settings { form, tab, trouble } => settings::settings(app, ctx, form, tab, trouble),

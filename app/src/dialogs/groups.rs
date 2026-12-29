@@ -357,6 +357,26 @@ pub(super) fn logic(
     answer == Answer::Stay
 }
 
+/// How many units to write out.
+pub(super) fn unroll(app: &mut Ketcher, ctx: &Context, group: Id, count: &mut u32) -> bool {
+    let answer = window(ctx, "Write Out Units", 260.0, APPLY, true, |ui| {
+        grid(ui, "unroll", |ui| {
+            row(ui, "Number of units", |ui| {
+                ui.add(egui::DragValue::new(count).range(1..=ketcher_core::unroll::MOST))
+            });
+        });
+        Answer::Stay
+    });
+    if answer == Answer::Apply {
+        let mut done = Ok(());
+        app.editor.edit(|s| done = s.unroll(group, *count));
+        if let Err(why) = done {
+            app.dialog = Some(super::Dialog::message("Write Out Units", why));
+        }
+    }
+    answer == Answer::Stay
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

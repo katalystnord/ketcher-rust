@@ -4,7 +4,7 @@ use egui::{Context, Event, Key, Modifiers};
 use ketcher_core::create::Draft;
 use ketcher_core::editor::{SelectMode, Tool};
 use ketcher_core::elements::element;
-use ketcher_core::geom::Vec2;
+use ketcher_core::geom::{Vec2, v2};
 use ketcher_core::ket;
 use ketcher_core::model::{Atom, BondKind, BondStereo, Brackets, ShapeMode, Struct};
 use ketcher_core::polymer;
@@ -249,6 +249,7 @@ const KEYS: &[(Modifiers, Key, &[&str])] = &[
     (Modifiers::ALT, Key::V, &["transform-flip-v"]),
     (Modifiers::ALT, Key::T, &["text"]),
     (Modifiers::SHIFT, Key::Tab, SELECTS),
+    (Modifiers::SHIFT, Key::Enter, &["repeat-label"]),
     (Modifiers::NONE, Key::Enter, &["type-label"]),
     (Modifiers::NONE, Key::Delete, &["erase"]),
     (Modifiers::NONE, Key::Backspace, &["erase"]),
@@ -483,7 +484,9 @@ impl Ketcher {
                 });
             }
             "grow-dimethyl" => self.editor.grow_dimethyl(),
-            "type-label" => {
+            "repeat-label" if self.editor.repeat_typed() => {}
+            // Nothing has been typed yet that could be repeated.
+            "type-label" | "repeat-label" => {
                 if let Some(item) = self.editor.labelled_item() {
                     self.dialog = Some(Dialog::label(&self.editor.doc, item));
                 }
@@ -570,6 +573,31 @@ impl Ketcher {
         ids.iter().position(same).map_or(ids[0], |i| ids[(i + 1) % ids.len()])
     }
 
+    /// They move what is selected by a pixel, or by ten with Shift. Without a
+    /// selection they go from atom to atom.
+    fn arrow_keys(&mut self, ctx: &Context) {
+        let ways = [
+            (Key::ArrowLeft, v2(-1.0, 0.0)),
+            (Key::ArrowRight, v2(1.0, 0.0)),
+            (Key::ArrowUp, v2(0.0, -1.0)),
+            (Key::ArrowDown, v2(0.0, 1.0)),
+        ];
+        for (key, way) in ways {
+            let is_far = ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, key));
+            if !is_far && !ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key))
+                || self.editor.is_dragging()
+            {
+                continue;
+            }
+            if self.editor.selection.is_empty() {
+                self.editor.step(way);
+            } else {
+                let pixels = if is_far { 10.0 } else { 1.0 };
+                self.editor.nudge(way * (pixels / self.settings.bond_length));
+            }
+        }
+    }
+
     pub(super) fn keys(&mut self, ctx: &Context) {
         if self.dialog.is_some() || ctx.egui_wants_keyboard_input() {
             return;
@@ -590,6 +618,7 @@ impl Ketcher {
         if ctx.input_mut(|i| i.consume_key(Modifiers::ALT | Modifiers::SHIFT, Key::C)) {
             self.arrange_ring();
         }
+        self.arrow_keys(ctx);
         for (modifiers, key, ids) in KEYS {
             if ctx.input_mut(|i| i.consume_key(*modifiers, *key)) {
                 self.shortcut(ctx, ids);

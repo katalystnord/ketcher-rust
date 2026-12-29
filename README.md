@@ -10,8 +10,10 @@ library, RNA builder and sequence typing. [PORTING.md](PORTING.md) goes through
 it part by part.
 
 Repeating units of polymers can be drawn by clicking two bonds with the S-Group
-tool. Other additions to Ketcher are the weights of polymer chains, keys that
-grow rings, typed groups such as Boc, aligning, journal styles and PDF.
+tool, and written out as a whole chain. Other additions to Ketcher are the
+weights of polymer chains, keys that grow rings or go from atom to atom, typed
+groups such as Boc, turning a molecule until a bond is level, curved arrows that
+stay at their atoms and bonds, aligning, journal styles and PDF.
 
 ## Installing
 

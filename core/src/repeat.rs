@@ -65,7 +65,7 @@ fn is_crossing(atoms: &BTreeSet<Id>, b: &crate::model::Bond) -> bool {
 
 impl Struct {
     /// Where an atom is seen: those of a collapsed group are all in one place.
-    fn seen_pos(&self, atom: Id) -> Vec2 {
+    pub(crate) fn seen_pos(&self, atom: Id) -> Vec2 {
         let group = self.contracted_group_of(atom).and_then(|g| self.sgroups.get(g));
         group.map_or_else(|| self.pos(atom), |g| self.contracted_pos(g))
     }

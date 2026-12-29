@@ -311,6 +311,7 @@ impl Ketcher {
                                 s.rescale();
                             }
                             s.keep_brackets(&self.editor.doc);
+                            s.keep_held(&self.editor.doc);
                             self.editor.edit(|doc| *doc = s);
                             self.editor.selection.clear();
                             self.center_soon = rescale || self.is_macro;

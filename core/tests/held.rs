@@ -1,0 +1,160 @@
+//! Curved arrows that go along with atoms and bonds, and moving by keys.
+
+use ketcher_core::edit::Selection;
+use ketcher_core::editor::*;
+use ketcher_core::geom::{Vec2, v2};
+use ketcher_core::label;
+use ketcher_core::model::*;
+use ketcher_core::scene::{Item, Options};
+
+const ARC: ArrowMode = ArrowMode::ArcFilledTriangle;
+
+/// Two molecules of two atoms, with an arrow from the bond of one to an atom
+/// of the other.
+fn attack() -> Struct {
+    let mut s = Struct::default();
+    for (i, x) in [0.0, 1.0, 4.0, 5.0].into_iter().enumerate() {
+        s.atoms.add(Atom::new("C", v2(x, 0.0)));
+        if i % 2 == 1 {
+            let i = i as u32;
+            s.bonds.add(Bond::new(i - 1, i, BondKind::Single, BondStereo::None));
+        }
+    }
+    s.arrows.add(Arrow { mode: ARC, pos: [v2(0.5, 0.0), v2(4.0, -0.3)], height: Some(1.0) });
+    s
+}
+fn ends(s: &Struct) -> [Vec2; 2] {
+    s.arrows.values().next().unwrap().pos
+}
+fn are(s: &Struct, wanted: [Vec2; 2]) {
+    let is = ends(s);
+    assert!(is.iter().zip(wanted).all(|(a, b)| a.dist(b) < 1e-9), "{is:?} is not {wanted:?}");
+}
+fn atoms(ids: &[Id]) -> Selection {
+    ids.iter().copied().map(Item::Atom).collect()
+}
+fn pointer(at: Vec2) -> Pointer {
+    Pointer { at, ..Pointer::default() }
+}
+
+#[test]
+fn ends_go_along_with_what_they_are_at() {
+    let mut s = attack();
+    s.move_by(&atoms(&[0, 1]), v2(0.0, 2.0));
+    are(&s, [v2(0.5, 2.0), v2(4.0, -0.3)]);
+    s.move_by(&atoms(&[2]), v2(1.0, 0.0));
+    are(&s, [v2(0.5, 2.0), v2(5.0, -0.3)]);
+    // One atom of a bond takes the middle of it half as far.
+    s.move_by(&atoms(&[1]), v2(1.0, 0.0));
+    are(&s, [v2(1.0, 2.0), v2(5.0, -0.3)]);
+    // A molecule and the arrow: the other end stays at its atom.
+    s.move_by(&[Item::Atom(0), Item::Atom(1), Item::Arrow(0)].into(), v2(0.0, 1.0));
+    are(&s, [v2(1.0, 3.0), v2(5.0, -0.3)]);
+    // Everything, or only the arrow: as ever.
+    s.move_by(&s.clone().select_all(), v2(1.0, 0.0));
+    are(&s, [v2(2.0, 3.0), v2(6.0, -0.3)]);
+    s.move_by(&[Item::Arrow(0)].into(), v2(0.0, 5.0));
+    are(&s, [v2(2.0, 8.0), v2(6.0, 4.7)]);
+}
+
+#[test]
+fn straight_arrows_stay() {
+    let mut s = attack();
+    s.arrows.get_mut(0).unwrap().mode = ArrowMode::OpenAngle;
+    s.move_by(&atoms(&[0, 1, 2, 3]), v2(0.0, 2.0));
+    are(&s, [v2(0.5, 0.0), v2(4.0, -0.3)]);
+}
+
+#[test]
+fn a_mirror_bends_them_the_other_way() {
+    let mut s = attack();
+    s.flip(&atoms(&[0, 1, 2, 3]), v2(2.5, 0.0), true);
+    are(&s, [v2(0.5, 0.0), v2(4.0, 0.3)]);
+    assert_eq!(s.arrows.get(0).unwrap().height, Some(-1.0));
+    // With the arrow selected it is turned over once, not twice.
+    s.flip(&s.clone().select_all(), v2(2.5, 0.0), true);
+    assert_eq!(s.arrows.get(0).unwrap().height, Some(1.0));
+}
+
+#[test]
+fn they_are_found_again_after_layout() {
+    let before = attack();
+    let mut after = before.clone();
+    for a in after.atoms.values_mut() {
+        a.pos = a.pos + v2(3.0, 1.0);
+    }
+    after.keep_held(&before);
+    are(&after, [v2(3.5, 1.0), v2(7.0, 0.7)]);
+}
+
+#[test]
+fn a_drawn_arrow_starts_on_the_middle_of_a_bond() {
+    let mut s = attack();
+    s.arrows = Pool::default();
+    let mut e = Editor::new(s, Options::default());
+    e.choose(Tool::Arrow(ARC));
+    e.hover(&pointer(v2(0.6, 0.2)));
+    assert_eq!(e.hover, Some(Item::Bond(0)));
+    e.press(&pointer(v2(0.6, 0.2)));
+    e.drag(&pointer(v2(4.1, -0.3)), 0.025);
+    assert_eq!(e.hover, Some(Item::Atom(2)));
+    e.release(&pointer(v2(4.1, -0.3)));
+    are(&e.doc, [v2(0.5, 0.0), v2(4.1, -0.3)]);
+    // An end is dragged to something else.
+    e.choose(Tool::Select(SelectMode::Rectangle));
+    e.press(&pointer(v2(4.1, -0.3)));
+    if e.is_dragging() {
+        unreachable!("nothing has moved yet");
+    }
+    e.cancel();
+    e.selection = [Item::Arrow(0)].into();
+    e.choose(Tool::Arrow(ARC));
+    e.press(&pointer(v2(4.1, -0.3)));
+    e.drag(&pointer(v2(4.6, 0.1)), 0.025);
+    e.release(&pointer(v2(4.6, 0.1)));
+    are(&e.doc, [v2(0.5, 0.0), v2(4.5, 0.0)]);
+}
+
+#[test]
+fn keys_go_from_atom_to_atom() {
+    let mut s = Struct::default();
+    for (x, y) in [(0.0, 0.0), (0.866, 0.5), (1.732, 0.0), (0.866, 1.5)] {
+        s.atoms.add(Atom::new("C", v2(x, y)));
+    }
+    for (a, b) in [(0, 1), (1, 2), (1, 3)] {
+        s.bonds.add(Bond::new(a, b, BondKind::Single, BondStereo::None));
+    }
+    let mut e = Editor::new(s, Options::default());
+    let [left, right, up, down] = [v2(-1.0, 0.0), v2(1.0, 0.0), v2(0.0, -1.0), v2(0.0, 1.0)];
+    assert!(!e.step(right), "from nowhere");
+    let at = pointer(v2(0.0, 0.0));
+    e.hover(&at);
+    for (way, atom) in [(right, 1), (down, 3), (up, 1), (right, 2), (left, 1), (left, 0)] {
+        assert!(e.step(way));
+        // The pointer still rests where it was.
+        e.hover(&at);
+        assert_eq!(e.hover, Some(Item::Atom(atom)));
+    }
+    assert!(!e.step(left));
+    // A key works on the atom gone to, which stays the one.
+    e.step(right);
+    e.use_on_hover(&Tool::Atom(Box::new(Atom::new("N", Vec2::default()))));
+    assert_eq!(e.doc.atoms.get(1).unwrap().label, "N");
+    e.hover(&at);
+    assert_eq!(e.hover, Some(Item::Atom(1)));
+    e.hover(&pointer(v2(0.05, 0.0)));
+    assert_eq!(e.hover, Some(Item::Atom(0)));
+}
+
+#[test]
+fn the_last_label_is_repeated() {
+    let mut e = Editor::new(attack(), Options::default());
+    e.hover(&pointer(v2(0.0, 0.0)));
+    assert!(!e.repeat_typed());
+    e.set_typed(Item::Atom(0), label::read("NH3+", &[], true).unwrap());
+    e.hover(&pointer(v2(5.0, 0.0)));
+    assert!(e.repeat_typed());
+    let labels: Vec<(&str, i32)> =
+        e.doc.atoms.values().map(|a| (a.label.as_str(), a.charge)).collect();
+    assert_eq!(labels, [("N", 1), ("C", 0), ("C", 0), ("N", 1)]);
+}
