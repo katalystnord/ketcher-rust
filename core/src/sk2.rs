@@ -22,14 +22,14 @@ const UNITS_PER_POINT: f64 = 300.0 / 72.0;
 const PIXELS_PER_BOND: f64 = 40.0;
 /// Groups in groups, and structures in labels, are not nested deeper.
 const DEEPEST: usize = 16;
-const NATURAL: i16 = 32766;
+/// Without an isotope the number is far larger.
+const MAX_ISOTOPE: i16 = 999;
 /// Straight pieces for one of a curve.
 const CURVE_STEPS: u32 = 8;
 
 const OBJECT: &str = "an embedded object";
 const DAMAGED: &str = "something that is damaged";
 const UNKNOWN: &str = "something of an unknown kind";
-const TO_CENTER: &str = "a bond to the middle of a ring";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sk2Error {
@@ -346,7 +346,7 @@ impl RawAtom {
         let element = b.i16()?;
         b.u8()?;
         let charge = b.i8()?.into();
-        let isotope = Some(b.i16()?).filter(|i| *i != NATURAL && *i > 0).map(i32::from);
+        let isotope = Some(b.i16()?).filter(|i| (1..=MAX_ISOTOPE).contains(i)).map(i32::from);
         b.short()?;
         let at = b.point()?;
         b.take(4)?;
@@ -671,7 +671,7 @@ impl Page {
         if b.bool()? {
             b.point()?;
         }
-        let (min, max) = (b.point()?, b.point()?);
+        let place = Rect::new(b.point()?, b.point()?);
         b.take(8 + 32 + 3)?;
         let count = b.i32()?;
         b.i32()?;
@@ -721,7 +721,7 @@ impl Page {
                 ..TextRun::default()
             });
         }
-        let (pos, size) = (min + self.offset, max - min);
+        let (pos, size) = (place.min + self.offset, place.max - place.min);
         let text = Text { pos, size, paragraphs };
         match text.plain().trim() {
             "" => {}
@@ -792,14 +792,8 @@ impl Page {
                 continue;
             }
             let group = doc.attachment_groups.add(AttachmentGroup { atoms });
-            let bonded = others.iter().filter(|a| {
-                doc.add_haptic([HapticEnd::Atom(**a), HapticEnd::Group(group)]).is_some()
-            });
-            if bonded.count() < others.len() {
-                doc.attachment_groups.retain(|g, _| {
-                    g != group || doc.haptics.values().any(|h| h.group() == Some(group))
-                });
-                self.drawing.left_out.insert(TO_CENTER);
+            for a in others {
+                doc.add_haptic([HapticEnd::Atom(a), HapticEnd::Group(group)]);
             }
         }
     }
