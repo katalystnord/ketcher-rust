@@ -40,11 +40,10 @@ impl Arrange {
 }
 
 impl Struct {
-    /// What of a selection moves as one: whole molecules, and each other thing.
-    pub fn pieces_of(&self, sel: &Selection) -> Vec<(Selection, Rect)> {
-        let atoms = self.atoms_of(sel);
+    /// The atoms that move together. A metal and what it is bonded to all at once
+    /// do, too.
+    pub(crate) fn molecules(&self) -> Vec<BTreeSet<Id>> {
         let mut molecules = self.components();
-        // A metal and what it is bonded to all at once move together.
         for h in self.haptics.values() {
             let held: BTreeSet<Id> = h.atoms().collect();
             let (joined, rest) = molecules.into_iter().partition(|m| !m.is_disjoint(&held));
@@ -52,7 +51,13 @@ impl Struct {
             let joined: Vec<BTreeSet<Id>> = joined;
             molecules.push(joined.into_iter().flatten().collect());
         }
-        let molecules = molecules.into_iter().filter(|m| !m.is_disjoint(&atoms));
+        molecules
+    }
+
+    /// What of a selection moves as one: whole molecules, and each other thing.
+    pub fn pieces_of(&self, sel: &Selection) -> Vec<(Selection, Rect)> {
+        let atoms = self.atoms_of(sel);
+        let molecules = self.molecules().into_iter().filter(|m| !m.is_disjoint(&atoms));
         let mut pieces: Vec<Selection> = molecules.map(|m| self.selection_of(&m)).collect();
         let alone = |i: &&Item| {
             matches!(
@@ -79,6 +84,8 @@ impl Struct {
             return;
         }
         let Some(all) = pieces.iter().map(|p| p.1).reduce(Rect::union) else { return };
+        // On their way, molecules pass the arrows of others.
+        let before = self.clone();
         if !matches!(how, Arrange::Across | Arrange::Down) {
             for (piece, b) in &pieces {
                 let d = match how {
@@ -91,6 +98,7 @@ impl Struct {
                 };
                 self.move_by(piece, d);
             }
+            self.follow(&before);
             return;
         }
         let along = |v: Vec2| if how == Arrange::Across { v.x } else { v.y };
@@ -104,5 +112,6 @@ impl Struct {
             self.move_by(piece, if how == Arrange::Across { v2(d, 0.0) } else { v2(0.0, d) });
             at += size(b) + gap;
         }
+        self.follow(&before);
     }
 }

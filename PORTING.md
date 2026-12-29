@@ -67,7 +67,8 @@ Compared with Ketcher 3.23.0-rc.1.
 - **Writing out units.** The menu of the brackets, or of the n, puts a chain of so
   many units in place of one, up to 200.
 - **Moving by keys.** Without a selection the arrow keys go from the atom or bond
-  under the pointer to the next one. `Shift+Enter` gives an atom the label typed last.
+  under the pointer to the next one. `Shift+Enter` gives an atom the label that was
+  given last.
 - **Bond level or upright.** The menu of a bond turns its molecule until it is.
 - **Curved arrows that hold on.** An end of a curved arrow that is near an atom, or
   the middle of a bond, goes along when that is moved, turned or laid out. Files say

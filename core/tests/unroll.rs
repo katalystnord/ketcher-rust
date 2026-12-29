@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use ketcher_core::geom::{Vec2, v2};
 use ketcher_core::model::*;
-use ketcher_core::unroll::{MOST, RING, UNKNOWN, UNLIKE};
+use ketcher_core::unroll::{MOST, RING, UNKNOWN, UNLIKE, WEDGES};
 use ketcher_core::{ket, repeat::NO_UNIT};
 
 /// A zigzag with these labels.
@@ -160,4 +160,93 @@ fn a_bond_is_set_level_or_upright() {
     s.straighten(0, true);
     assert!((s.pos(0).x - s.pos(1).x).abs() < 1e-9);
     assert_eq!(s.pos(other), v2(9.0, 9.0));
+}
+
+/// N-C(F)-O with a unit of C and F, and a wedge on one of its bonds.
+fn chiral(bond: Id, ends: [Id; 2]) -> (Struct, Id) {
+    let mut s = chain(&["N", "C", "O"]);
+    let side = s.atoms.add(Atom::new("F", v2(0.866, 1.5)));
+    s.bonds.add(Bond::new(1, side, BondKind::Single, BondStereo::None));
+    let b = s.bonds.get_mut(bond).unwrap();
+    (b.begin, b.end, b.stereo) = (ends[0], ends[1], BondStereo::Up);
+    s.update_stereo(&[1]);
+    let g = unit(&mut s, &[1, side]);
+    (s, g)
+}
+/// On which side of the paper N, O and F go around each carbon, seen from the
+/// one with the wedge: the same number for the same hand.
+fn hands(s: &Struct) -> Vec<bool> {
+    let mut out = Vec::new();
+    for b in s.bonds.values().filter(|b| b.stereo != BondStereo::None) {
+        let c = b.begin;
+        // Along the chain: what comes before it, what comes after it, and F.
+        let near: Vec<Id> =
+            s.bonds_of(c).into_iter().map(|b| s.bonds.get(b).unwrap().other(c)).collect();
+        let f = *near.iter().find(|a| s.atoms.get(**a).unwrap().label == "F").unwrap();
+        let mut rest: Vec<Id> = near.into_iter().filter(|a| *a != f).collect();
+        rest.sort_by(|a, b| s.pos(*a).x.total_cmp(&s.pos(*b).x));
+        let [p, q, r] = [rest[0], rest[1], f].map(|a| s.pos(a) - s.pos(c));
+        let is_clockwise = (q - p).x * (r - p).y - (q - p).y * (r - p).x > 0.0;
+        out.push(is_clockwise == (b.stereo == BondStereo::Up));
+    }
+    out
+}
+
+#[test]
+fn stereocenters_keep_their_hand_in_every_unit() {
+    // The wedge on the bond after the unit, on the one before it, and on its own.
+    for (bond, ends) in [(1, [1, 2]), (0, [1, 0]), (2, [1, 3])] {
+        for n in 1..6 {
+            let (mut s, g) = chiral(bond, ends);
+            let before = hands(&s);
+            s.unroll(g, n).unwrap();
+            assert_eq!(hands(&s), vec![before[0]; n as usize], "{bond} {n}");
+        }
+    }
+}
+
+#[test]
+fn a_wedge_from_outside_is_not_copied() {
+    let mut s = chain(&["N", "C", "C", "C", "Br"]);
+    let side = s.atoms.add(Atom::new("F", v2(3.0 * 0.866, 1.5)));
+    s.bonds.add(Bond::new(3, side, BondKind::Single, BondStereo::None));
+    let b = s.bonds.get_mut(2).unwrap();
+    (b.begin, b.end, b.stereo) = (3, 2, BondStereo::Up);
+    s.update_stereo(&[3]);
+    let g = unit(&mut s, &[1, 2]);
+    s.unroll(g, 3).unwrap();
+    let wedges: Vec<Id> =
+        s.bonds.values().filter(|b| b.stereo != BondStereo::None).map(|b| b.begin).collect();
+    assert_eq!(wedges, [3]);
+    assert_eq!(s.atoms.values().filter(|a| a.stereo_label.is_some()).count(), 1);
+}
+
+#[test]
+fn two_wedges_do_not_fit_on_one_bond() {
+    let (mut s, g) = chiral(1, [1, 2]);
+    let b = s.bonds.get_mut(0).unwrap();
+    (b.begin, b.end, b.stereo) = (1, 0, BondStereo::Down);
+    let before = s.clone();
+    assert_eq!(s.unroll(g, 2), Err(WEDGES));
+    assert_eq!(s, before);
+}
+
+#[test]
+fn other_molecules_are_left_alone() {
+    let mut s = chain(&["F", "C", "O", "Cl"]);
+    let other = s.atoms.add(Atom::new("C", v2(9.0, 9.0)));
+    s.atoms.get_mut(other).unwrap().stereo_label = Some("abs".into());
+    let g = unit(&mut s, &[1, 2]);
+    s.unroll(g, 3).unwrap();
+    assert!(s.atoms.get(other).unwrap().stereo_label.is_some());
+}
+
+#[test]
+fn a_bond_to_a_folded_group_is_set_level_as_it_is_seen() {
+    let mut s = chain(&["C", "C", "O", "O"]);
+    let folded = SGroup::new(SGroupKind::Superatom, vec![1, 2, 3]);
+    let g = s.sgroups.add(SGroup { name: "CO2H".into(), ..folded });
+    s.straighten(0, false);
+    let seen = s.contracted_pos(s.sgroups.get(g).unwrap());
+    assert!((s.pos(0).y - seen.y).abs() < 1e-9);
 }

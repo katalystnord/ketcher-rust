@@ -1,5 +1,6 @@
 //! Curved arrows that go along with atoms and bonds, and moving by keys.
 
+use ketcher_core::arrange::Arrange;
 use ketcher_core::edit::Selection;
 use ketcher_core::editor::*;
 use ketcher_core::geom::{Vec2, v2};
@@ -208,4 +209,64 @@ fn a_label_from_a_key_or_a_tool_is_repeated_too() {
     e.hover(&pointer(places[3]));
     assert!(e.repeat_label());
     assert_eq!(labels(&e), "NNSS");
+}
+
+#[test]
+fn a_label_from_a_tool_leaves_the_charge() {
+    let mut s = attack();
+    s.atoms.get_mut(1).unwrap().charge = 1;
+    let mut e = Editor::new(s, Options::default());
+    e.hover(&pointer(v2(0.0, 0.0)));
+    e.use_on_hover(&Tool::Atom(Box::new(Atom::new("N", Vec2::default()))));
+    e.hover(&pointer(v2(1.0, 0.0)));
+    assert!(e.repeat_label());
+    let a = e.doc.atoms.get(1).unwrap();
+    assert_eq!((a.label.as_str(), a.charge), ("N", 1));
+}
+
+#[test]
+fn hydrogens_hold_arrows_through_layout() {
+    let mut s = Struct::default();
+    for (label, x) in [("O", 0.0), ("H", 3.0), ("Br", 4.0)] {
+        s.atoms.add(Atom::new(label, v2(x, 0.0)));
+    }
+    s.bonds.add(Bond::new(1, 2, BondKind::Single, BondStereo::None));
+    let arc = |a, b| Arrow { mode: ARC, pos: [a, b], height: Some(1.0) };
+    s.arrows.add(arc(v2(0.0, -0.3), v2(3.0, -0.3)));
+    s.arrows.add(arc(v2(3.5, 0.0), v2(4.0, -0.3)));
+    let mut after = s.without_held();
+    for (i, p) in [v2(10.0, 5.0), v2(12.0, 9.0), v2(12.0, 10.0)].into_iter().enumerate() {
+        after.atoms.get_mut(i as u32).unwrap().pos = p;
+    }
+    after.put_held_back(&s);
+    let ends: Vec<[Vec2; 2]> = after.arrows.values().map(|a| a.pos).collect();
+    let wanted = [[v2(10.0, 4.7), v2(12.0, 8.7)], [v2(12.0, 9.5), v2(12.0, 9.7)]];
+    let same = ends.iter().flatten().zip(wanted.iter().flatten()).all(|(a, b)| a.dist(*b) < 1e-9);
+    assert!(same, "{ends:?}");
+}
+
+#[test]
+fn an_arrow_can_go_from_a_bond_to_its_own_atom() {
+    let mut s = attack();
+    s.arrows = Pool::default();
+    let mut e = Editor::new(s, Options::default());
+    e.choose(Tool::Arrow(ARC));
+    e.hover(&pointer(v2(0.5, 0.05)));
+    e.press(&pointer(v2(0.5, 0.05)));
+    e.drag(&pointer(v2(0.85, 0.0)), 0.025);
+    e.release(&pointer(v2(0.85, 0.0)));
+    are(&e.doc, [v2(0.5, 0.0), v2(1.0, 0.0)]);
+}
+
+#[test]
+fn arranged_molecules_do_not_take_arrows_of_others() {
+    let mut s = Struct::default();
+    for x in [0.0, 1.5, 2.4, 2.8, 9.0] {
+        let a = s.atoms.add(Atom::new("C", v2(x, 0.0)));
+        let b = s.atoms.add(Atom::new("O", v2(x, 1.0)));
+        s.bonds.add(Bond::new(a, b, BondKind::Single, BondStereo::None));
+    }
+    s.arrows.add(Arrow { mode: ARC, pos: [v2(1.6, -0.3), v2(20.0, 0.0)], height: Some(1.0) });
+    s.arrange(&s.select_all(), Arrange::Across);
+    are(&s, [v2(s.pos(2).x + 0.1, -0.3), v2(20.0, 0.0)]);
 }

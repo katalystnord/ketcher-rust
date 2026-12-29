@@ -81,12 +81,23 @@ impl A {
 }
 
 fn molecule(atoms: &[A], bonds: &[(i16, i16, u8)], spread: &[(&[i16], i16)]) -> Vec<u8> {
+    let way_out = if atoms.iter().any(|a| a.at != (0.0, 0.0)) { -1 } else { 0 };
+    molecule_from(atoms, bonds, spread, way_out)
+}
+
+/// With the number of the atom that bonds to a label go to.
+fn molecule_from(
+    atoms: &[A],
+    bonds: &[(i16, i16, u8)],
+    spread: &[(&[i16], i16)],
+    way_out: i16,
+) -> Vec<u8> {
     let o = out().u8(0).u8(if spread.is_empty() { 1 } else { 5 }).i16(atoms.len() as i16);
     let o = atoms.iter().fold(o, |o, a| o.short(&a.bytes())).i16(bonds.len() as i16);
     let bond =
         |b: &(i16, i16, u8)| out().f32(1.0).u8(2).i16(0).i16(b.0).i16(b.1).u8(b.2).raw(&[0; 16]).0;
     let o = bonds.iter().fold(o, |o, b| o.short(&bond(b)));
-    let o = o.i16(if atoms.iter().any(|a| a.at != (0.0, 0.0)) { -1 } else { 0 }).i16(0);
+    let o = o.i16(way_out).i16(0);
     let o = o.raw(&[1, 0, 0, 0, 0]);
     if spread.is_empty() {
         return o.0;
@@ -415,4 +426,29 @@ fn damage_does_no_harm() {
             }
         }
     }
+}
+
+#[test]
+fn a_label_in_a_label_keeps_its_bond() {
+    let ethyl = molecule(&[atom(5, 0.0, 0.0), atom(5, 0.0, 0.0)], &[(0, 1, 1)], &[]);
+    let nested = A { label: "Et", inside: Some(ethyl), ..atom(-1, 0.0, 0.0) };
+    // The way out is the second atom, the oxygen.
+    let inside = molecule_from(&[nested, atom(7, 0.0, 0.0)], &[(0, 1, 1)], &[], 1);
+    let outer = A { label: "OEt", inside: Some(inside), ..atom(-1, 1.0, 0.0) };
+    let m = molecule(&[atom(5, 0.0, 0.0), outer], &[(0, 1, 1)], &[]);
+    let s = read(&[], &[(MOLECULE, m)]);
+    let first = s.bonds_of(0);
+    let to = s.bonds.get(first[0]).unwrap().other(0);
+    assert_eq!(s.atoms.get(to).unwrap().label, "O");
+}
+
+#[test]
+fn a_large_label_does_not_take_long() {
+    let atoms: Vec<A> = (0..800).map(|_| atom(5, 0.0, 0.0)).collect();
+    let bonds: Vec<(i16, i16, u8)> = (1..800).map(|i| (i - 1, i, 1)).collect();
+    let label = A { label: "X", inside: Some(molecule(&atoms, &bonds, &[])), ..atom(-1, 1.0, 0.0) };
+    let start = std::time::Instant::now();
+    let s = read(&[], &[(MOLECULE, molecule(&[label], &[], &[]))]);
+    assert_eq!(s.atoms.len(), 800);
+    assert!(start.elapsed().as_millis() < 500);
 }

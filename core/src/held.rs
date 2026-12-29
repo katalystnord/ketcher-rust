@@ -22,10 +22,21 @@ pub struct Held {
 impl Struct {
     /// The atom or bond that the end of a curved arrow would hold on to here.
     pub fn holder_at(&self, p: Vec2) -> Option<Item> {
-        let atoms = self.atoms.ids().map(Item::Atom);
-        let near = atoms.chain(self.bonds.ids().map(Item::Bond));
-        let near = near.filter_map(|i| Some((self.hold(i)?.dist(p), i)));
-        near.filter(|(d, _)| *d < REACH).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, i)| i)
+        nearest(&self.holds(), p)
+    }
+
+    /// Every point that arrows can hold on to.
+    fn holds(&self) -> Vec<(Vec2, Item)> {
+        let mut seen: BTreeMap<Id, Vec2> = self.atoms.iter().map(|(id, a)| (id, a.pos)).collect();
+        let folded: BTreeSet<Id> = self.sgroups.values().flat_map(|g| &g.atoms).copied().collect();
+        for a in folded {
+            seen.insert(a, self.seen_pos(a));
+        }
+        let atoms = seen.iter().map(|(id, p)| (*p, Item::Atom(*id)));
+        let middle =
+            |b: &crate::model::Bond| Some(seen.get(&b.begin)?.lerp(*seen.get(&b.end)?, 0.5));
+        let bonds = self.bonds.iter().filter_map(|(id, b)| Some((middle(b)?, Item::Bond(id))));
+        atoms.chain(bonds).collect()
     }
 
     /// The point of an atom or bond that arrows hold on to.
@@ -54,8 +65,13 @@ impl Struct {
         let ends = arcs.flat_map(|(arrow, a)| {
             a.pos.into_iter().enumerate().map(move |(end, p)| (arrow, end, p))
         });
-        let held = |(arrow, end, p)| Some(Held { arrow, end, by: self.holder_at(p)? });
-        ends.filter_map(held).collect()
+        let ends: Vec<_> = ends.collect();
+        if ends.is_empty() {
+            return vec![];
+        }
+        let holds = self.holds();
+        let held = |(arrow, end, p)| Some(Held { arrow, end, by: nearest(&holds, p)? });
+        ends.into_iter().filter_map(held).collect()
     }
 
     fn atoms_holding(&self, h: &Held) -> Vec<Id> {
@@ -96,6 +112,24 @@ impl Struct {
             }
         }
         out
+    }
+
+    /// Put held arrows where they were in the drawing before, and from there on
+    /// to where their atoms are now.
+    pub(crate) fn follow(&mut self, before: &Struct) {
+        let held = before.held();
+        for h in &held {
+            if let (Some(a), Some(old)) = (self.arrows.get_mut(h.arrow), before.arrows.get(h.arrow))
+            {
+                a.pos = old.pos;
+            }
+        }
+        for h in held {
+            let Some((to, from)) = self.hold(h.by).zip(before.hold(h.by)) else { continue };
+            if let Some(a) = self.arrows.get_mut(h.arrow) {
+                a.pos[h.end] = a.pos[h.end] + (to - from);
+            }
+        }
     }
 
     /// The drawing without its held arrows. Indigo takes any arrow for that of
@@ -140,16 +174,23 @@ impl Struct {
     }
 }
 
+fn nearest(holds: &[(Vec2, Item)], p: Vec2) -> Option<Item> {
+    let near = holds.iter().map(|(at, i)| (at.dist(p), *i)).filter(|(d, _)| *d < REACH);
+    near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, i)| i)
+}
+
 /// The labels of a molecule's atoms, and which of them have bonds.
 type Shape = (Vec<String>, BTreeSet<[usize; 2]>);
 
 /// Which atom is which in a drawing that Indigo sent back. Molecules can come in
 /// another order, but the atoms of one do not. Hydrogens may come and go.
 fn same_atoms(before: &Struct, after: &Struct) -> BTreeMap<Id, Id> {
-    let molecules = |s: &Struct| -> Vec<(Vec<Id>, Shape)> {
+    let molecules = |s: &Struct, with_h: bool| -> Vec<(Vec<Id>, Shape)> {
         let label = |a: &Id| s.atoms.get(*a).map(|a| a.label.clone()).unwrap_or_default();
+        let is_plain_h =
+            |a: &Id| s.atoms.get(*a).is_some_and(|a| a.label == "H" && a.isotope.is_none());
         let parts = s.components().into_iter().map(|part| {
-            let atoms: Vec<Id> = part.into_iter().filter(|a| label(a) != "H").collect();
+            let atoms: Vec<Id> = part.into_iter().filter(|a| with_h || !is_plain_h(a)).collect();
             let labels = atoms.iter().map(label).collect();
             let place: BTreeMap<Id, usize> =
                 atoms.iter().enumerate().map(|(i, a)| (*a, i)).collect();
@@ -163,11 +204,22 @@ fn same_atoms(before: &Struct, after: &Struct) -> BTreeMap<Id, Id> {
         });
         parts.collect()
     };
-    let mut left = molecules(after);
-    let mut out = BTreeMap::new();
-    for (atoms, shape) in molecules(before) {
-        if let Some(i) = left.iter().position(|(_, s)| *s == shape) {
-            out.extend(atoms.into_iter().zip(left.remove(i).0));
+    let mut out: BTreeMap<Id, Id> = BTreeMap::new();
+    let mut taken: BTreeSet<Id> = BTreeSet::new();
+    // First those that have kept their hydrogens too.
+    for with_h in [true, false] {
+        let is_left =
+            |m: &(Vec<Id>, Shape), of: &dyn Fn(&Id) -> bool| !m.0.is_empty() && !m.0.iter().any(of);
+        let mut left = molecules(after, with_h);
+        left.retain(|m| is_left(m, &|a| taken.contains(a)));
+        let mut old = molecules(before, with_h);
+        old.retain(|m| is_left(m, &|a| out.contains_key(a)));
+        for (atoms, shape) in old {
+            if let Some(i) = left.iter().position(|(_, s)| *s == shape) {
+                let new = left.remove(i).0;
+                taken.extend(&new);
+                out.extend(atoms.into_iter().zip(new));
+            }
         }
     }
     out

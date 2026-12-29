@@ -5,15 +5,20 @@ use std::f64::consts::PI;
 
 use crate::edit::Selection;
 use crate::geom::Vec2;
-use crate::model::{Bond, BondStereo, Id, SGroup, SGroupKind, Struct};
+use crate::model::{Bond, BondKind, BondStereo, Id, SGroup, SGroupKind, Struct};
 use crate::repeat::NO_UNIT;
 use crate::scene::Item;
 
 /// More units than this are of no use in a drawing.
 pub const MOST: u32 = 200;
+/// Nor are drawings of more atoms than this.
+const MOST_ATOMS: usize = 20_000;
+pub const TOO_BIG: &str = "That would be more atoms than can be drawn. Choose fewer units.";
 pub const RING: &str =
     "The two ends of this unit are connected to each other outside of the brackets.";
 pub const UNLIKE: &str = "The two bonds that the brackets are on must be of the same type.";
+pub const WEDGES: &str = "Two stereocenters would meet at one bond between the units, and a bond \
+    has only one wedge. Put the wedge of one of them on another of its bonds.";
 pub const UNKNOWN: &str =
     "How the units follow each other is not known: this one is marked either/unknown.";
 
@@ -103,9 +108,31 @@ impl Struct {
         if into.kind != out.kind {
             return Err(UNLIKE);
         }
+        // The wedge that each end of the unit has on the bond out of it.
+        let wedge = |b: &Bond, at: Id| {
+            Some(b.stereo).filter(|w| {
+                b.begin == at && matches!(w, BondStereo::Up | BondStereo::Down | BondStereo::Either)
+            })
+        };
+        let is_plain = out.kind == BondKind::Single;
+        let [in_wedge, out_wedge, tail_wedge] =
+            [wedge(into, a_in), wedge(&out, b_in), wedge(&out, b_out)]
+                .map(|w| w.filter(|_| is_plain));
+        let last_wedge = if flips && count.is_multiple_of(2) { in_wedge } else { out_wedge };
+        let clash = if flips {
+            out_wedge.is_some() || (count > 2 && in_wedge.is_some())
+        } else {
+            in_wedge.is_some() && out_wedge.is_some()
+        };
+        if count > 1 && (clash || (last_wedge.is_some() && tail_wedge.is_some())) {
+            return Err(WEDGES);
+        }
+        if unit.len().saturating_mul(count as usize) > MOST_ATOMS {
+            return Err(TOO_BIG);
+        }
         let mut cut = self.clone();
         cut.bonds.remove(last);
-        let tail = cut.component_of(b_out);
+        let tail = cut.molecules().into_iter().find(|m| m.contains(&b_out)).unwrap_or_default();
         if tail.contains(&a_out) || tail.contains(&b_in) {
             return Err(RING);
         }
@@ -126,14 +153,25 @@ impl Struct {
         let outer: Vec<Id> =
             self.sgroups.iter().filter(|(_, g)| holds(g)).map(|(id, _)| id).collect();
         let is_from_unit = out.begin == b_in;
-        let join = |s: &mut Struct, inner: Id, outer: Id, mirrored: bool| {
-            let (begin, end) = if is_from_unit { (inner, outer) } else { (outer, inner) };
-            let stereo = if mirrored { out.stereo.mirrored() } else { out.stereo };
+        // Each end comes with its wedge, as it is where that end is now.
+        type End = (Id, Option<BondStereo>);
+        let join = |s: &mut Struct, inner: End, outer: End| {
+            let (begin, end, stereo) = match (inner, outer) {
+                ((inner, Some(w)), (outer, _)) => (inner, outer, w),
+                ((inner, _), (outer, Some(w))) => (outer, inner, w),
+                ((inner, _), (outer, _)) => {
+                    let stereo = if is_plain { BondStereo::None } else { out.stereo };
+                    if is_from_unit { (inner, outer, stereo) } else { (outer, inner, stereo) }
+                }
+            };
             s.bonds.add(Bond { begin, end, stereo, ..out.clone() });
+        };
+        let seen = |w: Option<BondStereo>, mirrored: bool| {
+            w.map(|w| if mirrored { w.mirrored() } else { w })
         };
 
         let mut steps: Vec<Placing> = Vec::new();
-        let mut end = b_in;
+        let mut end = (b_in, out_wedge);
         for n in 1..count {
             let is_turned = flips && n % 2 == 1;
             steps.push(match (flips, is_turned) {
@@ -155,13 +193,15 @@ impl Struct {
             ) else {
                 return Err(NO_UNIT);
             };
-            join(self, end, start, mirrored);
+            let (first, second) =
+                if is_turned { (out_wedge, in_wedge) } else { (in_wedge, out_wedge) };
+            join(self, end, (start, seen(first, mirrored)));
             for g in &outer {
                 if let Some(g) = self.sgroups.get_mut(*g) {
                     g.atoms.extend(new.values());
                 }
             }
-            end = next;
+            end = (next, seen(second, mirrored));
         }
         if flips && count.is_multiple_of(2) {
             // The last one ends with what was its beginning.
@@ -170,9 +210,8 @@ impl Struct {
         let mirrored = steps.iter().filter(|s| s.mirrored).count() % 2 == 1;
         let tail: Selection = self.selection_of(&tail);
         self.shift_selection(&tail, &|p| place(&steps, p), mirrored);
-        join(self, end, b_out, mirrored);
-        let touched: Vec<Id> = self.atoms.ids().collect();
-        self.update_stereo(&touched);
+        join(self, end, (b_out, seen(tail_wedge, mirrored)));
+        self.update_stereo(&[a_in]);
         Ok(())
     }
 
@@ -180,7 +219,7 @@ impl Struct {
     /// level or upright.
     pub fn straighten(&mut self, bond: Id, upright: bool) {
         let Some(b) = self.bonds.get(bond) else { return };
-        let (a, z) = (self.pos(b.begin), self.pos(b.end));
+        let (a, z) = (self.seen_pos(b.begin), self.seen_pos(b.end));
         let now = (z - a).angle();
         let quarter = if upright { 0.5 * PI } else { 0.0 };
         let turn = ((now - quarter) / PI).round() * PI + quarter - now;

@@ -161,6 +161,14 @@ struct Gesture {
     kept: Selection,
 }
 
+/// How an atom got its label. A typed one says all there is, and an element that
+/// comes from a tool leaves the charge as it was.
+#[derive(Debug, Clone)]
+enum Label {
+    Typed(Typed),
+    Tool(Tool),
+}
+
 pub struct Editor {
     pub doc: Struct,
     pub selection: Selection,
@@ -192,7 +200,7 @@ pub struct Editor {
     stepped: Option<(Id, Vec2)>,
     at: Vec2,
     /// The label that an atom was given last, to be put on others.
-    last_label: Option<Typed>,
+    last_label: Option<Label>,
 }
 
 /// The least an atom has to lie in the direction of an arrow key: 0 is at a
@@ -582,11 +590,12 @@ impl Editor {
 
     /// Put a typed label on an atom or in place of a collapsed group.
     pub fn set_typed(&mut self, item: Item, typed: Typed) {
-        self.last_label = Some(typed.clone());
+        self.last_label = Some(Label::Typed(typed.clone()));
         match (typed, item) {
             (Typed::Group(template), _) => {
                 self.edit_with_tool(&Tool::Group { template, lone: false }, item);
             }
+            (Typed::Atom(like), Item::Atom(a)) if !self.doc.label_fits_haptics(a, &like.label) => {}
             (Typed::Atom(like), Item::Atom(a)) => self.edit(|s| {
                 s.set_label(a, &like);
                 if let Some(a) = s.atoms.get_mut(a) {
@@ -600,21 +609,20 @@ impl Editor {
 
     /// Keep what a tool has just put on an atom, to be repeated.
     fn remember_label(&mut self, tool: &Tool) {
-        match tool {
-            Tool::Atom(like) => self.last_label = Some(Typed::Atom(like.clone())),
-            Tool::Group { template, .. } => {
-                self.last_label = Some(Typed::Group(template.clone()));
-            }
-            _ => {}
+        if let Tool::Atom(_) | Tool::Group { .. } = tool {
+            self.last_label = Some(Label::Tool(tool.clone()));
         }
     }
 
     /// Put the last label on what is under the pointer, whether it was typed or
     /// came from a key or a tool. Returns whether there is one yet.
     pub fn repeat_label(&mut self) -> bool {
-        let Some(typed) = self.last_label.clone() else { return false };
+        let Some(label) = self.last_label.clone() else { return false };
         if let Some(item) = self.labelled_item() {
-            self.set_typed(item, typed);
+            match label {
+                Label::Typed(typed) => self.set_typed(item, typed),
+                Label::Tool(tool) => self.edit_with_tool(&tool, item),
+            }
         }
         true
     }
@@ -1378,7 +1386,7 @@ impl Editor {
         match self.tool.clone() {
             Tool::Atom(like) => {
                 if let Some(a) = from {
-                    self.last_label = Some(Typed::Atom(like.clone()));
+                    self.last_label = Some(Label::Tool(self.tool.clone()));
                     let end = bond_end(self.doc.pos(a), p);
                     self.info = degrees((end - self.doc.pos(a)).angle());
                     let single = Bond::new(0, 0, BondKind::Single, BondStereo::None);
@@ -1455,7 +1463,13 @@ impl Editor {
                     arrow_end(start, p.at, p.ctrl)
                 };
                 let v = end - start;
-                let end = if v.len() < 0.5 { start + Vec2::from_angle(v.angle()) } else { end };
+                let to = self.hover.filter(|h| Some(*h) != self.doc.holder_at(start));
+                let end = match to.and_then(|h| self.doc.hold(h)) {
+                    _ if v.len() >= 0.5 => end,
+                    // As from a bond to one of its own atoms.
+                    Some(near) => near,
+                    None => start + Vec2::from_angle(v.angle()),
+                };
                 self.doc.arrows.add(new_arrow(mode, start, end));
             }
             Tool::MultitailArrow => {

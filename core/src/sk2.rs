@@ -22,6 +22,8 @@ const UNITS_PER_POINT: f64 = 300.0 / 72.0;
 const PIXELS_PER_BOND: f64 = 40.0;
 /// Groups in groups, and structures in labels, are not nested deeper.
 const DEEPEST: usize = 16;
+/// Behind a label with more atoms than this, rings are laid out as chains.
+const MOST_WITH_RINGS: usize = 300;
 /// Without an isotope the number is far larger.
 const MAX_ISOTOPE: i16 = 999;
 /// Straight pieces for one of a curve.
@@ -488,7 +490,7 @@ struct Page {
     offset: Vec2,
     styles: Vec<Style>,
     brackets: Vec<RawBracket>,
-    ties: BTreeMap<Tie, Vec<Id>>,
+    ties: BTreeMap<Tie, BTreeSet<Id>>,
 }
 
 impl Page {
@@ -737,24 +739,27 @@ impl Page {
 
     // ---- molecules ----
 
-    fn molecule(&mut self, m: &RawMolecule) {
+    /// Returns which atom each of the raw ones has become. Of one that stands for
+    /// several it is the one that bonds go to.
+    fn molecule(&mut self, m: &RawMolecule) -> Vec<Option<Id>> {
         let mut ids: Vec<Option<Id>> = Vec::new();
         for (i, a) in m.atoms.iter().enumerate() {
             let is_center = a.element == POINT
                 && m.spread.iter().any(|s| s.center == Some(i) && !s.bonds.is_empty());
-            let members = if is_center { vec![] } else { self.atom(a) };
-            for tie in &a.ties {
+            let (members, way_out) = if is_center { (vec![], None) } else { self.atom(a) };
+            for tie in a.ties.iter().collect::<BTreeSet<_>>() {
                 self.ties.entry(*tie).or_default().extend(&members);
             }
-            let way_out = a.fragment.as_ref().map_or(0, |f| f.way_out);
-            ids.push(members.get(way_out).or(members.first()).copied());
+            ids.push(way_out.or(members.first().copied()));
         }
 
         let doc = &mut self.drawing.doc;
         let id = |i: usize| ids.get(i).copied().flatten();
+        let mut between: BTreeMap<[Id; 2], Id> = BTreeMap::new();
         for b in &m.bonds {
             let [Some(begin), Some(end)] = b.ends.map(id) else { continue };
-            if begin == end || doc.bond_between(begin, end).is_some() {
+            let pair = [begin.min(end), begin.max(end)];
+            if begin == end || between.contains_key(&pair) {
                 continue;
             }
             let (kind, stereo) = match b.kind {
@@ -766,13 +771,16 @@ impl Page {
                 7 => (BondKind::Single, BondStereo::Either),
                 _ => (BondKind::Single, BondStereo::None),
             };
-            doc.bonds.add(Bond::new(begin, end, kind, stereo));
+            between.insert(pair, doc.bonds.add(Bond::new(begin, end, kind, stereo)));
         }
 
         for s in &m.spread {
             let ends = s.bonds.iter().filter_map(|i| m.bonds.get(*i)).map(|b| b.ends.map(id));
             let bonds: Vec<Id> = ends
-                .filter_map(|[a, b]| doc.bond_between(a?, b?))
+                .filter_map(|[a, b]| {
+                    let (a, b) = (a?, b?);
+                    between.get(&[a.min(b), a.max(b)]).copied()
+                })
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect();
@@ -796,10 +804,12 @@ impl Page {
                 doc.add_haptic([HapticEnd::Atom(a), HapticEnd::Group(group)]);
             }
         }
+        ids
     }
 
-    /// Add an atom, or all of those that its label stands for.
-    fn atom(&mut self, raw: &RawAtom) -> Vec<Id> {
+    /// Add an atom, or all of those that its label stands for, with the one that
+    /// bonds go to.
+    fn atom(&mut self, raw: &RawAtom) -> (Vec<Id>, Option<Id>) {
         let pos = raw.at + self.offset;
         if let Some(fragment) = &raw.fragment
             && !fragment.atoms.is_empty()
@@ -826,7 +836,7 @@ impl Page {
                 Some(e) => atom.label = e.label.into(),
                 None => {
                     self.drawing.left_out.insert(UNKNOWN);
-                    return vec![];
+                    return (vec![], None);
                 }
             },
         }
@@ -835,18 +845,19 @@ impl Page {
         if raw.is_charge_set || !is_center(&atom.label) {
             atom.charge = raw.charge;
         }
-        vec![self.drawing.doc.atoms.add(atom)]
+        let id = self.drawing.doc.atoms.add(atom);
+        (vec![id], Some(id))
     }
 
     /// A label with a structure behind it is a group that is folded up.
-    fn group(&mut self, fragment: &RawMolecule, name: &str, pos: Vec2) -> Vec<Id> {
+    fn group(&mut self, fragment: &RawMolecule, name: &str, pos: Vec2) -> (Vec<Id>, Option<Id>) {
         let mut inside = Page::default();
-        inside.molecule(fragment);
+        let became = inside.molecule(fragment);
         let mut doc = inside.drawing.doc;
         self.drawing.left_out.append(&mut inside.drawing.left_out);
         let ids: Vec<Id> = doc.atoms.ids().collect();
         // Nothing says where the atoms are.
-        let start = ids.get(fragment.way_out).or(ids.first()).copied();
+        let start = became.get(fragment.way_out).copied().flatten().or(ids.first().copied());
         doc.lay_out_from(start.unwrap_or(0), BOND);
         let sum = ids.iter().fold(Vec2::default(), |s, a| s + doc.pos(*a));
         doc.translate(pos - sum * (1.0 / ids.len().max(1) as f64));
@@ -860,7 +871,7 @@ impl Page {
             attachment_points: way_out.map(point).into_iter().collect(),
             ..SGroup::new(SGroupKind::Superatom, atoms.clone())
         });
-        atoms
+        (atoms, way_out)
     }
 
     // ---- brackets ----
@@ -876,7 +887,7 @@ impl Page {
             let is_unit = label
                 .is_some_and(|l| l.starts_with(char::is_alphanumeric) && !l.contains(['+', '-']));
             if let (Some(label), Some(atoms), true) = (label, atoms, is_unit) {
-                let unit = SGroup::new(SGroupKind::Sru, atoms.clone());
+                let unit = SGroup::new(SGroupKind::Sru, atoms.iter().copied().collect());
                 let brackets = pair.first().map(RawBracket::shape);
                 self.drawing.doc.sgroups.add(SGroup { subscript: label.into(), brackets, ..unit });
                 continue;
@@ -961,6 +972,12 @@ impl Struct {
     /// Give the atoms places, with bonds of this length, from one on to the
     /// right. This is for the few atoms behind a label.
     fn lay_out_from(&mut self, start: Id, length: f64) {
+        let mut near_to: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
+        for b in self.bonds.values() {
+            near_to.entry(b.begin).or_default().push(b.end);
+            near_to.entry(b.end).or_default().push(b.begin);
+        }
+        let with_rings = self.atoms.len() <= MOST_WITH_RINGS;
         let mut done: BTreeSet<Id> = BTreeSet::from([start]);
         if let Some(a) = self.atoms.get_mut(start) {
             a.pos = Vec2::default();
@@ -969,11 +986,12 @@ impl Struct {
         let mut queue = std::collections::VecDeque::from([(start, 0.0_f64, 1.0_f64)]);
         while let Some((atom, angle, side)) = queue.pop_front() {
             let at = self.pos(atom);
-            let near = |s: &Struct, done: &BTreeSet<Id>| -> Vec<Id> {
-                let bonds = s.bonds_of(atom).into_iter().filter_map(|b| s.bonds.get(b));
-                bonds.map(|b| b.other(atom)).filter(|a| !done.contains(a)).collect()
+            let near = |done: &BTreeSet<Id>| -> Vec<Id> {
+                let near = near_to.get(&atom).into_iter().flatten().copied();
+                near.filter(|a| !done.contains(a)).collect()
             };
-            if let Some(ring) = near(self, &done).into_iter().find_map(|n| self.ring_with(atom, n))
+            let mut unplaced = near(&done).into_iter().filter(|_| with_rings);
+            if let Some(ring) = unplaced.find_map(|n| ring_with(&near_to, atom, n))
                 && ring.iter().skip(1).all(|a| !done.contains(a))
             {
                 let n = ring.len() as f64;
@@ -989,7 +1007,7 @@ impl Struct {
                     queue.push_back((*a, turned, 0.0));
                 }
             }
-            let next = near(self, &done);
+            let next = near(&done);
             let count = next.len();
             for (i, a) in next.into_iter().enumerate() {
                 let turn = match (count, side) {
@@ -1008,30 +1026,29 @@ impl Struct {
             }
         }
     }
+}
 
-    /// The smallest ring with this bond, from the first atom on.
-    fn ring_with(&self, a: Id, b: Id) -> Option<Vec<Id>> {
-        let mut from: BTreeMap<Id, Id> = BTreeMap::from([(b, a)]);
-        let mut queue = std::collections::VecDeque::from([b]);
-        while let Some(at) = queue.pop_front() {
-            for bond in self.bonds_of(at) {
-                let Some(next) = self.bonds.get(bond).map(|b| b.other(at)) else { continue };
-                if at == b && next == a || from.contains_key(&next) {
-                    continue;
-                }
-                from.insert(next, at);
-                if next == a {
-                    let mut ring = vec![a];
-                    let mut at = at;
-                    while at != a {
-                        ring.push(at);
-                        at = *from.get(&at)?;
-                    }
-                    return Some(ring);
-                }
-                queue.push_back(next);
+/// The smallest ring with this bond, from the first atom on.
+fn ring_with(near_to: &BTreeMap<Id, Vec<Id>>, a: Id, b: Id) -> Option<Vec<Id>> {
+    let mut from: BTreeMap<Id, Id> = BTreeMap::from([(b, a)]);
+    let mut queue = std::collections::VecDeque::from([b]);
+    while let Some(at) = queue.pop_front() {
+        for next in near_to.get(&at).into_iter().flatten().copied() {
+            if at == b && next == a || from.contains_key(&next) {
+                continue;
             }
+            from.insert(next, at);
+            if next == a {
+                let mut ring = vec![a];
+                let mut at = at;
+                while at != a {
+                    ring.push(at);
+                    at = *from.get(&at)?;
+                }
+                return Some(ring);
+            }
+            queue.push_back(next);
         }
-        None
     }
+    None
 }
