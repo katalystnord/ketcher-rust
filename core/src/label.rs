@@ -27,6 +27,10 @@ pub fn read(text: &str, groups: &[Rc<Template>], has_bonds: bool) -> Option<Type
     if let Some(a) = with_hydrogens(text) {
         return Some(Typed::Atom(Box::new(a)));
     }
+    // Copernicium is not a cyano group.
+    if let Some(a) = atom(text).filter(|a| text.contains(&a.label)) {
+        return Some(Typed::Atom(Box::new(a)));
+    }
     match group.filter(|g| has_bonds || !is_element(g)) {
         Some(g) => Some(Typed::Group(g.clone())),
         None => atom(text).map(|a| Typed::Atom(Box::new(a))),

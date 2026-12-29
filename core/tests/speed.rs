@@ -35,6 +35,8 @@ fn elements_hydrogens_and_groups_are_told_apart() {
         ("ph", "group Ph"),
         ("boc", "group Boc"),
         ("CN", "group CN"),
+        ("cn", "group CN"),
+        ("Cn", "Cn"),
         ("CO2H", "group CO2H"),
         ("Zz", "nothing"),
         ("", "nothing"),
