@@ -484,8 +484,8 @@ impl Ketcher {
                 });
             }
             "grow-dimethyl" => self.editor.grow_dimethyl(),
-            "repeat-label" if self.editor.repeat_typed() => {}
-            // Nothing has been typed yet that could be repeated.
+            "repeat-label" if self.editor.repeat_label() => {}
+            // No label has been given yet that could be repeated.
             "type-label" | "repeat-label" => {
                 if let Some(item) = self.editor.labelled_item() {
                     self.dialog = Some(Dialog::label(&self.editor.doc, item));

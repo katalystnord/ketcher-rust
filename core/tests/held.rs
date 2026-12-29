@@ -179,11 +179,33 @@ fn keys_go_from_atom_to_atom() {
 fn the_last_label_is_repeated() {
     let mut e = Editor::new(attack(), Options::default());
     e.hover(&pointer(v2(0.0, 0.0)));
-    assert!(!e.repeat_typed());
+    assert!(!e.repeat_label());
     e.set_typed(Item::Atom(0), label::read("NH3+", &[], true).unwrap());
     e.hover(&pointer(v2(5.0, 0.0)));
-    assert!(e.repeat_typed());
+    assert!(e.repeat_label());
     let labels: Vec<(&str, i32)> =
         e.doc.atoms.values().map(|a| (a.label.as_str(), a.charge)).collect();
     assert_eq!(labels, [("N", 1), ("C", 0), ("C", 0), ("N", 1)]);
+}
+
+#[test]
+fn a_label_from_a_key_or_a_tool_is_repeated_too() {
+    let tool = |l: &str| Tool::Atom(Box::new(Atom::new(l, Vec2::default())));
+    let labels =
+        |e: &Editor| -> String { e.doc.atoms.values().map(|a| a.label.as_str()).collect() };
+    let mut e = Editor::new(attack(), Options::default());
+    let places: Vec<Vec2> = e.doc.atoms.values().map(|a| a.pos).collect();
+
+    e.hover(&pointer(places[0]));
+    e.use_on_hover(&tool("N"));
+    e.hover(&pointer(places[1]));
+    assert!(e.repeat_label());
+    assert_eq!(&labels(&e)[..2], "NN");
+
+    e.choose(tool("S"));
+    e.press(&pointer(places[2]));
+    e.release(&pointer(places[2]));
+    e.hover(&pointer(places[3]));
+    assert!(e.repeat_label());
+    assert_eq!(labels(&e), "NNSS");
 }

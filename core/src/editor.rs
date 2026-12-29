@@ -191,8 +191,8 @@ pub struct Editor {
     /// The atom that arrow keys went to, until the pointer moves from here.
     stepped: Option<(Id, Vec2)>,
     at: Vec2,
-    /// What was typed on an atom last, to be put on others.
-    last_typed: Option<Typed>,
+    /// The label that an atom was given last, to be put on others.
+    last_label: Option<Typed>,
 }
 
 /// The least an atom has to lie in the direction of an arrow key: 0 is at a
@@ -253,7 +253,7 @@ impl Editor {
             on_bracket: false,
             stepped: None,
             at: Vec2::default(),
-            last_typed: None,
+            last_label: None,
             merge: Merge::default(),
             marquee: Vec::new(),
             link: None,
@@ -420,6 +420,7 @@ impl Editor {
                         apply_to_atom(s, &tool, a);
                     }
                 });
+                self.remember_label(&tool);
                 return self.selection.clear();
             }
             Tool::Bond { .. } | Tool::Haptic
@@ -525,6 +526,7 @@ impl Editor {
                     self.requests.push(Request::RemoveAbbreviation(g));
                 } else {
                     self.edit(|s| apply_to_atom(s, tool, a));
+                    self.remember_label(tool);
                 }
             }
             (Tool::Template(t), Item::Atom(a)) => {
@@ -580,7 +582,7 @@ impl Editor {
 
     /// Put a typed label on an atom or in place of a collapsed group.
     pub fn set_typed(&mut self, item: Item, typed: Typed) {
-        self.last_typed = Some(typed.clone());
+        self.last_label = Some(typed.clone());
         match (typed, item) {
             (Typed::Group(template), _) => {
                 self.edit_with_tool(&Tool::Group { template, lone: false }, item);
@@ -596,10 +598,21 @@ impl Editor {
         }
     }
 
-    /// Put what was typed last on what is under the pointer. Returns whether
-    /// anything has been typed yet.
-    pub fn repeat_typed(&mut self) -> bool {
-        let Some(typed) = self.last_typed.clone() else { return false };
+    /// Keep what a tool has just put on an atom, to be repeated.
+    fn remember_label(&mut self, tool: &Tool) {
+        match tool {
+            Tool::Atom(like) => self.last_label = Some(Typed::Atom(like.clone())),
+            Tool::Group { template, .. } => {
+                self.last_label = Some(Typed::Group(template.clone()));
+            }
+            _ => {}
+        }
+    }
+
+    /// Put the last label on what is under the pointer, whether it was typed or
+    /// came from a key or a tool. Returns whether there is one yet.
+    pub fn repeat_label(&mut self) -> bool {
+        let Some(typed) = self.last_label.clone() else { return false };
         if let Some(item) = self.labelled_item() {
             self.set_typed(item, typed);
         }
@@ -1365,6 +1378,7 @@ impl Editor {
         match self.tool.clone() {
             Tool::Atom(like) => {
                 if let Some(a) = from {
+                    self.last_label = Some(Typed::Atom(like.clone()));
                     let end = bond_end(self.doc.pos(a), p);
                     self.info = degrees((end - self.doc.pos(a)).angle());
                     let single = Bond::new(0, 0, BondKind::Single, BondStereo::None);
@@ -1677,6 +1691,7 @@ impl Editor {
         if let (Some(g), true) = (inside, changes) {
             return self.requests.push(Request::RemoveAbbreviation(g));
         }
+        self.remember_label(&tool);
         match tool {
             Tool::Hand | Tool::Select(_) => {}
             Tool::Erase => {
