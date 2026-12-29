@@ -79,12 +79,41 @@ fn a_mirror_bends_them_the_other_way() {
 #[test]
 fn they_are_found_again_after_layout() {
     let before = attack();
-    let mut after = before.clone();
+    let mut after = before.without_held();
+    assert!(after.arrows.is_empty());
     for a in after.atoms.values_mut() {
         a.pos = a.pos + v2(3.0, 1.0);
     }
-    after.keep_held(&before);
+    after.put_held_back(&before);
     are(&after, [v2(3.5, 1.0), v2(7.0, 0.7)]);
+    assert_eq!(
+        after.arrows.values().next(),
+        Some(&Arrow { pos: [v2(3.5, 1.0), v2(7.0, 0.7)], ..before.arrows.get(0).unwrap().clone() })
+    );
+}
+
+#[test]
+fn they_are_found_again_when_molecules_come_in_another_order() {
+    let mut before = attack();
+    before.atoms.get_mut(0).unwrap().label = "N".into();
+    // One end is free.
+    let free =
+        Arrow { pos: [v2(9.0, 3.0), v2(4.0, -0.3)], ..before.arrows.get(0).unwrap().clone() };
+    before.arrows.add(free);
+    let mut after = Struct::default();
+    for part in before.components().into_iter().rev() {
+        let mut one = before.without_held();
+        one.atoms.retain(|a, _| part.contains(&a));
+        one.bonds.retain(|_, b| part.contains(&b.begin));
+        one.translate(v2(3.0, 1.0));
+        after.merge(&one);
+    }
+    after.put_held_back(&before);
+    let arrows: Vec<[Vec2; 2]> = after.arrows.values().map(|a| a.pos).collect();
+    let wanted = [[v2(3.5, 1.0), v2(7.0, 0.7)], [v2(12.0, 4.0), v2(7.0, 0.7)]];
+    for (a, b) in arrows.iter().flatten().zip(wanted.iter().flatten()) {
+        assert!(a.dist(*b) < 1e-9, "{arrows:?}");
+    }
 }
 
 #[test]

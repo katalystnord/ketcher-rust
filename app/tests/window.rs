@@ -13,7 +13,7 @@ use ketcher::dialogs::Dialog;
 use ketcher::worker::Purpose;
 use ketcher_core::editor::Tool;
 use ketcher_core::geom::v2;
-use ketcher_core::model::{Atom, Bond, BondKind, BondStereo, Brackets, Id};
+use ketcher_core::model::{Arrow, ArrowMode, Atom, Bond, BondKind, BondStereo, Brackets, Id};
 use ketcher_core::monomers::{Class, Entry};
 use ketcher_core::scene::Item;
 
@@ -1762,4 +1762,49 @@ fn a_bond_is_set_level_from_the_menu() {
     press_button(&mut h, "Bond Upright");
     let doc = &h.state().editor.doc;
     assert!((doc.pos(ids[0]).x - doc.pos(ids[1]).x).abs() < 1e-9);
+}
+
+#[test]
+fn opens_chemsketch_files() {
+    let mut h = window();
+    let file = include_bytes!("../../core/tests/data/chemsketch.sk2");
+    h.state_mut().read(file, Purpose::Open);
+    h.run_steps(3);
+    assert!(h.state().dialog.is_none());
+    assert!(h.state().editor.doc.atoms.len() > 100);
+    h.state_mut().read(&file[..200], Purpose::Open);
+    h.run_steps(3);
+    assert!(h.query_by_label("This ChemSketch file is damaged.").is_some());
+}
+
+#[test]
+fn layout_leaves_curved_arrows_where_they_hold_on() {
+    let mut h = window();
+    wait(&mut h);
+    if h.state().worker.is_missing() {
+        return;
+    }
+    let (arc, height) = (ArrowMode::ArcFilledTriangle, Some(1.0));
+    h.state_mut().editor.edit(|s| {
+        for x in [0.0, 0.7, 4.0, 4.7] {
+            s.atoms.add(Atom::new("C", v2(x, x / 3.0)));
+        }
+        for a in [0, 2] {
+            s.bonds.add(Bond::new(a, a + 1, BondKind::Single, BondStereo::None));
+        }
+        s.arrows.add(Arrow {
+            mode: arc.clone(),
+            pos: [s.pos(0).lerp(s.pos(1), 0.5), s.pos(2)],
+            height,
+        });
+    });
+    h.state_mut().transform(ketcher_indigo::Action::Layout);
+    wait(&mut h);
+    let s = &h.state().editor.doc;
+    let a = s.arrows.values().next().unwrap();
+    let ids: Vec<Id> = s.atoms.ids().collect();
+    assert!((s.pos(ids[0]).dist(s.pos(ids[1])) - 1.0).abs() < 1e-3, "it was laid out");
+    assert_eq!((&a.mode, a.height), (&arc, height));
+    assert!(a.pos[0].dist(s.pos(ids[0]).lerp(s.pos(ids[1]), 0.5)) < 1e-3);
+    assert!(a.pos[1].dist(s.pos(ids[2])) < 1e-3);
 }

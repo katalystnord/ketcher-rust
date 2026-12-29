@@ -27,6 +27,7 @@ pub mod repeat;
 pub mod replace;
 pub mod routes;
 pub mod scene;
+pub mod sk2;
 pub mod strands;
 pub mod svg;
 pub mod topology;

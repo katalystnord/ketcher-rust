@@ -64,6 +64,21 @@ Compared with Ketcher 3.23.0-rc.1.
 - **Keys over an atom.** `T` and `5` to `8` hang a ring on it (over a bond they fuse
   one to it), and `G` adds two methyls. `Enter` opens a small window to type what it
   is: an element with its charge, `OH` or `NH2`, or a group such as `Ph` or `Boc`.
+- **Writing out units.** The menu of the brackets, or of the n, puts a chain of so
+  many units in place of one, up to 200.
+- **Moving by keys.** Without a selection the arrow keys go from the atom or bond
+  under the pointer to the next one. `Shift+Enter` gives an atom the label typed last.
+- **Bond level or upright.** The menu of a bond turns its molecule until it is.
+- **Curved arrows that hold on.** An end of a curved arrow that is near an atom, or
+  the middle of a bond, goes along when that is moved, turned or laid out. Files say
+  nothing about it; it is worked out from the places. Indigo makes curved arrows
+  straight, so it does not get those that are held.
+- **ChemSketch files.** `.sk2` files open: structures, delocalized rings, labels with
+  a structure as folded groups, brackets with an n as repeating units, texts, lines
+  and arrows. Embedded objects are left out, and the program says so. Colors and line
+  widths are not taken over. There is no public description of the format; the reader
+  was written from what 182 files have in them. No file from between 2003 and 2018 was
+  at hand.
 - **Align.** The menu of a selection puts whole molecules, arrows and texts in line,
   or at even distances.
 - **Journal styles.** Settings have those of RSC, Wiley and Thieme next to ACS.

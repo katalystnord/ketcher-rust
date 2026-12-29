@@ -23,6 +23,10 @@ impl Ketcher {
     pub fn read(&mut self, bytes: &[u8], purpose: Purpose) {
         match files::read(bytes) {
             Read::Done(s) => self.arrived(*s, &purpose),
+            Read::Part(s, missing) => {
+                self.arrived(*s, &purpose);
+                self.say("Not everything could be read", missing);
+            }
             Read::Failed(e) => {
                 self.opening = None;
                 self.say("Cannot read this", e.to_string());
@@ -91,7 +95,8 @@ impl Ketcher {
     pub fn open_file_dialog(&mut self) {
         let all = [
             "ket", "mol", "rxn", "sdf", "rdf", "smi", "smiles", "cxsmi", "smarts", "inchi", "cml",
-            "cdxml", "cdx", "pptx", "fasta", "fas", "fa", "helm", "idt", "seq", "biln", "txt",
+            "cdxml", "cdx", "sk2", "pptx", "fasta", "fas", "fa", "helm", "idt", "seq", "biln",
+            "txt",
         ];
         let picked = rfd::FileDialog::new()
             .add_filter("Structures", &all)
@@ -238,7 +243,7 @@ impl Ketcher {
             return;
         }
         self.editor.cancel();
-        let (ket, set) = (ket::write(&self.editor.doc), self.settings.engine());
+        let (ket, set) = (ket::write(&self.editor.doc.without_held()), self.settings.engine());
         let purpose = Purpose::Replace { rescale: false };
         let action = Action::ExpandMonomers;
         let job =
@@ -251,7 +256,7 @@ impl Ketcher {
             return;
         }
         self.editor.cancel();
-        let (ket, set) = (ket::write(&self.editor.doc), self.settings.engine());
+        let (ket, set) = (ket::write(&self.editor.doc.without_held()), self.settings.engine());
         let purpose = Purpose::Replace { rescale: action == Action::Layout };
         let job =
             self.worker.run(purpose, move |e| e.transform(&ket, &action, &set).map(Output::Text));
@@ -311,7 +316,7 @@ impl Ketcher {
                                 s.rescale();
                             }
                             s.keep_brackets(&self.editor.doc);
-                            s.keep_held(&self.editor.doc);
+                            s.put_held_back(&self.editor.doc);
                             self.editor.edit(|doc| *doc = s);
                             self.editor.selection.clear();
                             self.center_soon = rescale || self.is_macro;

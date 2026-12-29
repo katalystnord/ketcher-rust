@@ -19,6 +19,11 @@ At run time the program loads Indigo (https://github.com/epam/Indigo),
 Copyright (C) EPAM Systems, licensed under the Apache License, Version 2.0.
 It is not part of this repository; scripts/fetch-engine.py downloads it.
 
+The test file core/tests/data/chemsketch.sk2 is "Acid 190 NA Neg.sk2" of
+"Sophorolipid MS2 fragmentation pathways - Positive and Negative" by Benjamin
+Ingham and James Winterburn (https://doi.org/10.48420/25285918.v1), licensed
+under CC BY 4.0. It is unchanged but for its name.
+
 The Liberation Sans fonts in core/data are
 
   Digitized data copyright (c) 2010 Google Corporation

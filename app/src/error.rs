@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use ketcher_core::ket::KetError;
 use ketcher_core::mol::MolError;
+use ketcher_core::sk2::Sk2Error;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -19,6 +20,7 @@ pub enum Error {
     Broken,
     Ket(KetError),
     Mol(MolError),
+    Sk2(Sk2Error),
     File(PathBuf, std::io::Error),
     /// Not a settings file, and what is wrong with it if it is not even JSON.
     Settings(Option<serde_json::Error>),
@@ -37,6 +39,7 @@ impl fmt::Display for Error {
             Error::Broken => write!(f, "Something went wrong in this program."),
             Error::Ket(e) => write!(f, "{e}"),
             Error::Mol(e) => write!(f, "{e}"),
+            Error::Sk2(e) => write!(f, "{e}"),
             Error::File(path, e) => write!(f, "{}: {e}", path.display()),
             Error::Settings(Some(e)) => write!(f, "This is no settings file: {e}"),
             Error::Settings(None) => write!(f, "This is no settings file."),
@@ -67,5 +70,6 @@ from! {
     Engine(ketcher_indigo::Error);
     Ket(KetError);
     Mol(MolError);
+    Sk2(Sk2Error);
     Slides(zip::result::ZipError);
 }

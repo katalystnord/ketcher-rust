@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use ketcher_core::model::Struct;
-use ketcher_core::{font, ket, mol, svg};
+use ketcher_core::{font, ket, mol, sk2, svg};
 use ketcher_indigo::{Format, Input};
 
 use resvg::{tiny_skia, usvg};
@@ -17,6 +17,8 @@ use crate::error::Error;
 #[derive(Debug)]
 pub enum Read {
     Done(Box<Struct>),
+    /// The drawing, and what of the file is not in it.
+    Part(Box<Struct>, String),
     /// Indigo has to read this text, and lay it out if it has no coordinates.
     Engine {
         text: String,
@@ -31,6 +33,17 @@ pub fn read(bytes: &[u8]) -> Read {
     if bytes.starts_with(b"VjCD0100") {
         // Binary ChemDraw goes to Indigo as base64.
         return Read::Engine { text: BASE64.encode(bytes), input: Input::Auto, layout: false };
+    }
+    if sk2::is_sk2(bytes) {
+        return match sk2::read(bytes) {
+            Ok(d) if d.left_out.is_empty() => Read::Done(Box::new(d.doc)),
+            Ok(d) => {
+                let missing: Vec<&str> = d.left_out.into_iter().collect();
+                let text = format!("These are not shown: {}.", missing.join(", "));
+                Read::Part(Box::new(d.doc), text)
+            }
+            Err(e) => Read::Failed(e.into()),
+        };
     }
     let text = match std::str::from_utf8(bytes) {
         Ok(t) => t.trim_start_matches('\u{feff}').to_string(),
