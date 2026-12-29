@@ -271,7 +271,7 @@ impl Editor {
         self.cancel();
         let before = self.doc.clone();
         let out = change(&mut self.doc);
-        if self.history.record(before, &self.doc) {
+        if self.history.record(before, &mut self.doc) {
             self.settle();
         }
         out
@@ -578,7 +578,7 @@ impl Editor {
         let before = std::mem::replace(&mut self.tool, tool.clone());
         let base = self.doc.clone();
         self.click(&Pointer::default(), Some(item));
-        if self.history.record(base, &self.doc) {
+        if self.history.record(base, &mut self.doc) {
             self.settle();
         }
         self.tool = before;
@@ -1444,7 +1444,7 @@ impl Editor {
             let old = g.base.select_all();
             self.selection = self.doc.select_all().difference(&old).copied().collect();
         }
-        if self.history.record(g.base, &self.doc) {
+        if self.history.record(g.base, &mut self.doc) {
             self.settle();
         }
         self.hover(p);

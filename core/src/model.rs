@@ -5,6 +5,7 @@
 //! [`crate::topology::Topology`] and is rebuilt after an edit.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -21,10 +22,36 @@ pub use crate::kinds::{
 pub type Id = u32;
 
 /// Items by id, in id order. Ids are never reused while a pool lives.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// Clones share their items until one of them changes an item, so that undo
+/// can keep many versions of a large drawing.
+#[derive(Debug, Clone)]
 pub struct Pool<T> {
-    items: BTreeMap<Id, T>,
+    items: BTreeMap<Id, Arc<T>>,
     next: Id,
+}
+
+impl<T: PartialEq> PartialEq for Pool<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.next == other.next
+            && self.items.len() == other.items.len()
+            && self.items.iter().zip(&other.items).all(|((i, a), (j, b))| i == j && same(a, b))
+    }
+}
+
+fn same<T: PartialEq>(a: &Arc<T>, b: &Arc<T>) -> bool {
+    Arc::ptr_eq(a, b) || a == b
+}
+
+impl<T: PartialEq> Pool<T> {
+    /// Share the items that are equal with another pool.
+    fn share(&mut self, other: &Self) {
+        for (id, item) in &mut self.items {
+            if let Some(o) = other.items.get(id).filter(|o| same(item, o)) {
+                *item = o.clone();
+            }
+        }
+    }
 }
 
 impl<T> Default for Pool<T> {
@@ -33,36 +60,36 @@ impl<T> Default for Pool<T> {
     }
 }
 
-impl<T> Pool<T> {
+impl<T: Clone> Pool<T> {
     pub fn add(&mut self, item: T) -> Id {
         let id = self.next;
         self.next += 1;
-        self.items.insert(id, item);
+        self.items.insert(id, Arc::new(item));
         id
     }
     pub fn get(&self, id: Id) -> Option<&T> {
-        self.items.get(&id)
+        self.items.get(&id).map(Arc::as_ref)
     }
     pub fn get_mut(&mut self, id: Id) -> Option<&mut T> {
-        self.items.get_mut(&id)
+        self.items.get_mut(&id).map(Arc::make_mut)
     }
     pub fn remove(&mut self, id: Id) -> Option<T> {
-        self.items.remove(&id)
+        self.items.remove(&id).map(Arc::unwrap_or_clone)
     }
     pub fn contains(&self, id: Id) -> bool {
         self.items.contains_key(&id)
     }
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = (Id, &T)> {
-        self.items.iter().map(|(k, v)| (*k, v))
+        self.items.iter().map(|(k, v)| (*k, v.as_ref()))
     }
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (Id, &mut T)> {
-        self.items.iter_mut().map(|(k, v)| (*k, v))
+        self.items.iter_mut().map(|(k, v)| (*k, Arc::make_mut(v)))
     }
     pub fn values(&self) -> impl Iterator<Item = &T> {
-        self.items.values()
+        self.items.values().map(Arc::as_ref)
     }
     pub fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
-        self.items.values_mut()
+        self.items.values_mut().map(Arc::make_mut)
     }
     pub fn ids(&self) -> impl Iterator<Item = Id> + '_ {
         self.items.keys().copied()
@@ -74,7 +101,7 @@ impl<T> Pool<T> {
         self.items.is_empty()
     }
     pub fn retain(&mut self, mut keep: impl FnMut(Id, &mut T) -> bool) {
-        self.items.retain(|id, item| keep(*id, item));
+        self.items.retain(|id, item| keep(*id, Arc::make_mut(item)));
     }
 }
 
@@ -474,13 +501,32 @@ pub struct Struct {
     pub attachment_groups: Pool<AttachmentGroup>,
     pub haptics: Pool<Haptic>,
     pub notes: Vec<MoleculeNote>,
-    pub unknown: Unknown,
+    pub unknown: Arc<Unknown>,
     /// Colors behind atoms and bonds. As in Ketcher they are for looking at a
     /// drawing, and are neither copied nor saved.
     pub highlights: BTreeMap<Item, Color>,
 }
 
 impl Struct {
+    /// Share whatever is equal with another version of the same drawing, so
+    /// that keeping both takes little more memory than keeping one.
+    pub fn share(&mut self, other: &Struct) {
+        self.atoms.share(&other.atoms);
+        self.bonds.share(&other.bonds);
+        self.sgroups.share(&other.sgroups);
+        self.texts.share(&other.texts);
+        self.images.share(&other.images);
+        self.monomers.share(&other.monomers);
+        self.links.share(&other.links);
+        if same(&self.unknown, &other.unknown) {
+            self.unknown = other.unknown.clone();
+        }
+    }
+
+    pub fn unknown_mut(&mut self) -> &mut Unknown {
+        Arc::make_mut(&mut self.unknown)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.atoms.is_empty()
             && self.arrows.is_empty()
@@ -728,21 +774,21 @@ impl Struct {
             }
         }
         let u = &other.unknown;
-        self.unknown.nodes.extend(u.nodes.iter().cloned());
-        self.unknown.root.extend(u.root.iter().cloned());
+        self.unknown_mut().nodes.extend(u.nodes.iter().cloned());
+        self.unknown_mut().root.extend(u.root.iter().cloned());
         for d in &u.defs {
             if !self.unknown.defs.iter().any(|e| e.0 == d.0) {
-                self.unknown.defs.push(d.clone());
+                self.unknown_mut().defs.push(d.clone());
             }
         }
         for t in &u.templates {
             if !self.unknown.templates.contains(t) {
-                self.unknown.templates.push(t.clone());
+                self.unknown_mut().templates.push(t.clone());
             }
         }
         for c in &u.connections {
             let ends = c.ends.clone().map(|e| e.iter().filter_map(to).collect());
-            self.unknown.connections.push(Connection { value: c.value.clone(), ends });
+            self.unknown_mut().connections.push(Connection { value: c.value.clone(), ends });
         }
         map
     }

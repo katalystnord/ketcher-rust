@@ -697,7 +697,7 @@ impl Struct {
             }
         }
         self.merge_haptics(from, to);
-        for c in &mut self.unknown.connections {
+        for c in &mut self.unknown_mut().connections {
             c.ends.iter_mut().flatten().filter(|a| **a == from).for_each(|a| *a = to);
         }
         self.same_rgroup(to);
@@ -1175,7 +1175,7 @@ fn straight(previous: BondKind, kind: BondKind) -> bool {
     )
 }
 
-/// Undo and redo, by keeping whole structures.
+/// Undo and redo, by keeping whole structures, which share what is the same.
 #[derive(Debug, Clone, Default)]
 pub struct History {
     past: Vec<Struct>,
@@ -1186,10 +1186,11 @@ impl History {
     const LIMIT: usize = 128;
 
     /// Remember `before`, unless nothing changed.
-    pub fn record(&mut self, before: Struct, now: &Struct) -> bool {
+    pub fn record(&mut self, before: Struct, now: &mut Struct) -> bool {
         if before == *now {
             return false;
         }
+        now.share(&before);
         self.past.push(before);
         if self.past.len() > Self::LIMIT {
             self.past.remove(0);

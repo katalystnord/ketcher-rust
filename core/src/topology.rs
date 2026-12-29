@@ -198,23 +198,34 @@ impl Topology {
     }
 
     /// Split a closed walk that passes through an atom more than once.
-    fn partition(&self, mut walk: Vec<usize>) -> Vec<Vec<usize>> {
+    fn partition(&self, walk: Vec<usize>) -> Vec<Vec<usize>> {
         let mut parts = Vec::new();
-        'again: loop {
-            let mut first: BTreeMap<Id, usize> = BTreeMap::new();
-            for i in 0..walk.len() {
-                let hb = &self.half_bonds[walk[i]];
-                if let Some(&from) = first.get(&hb.end) {
-                    parts.push(walk.drain(from..=i).collect());
-                    continue 'again;
-                }
-                first.insert(hb.begin, i);
+        // Where in `path` each atom was passed, and for every step of the path
+        // what was known of its atom before, to go back to.
+        let mut first: BTreeMap<Id, usize> = BTreeMap::new();
+        let mut before: Vec<Option<usize>> = Vec::new();
+        let mut path: Vec<usize> = Vec::new();
+        for h in walk {
+            let hb = &self.half_bonds[h];
+            path.push(h);
+            let Some(&from) = first.get(&hb.end) else {
+                before.push(first.insert(hb.begin, path.len() - 1));
+                continue;
+            };
+            let part = path.split_off(from);
+            for (step, was) in part.iter().zip(before.split_off(from)).rev() {
+                let atom = self.half_bonds[*step].begin;
+                match was {
+                    Some(at) => first.insert(atom, at),
+                    None => first.remove(&atom),
+                };
             }
-            if !walk.is_empty() {
-                parts.push(walk);
-            }
-            return parts;
+            parts.push(part);
         }
+        if !path.is_empty() {
+            parts.push(path);
+        }
+        parts
     }
 
     fn is_inner(&self, walk: &[usize]) -> bool {

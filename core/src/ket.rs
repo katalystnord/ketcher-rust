@@ -118,13 +118,13 @@ pub fn read(text: &str) -> Result<Struct, KetError> {
         if known.is_some() {
             used.extend(key);
         } else {
-            s.unknown.nodes.push(node.clone());
+            s.unknown_mut().nodes.push(node.clone());
         }
     }
     for (k, v) in root {
         match (k.as_str(), v) {
             ("nodes", _) => {}
-            ("templates", Value::Array(a)) => s.unknown.templates = a.clone(),
+            ("templates", Value::Array(a)) => s.unknown_mut().templates = a.clone(),
             ("connections", Value::Array(a)) => {
                 for c in a {
                     let ends = ["endpoint1", "endpoint2"].map(|e| c.get(e));
@@ -146,7 +146,7 @@ pub fn read(text: &str) -> Result<Struct, KetError> {
                     });
                     let value = c.clone();
                     if monomer.iter().all(Option::is_none) {
-                        s.unknown.connections.push(Connection { value, ends: atoms });
+                        s.unknown_mut().connections.push(Connection { value, ends: atoms });
                         continue;
                     }
                     let [a, b] = atoms.map(|a| (!a.is_empty()).then_some(LinkEnd::Atoms(a)));
@@ -156,11 +156,11 @@ pub fn read(text: &str) -> Result<Struct, KetError> {
                     }
                 }
             }
-            _ => s.unknown.root.push((k.clone(), v.clone())),
+            _ => s.unknown_mut().root.push((k.clone(), v.clone())),
         }
     }
     if let Some(all) = ket.as_object() {
-        s.unknown.defs = all
+        s.unknown_mut().defs = all
             .iter()
             .filter(|(k, _)| !used.contains(k.as_str()))
             .map(|(k, v)| (k.clone(), v.clone()))

@@ -158,8 +158,8 @@ fn undo_and_redo() {
     let (mut s, mut h) = (Struct::default(), History::default());
     let before = s.clone();
     s.add_atom(carbon(0.0, 0.0));
-    assert!(h.record(before, &s));
-    assert!(!h.record(s.clone(), &s), "nothing changed");
+    assert!(h.record(before, &mut s));
+    assert!(!h.record(s.clone(), &mut s), "nothing changed");
     assert!(h.undo(&mut s) && s.atoms.is_empty());
     assert!(h.redo(&mut s) && s.atoms.len() == 1);
     assert!(!h.redo(&mut s));
@@ -230,4 +230,24 @@ fn only_a_tail_between_the_others_can_be_removed() {
     assert_eq!(arrow.tail_at(v2(0.5, 1.25)), Some(2));
     assert_eq!(arrow.tail_at(v2(0.5, 0.0)), None);
     assert_eq!(arrow.tail_at(v2(2.0, 1.2)), None);
+}
+
+#[test]
+fn undo_shares_what_did_not_change() {
+    let mut s = Struct::default();
+    let a = s.atoms.add(Atom::new("C", v2(0.0, 0.0)));
+    let b = s.atoms.add(Atom::new("C", v2(1.0, 0.0)));
+    let mut h = History::default();
+    let before = s.clone();
+    // Touches every atom, and in the end changes only one.
+    s.atoms.values_mut().for_each(|atom| atom.charge = 0);
+    s.atoms.get_mut(b).unwrap().charge = 1;
+    let now = s.clone();
+    assert!(h.record(before, &mut s));
+    assert_eq!(s, now, "sharing changes nothing");
+    let mut old = s.clone();
+    assert!(h.undo(&mut old));
+    assert_eq!(old.atoms.get(b).unwrap().charge, 0);
+    let is_one = |id| std::ptr::eq(s.atoms.get(id).unwrap(), old.atoms.get(id).unwrap());
+    assert!(is_one(a) && !is_one(b));
 }

@@ -542,11 +542,11 @@ impl Struct {
 
     pub(crate) fn add_template(&mut self, key: &str, value: &Value) {
         if !self.unknown.defs.iter().any(|d| d.0 == key) {
-            self.unknown.defs.push((key.into(), value.clone()));
+            self.unknown_mut().defs.push((key.into(), value.clone()));
         }
         let link = json!({"$ref": key});
         if !self.unknown.templates.contains(&link) {
-            self.unknown.templates.push(link);
+            self.unknown_mut().templates.push(link);
         }
     }
 
@@ -556,8 +556,8 @@ impl Struct {
     pub fn replace_template(&mut self, old: &str, key: &str, value: &Value) {
         let was = old.strip_prefix("monomerTemplate-").unwrap_or(old);
         let now = key.strip_prefix("monomerTemplate-").unwrap_or(key);
-        self.unknown.defs.retain(|d| d.0 != old);
-        self.unknown.templates.retain(|t| t["$ref"] != old);
+        self.unknown_mut().defs.retain(|d| d.0 != old);
+        self.unknown_mut().templates.retain(|t| t["$ref"] != old);
         let used = self.monomers.values().any(|m| m.template == was);
         if !used {
             return;
@@ -607,8 +607,8 @@ impl Struct {
         });
         old.retain(|t| !self.monomers.values().any(|m| m.template == *t));
         let is_old = |k: &str| old.contains(k.strip_prefix("monomerTemplate-").unwrap_or(k));
-        self.unknown.defs.retain(|d| !is_old(&d.0));
-        self.unknown.templates.retain(|t| !t["$ref"].as_str().is_some_and(is_old));
+        self.unknown_mut().defs.retain(|d| !is_old(&d.0));
+        self.unknown_mut().templates.retain(|t| !t["$ref"].as_str().is_some_and(is_old));
     }
 
     /// Add a piece from the library to the end of a chain: the chain of the
