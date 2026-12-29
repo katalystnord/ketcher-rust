@@ -1683,9 +1683,10 @@ fn the_s_group_button_holds_three_kinds_of_brackets() {
     let mut h = window();
     run(&mut h, "bond-single");
     click(&mut h, middle());
-    let first = "S-Group [ ]: click two bonds or select atoms (Ctrl+G)";
-    press_button(&mut h, first);
-    press_button(&mut h, first);
+    let key = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+    let first = format!("S-Group [ ]: click two bonds or select atoms ({key}+G)");
+    press_button(&mut h, &first);
+    press_button(&mut h, &first);
     press_button(&mut h, "S-Group { }: click two bonds or select atoms");
     assert_eq!(h.state().active, "sgroup-curly");
     let p = at(&h, atoms(&h)[0]);
