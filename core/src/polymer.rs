@@ -91,11 +91,14 @@ fn mass_of(label: &str, isotope: Option<i32>) -> Option<(&'static str, f64)> {
     Some((e.label, mass))
 }
 
-/// The molecules that have repeating units.
-pub fn chains(s: &Struct, t: &Topology) -> Vec<Chain> {
+/// The molecules that have repeating units, and any of the chosen atoms: a part
+/// of a chain is not a polymer.
+pub fn chains(s: &Struct, t: &Topology, chosen: &BTreeSet<Id>) -> Vec<Chain> {
     let hydrogen = elements::element("H").map_or(0.0, |e| e.mass);
     let mut out = Vec::new();
-    for atoms in s.components() {
+    // Ions in the brackets with a chain belong to it.
+    let molecules = s.molecules_with_groups(|g| g.kind == SGroupKind::Sru);
+    for atoms in molecules.into_iter().filter(|m| !m.is_disjoint(chosen)) {
         let sru = s.sgroups.iter().filter(|(_, g)| g.kind == SGroupKind::Sru);
         let mut groups: Vec<(Id, &str, BTreeSet<Id>)> = sru
             .filter(|(_, g)| g.atoms.iter().any(|a| atoms.contains(a)))

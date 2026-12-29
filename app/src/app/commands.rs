@@ -470,8 +470,11 @@ impl Ketcher {
             "check" => self.dialog = Some(Dialog::check()),
             "analyse" => {
                 let part = self.chosen_part();
-                let t = Topology::new(&part, self.editor.options.valence_mode);
-                let chains = polymer::chains(&part, &t);
+                let (doc, sel) = (&self.editor.doc, &self.editor.selection);
+                let t = Topology::new(doc, self.editor.options.valence_mode);
+                let chosen =
+                    if sel.is_empty() { doc.atoms.ids().collect() } else { doc.atoms_of(sel) };
+                let chains = polymer::chains(doc, &t, &chosen);
                 if !chains.is_empty() {
                     // Indigo does not weigh repeating units.
                     self.dialog = Some(Dialog::chains(chains));

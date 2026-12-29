@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use crate::edit::Selection;
 use crate::geom::{Rect, Vec2, v2};
-use crate::model::{Id, Struct};
+use crate::model::{Id, SGroup, Struct};
 use crate::scene::Item;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,17 +39,39 @@ impl Arrange {
     }
 }
 
+/// Makes one of the molecules that have any of these atoms, in the place of the first.
+fn join(molecules: &mut Vec<BTreeSet<Id>>, held: &BTreeSet<Id>) {
+    let Some(first) = molecules.iter().position(|m| !m.is_disjoint(held)) else { return };
+    let mut joined = BTreeSet::new();
+    molecules.retain(|m| {
+        let is_apart = m.is_disjoint(held);
+        if !is_apart {
+            joined.extend(m);
+        }
+        is_apart
+    });
+    molecules.insert(first, joined);
+}
+
 impl Struct {
     /// The atoms that move together. A metal and what it is bonded to all at once
     /// do, too.
     pub(crate) fn molecules(&self) -> Vec<BTreeSet<Id>> {
         let mut molecules = self.components();
         for h in self.haptics.values() {
-            let held: BTreeSet<Id> = h.atoms().collect();
-            let (joined, rest) = molecules.into_iter().partition(|m| !m.is_disjoint(&held));
-            molecules = rest;
-            let joined: Vec<BTreeSet<Id>> = joined;
-            molecules.push(joined.into_iter().flatten().collect());
+            join(&mut molecules, &h.atoms().collect());
+        }
+        molecules
+    }
+
+    /// Also what S-groups hold together, such as the brackets around a salt.
+    pub(crate) fn molecules_with_groups(
+        &self,
+        holds: impl Fn(&SGroup) -> bool,
+    ) -> Vec<BTreeSet<Id>> {
+        let mut molecules = self.molecules();
+        for g in self.sgroups.values().filter(|g| holds(g)) {
+            join(&mut molecules, &g.atoms.iter().copied().collect());
         }
         molecules
     }
@@ -57,7 +79,8 @@ impl Struct {
     /// What of a selection moves as one: whole molecules, and each other thing.
     pub fn pieces_of(&self, sel: &Selection) -> Vec<(Selection, Rect)> {
         let atoms = self.atoms_of(sel);
-        let molecules = self.molecules().into_iter().filter(|m| !m.is_disjoint(&atoms));
+        let molecules =
+            self.molecules_with_groups(|_| true).into_iter().filter(|m| !m.is_disjoint(&atoms));
         let mut pieces: Vec<Selection> = molecules.map(|m| self.selection_of(&m)).collect();
         let alone = |i: &&Item| {
             matches!(

@@ -23,7 +23,10 @@ fn drawn(atoms: &[&str], units: &[(&[Id], &str)]) -> Struct {
     s
 }
 fn all(s: &Struct) -> Vec<Chain> {
-    chains(s, &Topology::new(s, ValenceMode::Default))
+    of(s, s.atoms.ids().collect())
+}
+fn of(s: &Struct, chosen: BTreeSet<Id>) -> Vec<Chain> {
+    chains(s, &Topology::new(s, ValenceMode::Default), &chosen)
 }
 
 const C: f64 = 12.011;
@@ -79,4 +82,19 @@ fn only_polymers_and_only_known_atoms() {
     let mut s = drawn(&["C", "C", "C", "C"], &[(&[1, 2], "n")]);
     s.atoms.values_mut().next().unwrap().isotope = Some(13);
     assert!((all(&s)[0].ends.weight - (13.003_355 + C + 6.0 * H)).abs() < 1e-9);
+}
+
+#[test]
+fn ions_in_the_brackets_and_a_part_that_is_chosen() {
+    // C-[C-O(-) Na(+)]n: the sodium has no bond.
+    let mut s = drawn(&["C", "C", "O"], &[(&[1, 2], "n")]);
+    s.atoms.get_mut(2).unwrap().charge = -1;
+    let sodium = s.atoms.add(Atom { charge: 1, ..Atom::new("Na", v2(3.0, 0.0)) });
+    s.sgroups.values_mut().next().unwrap().atoms.push(sodium);
+    let other = s.atoms.add(Atom::new("C", v2(9.0, 0.0)));
+    let found = all(&s);
+    let [chain] = &found[..] else { panic!() };
+    assert_eq!(chain.units[0].part.formula(), "C H2 Na O");
+    assert_eq!(of(&s, [1].into()), found);
+    assert!(of(&s, [other].into()).is_empty());
 }
