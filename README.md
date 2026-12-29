@@ -7,9 +7,19 @@ is one native program: no browser, no server.
 **This is young.** Small molecules and reactions work with Ketcher's tools,
 shortcuts, dialogs and templates, and the Macromolecules mode has its layouts,
 library, RNA builder and sequence typing. [PORTING.md](PORTING.md) goes through
-it part by part. No release has been made yet.
+it part by part.
 
-## Running it
+Repeating units of polymers can be drawn by clicking two bonds with the S-Group
+tool. Other additions to Ketcher are the weights of polymer chains, keys that
+grow rings, typed groups such as Boc, aligning, journal styles and PDF.
+
+## Installing
+
+The [releases](https://github.com/katalystnord/ketcher-rust/releases) have an
+AppImage for Linux, which runs once it is made executable, and archives for
+Windows and Intel Macs. Those two are not signed, so the system warns about them.
+
+## Building it
 
 You need Rust 1.93 or newer, and Python 3 once, to download EPAM's Indigo
 library:
