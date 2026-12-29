@@ -88,6 +88,11 @@ const FIELDS: &[(&str, &str, &[&str])] = &[
 ];
 
 impl GroupForm {
+    /// The brackets as chosen so far.
+    pub fn brackets(&self) -> Option<Brackets> {
+        self.group.brackets
+    }
+
     pub(super) fn show(&mut self, app: &mut Ketcher, ctx: &Context) -> bool {
         let g = &mut self.group;
         let ready = match g.kind {
@@ -130,7 +135,10 @@ impl GroupForm {
             self.problem = "Partial S-group overlapping is not allowed".into();
             return true;
         }
-        let (id, sel, group) = (self.id, std::mem::take(&mut self.sel), self.group.clone());
+        let (id, sel, mut group) = (self.id, std::mem::take(&mut self.sel), self.group.clone());
+        if id.is_none() && !matches!(group.kind, SGroupKind::Sru | SGroupKind::Copolymer) {
+            group.brackets = None; // There was no choice of them.
+        }
         app.editor.edit(|s| match id {
             Some(_) => drop(s.set_sgroup(id, group)),
             None => drop(s.add_sgroups(&sel, &group)),

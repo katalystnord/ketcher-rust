@@ -148,7 +148,7 @@ impl Ketcher {
             };
             let name = if is_bond { "Attach S-Group..." } else { "Create S-Group..." };
             if !(is_bond && in_group()) && ui.button(name).clicked() {
-                ask = Some(Request::SGroup { id: None, atoms: some });
+                ask = Some(Request::SGroup { id: None, atoms: some, shape: None });
             }
             if part_of_selection && chosen.len() > 1 && !self.is_macro {
                 let can = Draft::is_possible(&self.editor.doc, &self.editor.selection);
@@ -277,7 +277,7 @@ impl Ketcher {
                 self.editor.edit(|s| s.set_expanded(id, contracted));
             }
         } else if ui.button("Edit S-Group...").clicked() {
-            *ask = Some(Request::SGroup { id: Some(id), atoms });
+            *ask = Some(Request::SGroup { id: Some(id), atoms, shape: None });
         }
         let name = if sup { "Remove Abbreviation" } else { "Remove S-Group" };
         if ui.button(name).clicked() {

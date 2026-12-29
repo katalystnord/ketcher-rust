@@ -247,7 +247,7 @@ fn erasing_and_dialog_requests() {
     click(&mut e, p.x, p.y);
     assert_eq!(e.doc.atoms.len(), 3);
     drag(&mut e, at(-1.0, -1.0), at(5.0, 5.0));
-    e.choose(Tool::SGroup);
+    e.choose(Tool::SGroup(Brackets::Square));
     let p = e.doc.atoms.values().next().map(|a| a.pos);
     if let Some(p) = p {
         click(&mut e, p.x, p.y);

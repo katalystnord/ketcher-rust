@@ -51,9 +51,9 @@ pub enum Tool {
         template: Rc<Template>,
         lone: bool,
     },
-    SGroup,
-    /// Brackets around the repeating unit between two bonds.
-    Repeat(Brackets),
+    /// Groups of any kind, and brackets of this shape around the repeating unit
+    /// between two bonds.
+    SGroup(Brackets),
     RGroupLabel,
     RGroupFragment,
     AttachmentPoint,
@@ -82,6 +82,8 @@ pub enum Request {
     SGroup {
         id: Option<Id>,
         atoms: BTreeSet<Id>,
+        /// The brackets that a new group is to have.
+        shape: Option<Brackets>,
     },
     /// Choose the R-groups an atom stands for, or make such an atom.
     RGroupLabel {
@@ -456,17 +458,21 @@ impl Editor {
                 });
                 return self.selection.clear();
             }
-            Tool::SGroup if !self.doc.atoms_of(&self.selection).is_empty() => {
-                let atoms = self.doc.atoms_of(&self.selection);
-                return self.requests.push(Request::SGroup { id: None, atoms });
-            }
-            Tool::Repeat(shape) if self.selected_unit().is_some() => {
+            Tool::SGroup(shape) if self.selected_unit().is_some() => {
                 let atoms = self.selected_unit().unwrap_or_default();
                 if self.doc.sgroup_overlaps(&atoms, &SGroupKind::Sru) {
                     return self.requests.push(Request::Refuse(OVERLAP));
                 }
                 self.edit(|s| s.add_unit(&atoms, *shape));
                 return self.selection.clear();
+            }
+            Tool::SGroup(shape) if self.has_selection_for_group() => {
+                let atoms = self.doc.atoms_of(&self.selection);
+                return self.requests.push(Request::SGroup {
+                    id: None,
+                    atoms,
+                    shape: Some(*shape),
+                });
             }
             Tool::RGroupFragment if !atoms.is_empty() => {
                 return self.requests.push(Request::RGroupFragment(atoms[0]));
@@ -479,22 +485,22 @@ impl Editor {
         self.tool = tool;
     }
 
-    /// The repeating unit that is selected, by its atoms or by the two bonds
-    /// around it.
-    pub fn selected_unit(&self) -> Option<BTreeSet<Id>> {
-        let mut atoms = BTreeSet::new();
-        let mut bonds = Vec::new();
-        for i in &self.selection {
-            match i {
-                Item::Atom(a) => _ = atoms.insert(*a),
-                Item::Bond(b) => bonds.push(*b),
-                _ => {}
-            }
+    /// The repeating unit between two bonds, if they are all that is selected.
+    fn selected_unit(&self) -> Option<BTreeSet<Id>> {
+        let mut items = self.selection.iter();
+        match [items.next(), items.next(), items.next()] {
+            [Some(Item::Bond(a)), Some(Item::Bond(b)), None] => self.doc.unit_between(*a, *b),
+            _ => None,
         }
-        match bonds[..] {
-            [a, b] if atoms.is_empty() => self.doc.unit_between(a, b),
-            _ => Some(atoms).filter(|a| self.doc.is_unit(a)),
-        }
+    }
+
+    /// Whether what is selected is to become a group. The first bond of a unit
+    /// waits for the second, so it is not.
+    pub fn has_selection_for_group(&self) -> bool {
+        let is_first = matches!(self.tool, Tool::SGroup(_))
+            && self.selection.len() == 1
+            && matches!(self.selection.first(), Some(Item::Bond(_)));
+        !is_first && !self.doc.atoms_of(&self.selection).is_empty()
     }
 
     /// Use a tool on what is under the pointer without picking it up, as the
@@ -896,8 +902,7 @@ impl Editor {
             Tool::Template(_) | Tool::Chain => matches!(item, Atom(_) | Bond(_)),
             Tool::Group { .. } => matches!(item, Atom(_) | SGroup(_)),
             Tool::RGroupFragment => matches!(item, Atom(_) | Bond(_) | RGroup(_)),
-            Tool::SGroup => matches!(item, Atom(_) | Bond(_) | SGroup(_) | SGroupData(_)),
-            Tool::Repeat(_) => matches!(item, Bond(_) | SGroup(_)),
+            Tool::SGroup(_) => matches!(item, Atom(_) | Bond(_) | SGroup(_) | SGroupData(_)),
             Tool::Plus => matches!(item, Plus(_)),
             Tool::Arrow(_) | Tool::MultitailArrow => matches!(item, Arrow(_) | Multitail(_)),
             Tool::Shape(_) => matches!(item, Shape(_)),
@@ -919,9 +924,6 @@ impl Editor {
         found.filter(|i| match i {
             Item::SGroup(g) if attaches => {
                 self.doc.sgroups.get(*g).is_some_and(SGroup::is_contracted)
-            }
-            Item::SGroup(g) if matches!(self.tool, Tool::Repeat(_)) => {
-                self.doc.sgroups.get(*g).is_some_and(SGroup::has_brackets)
             }
             _ => true,
         })
@@ -946,7 +948,7 @@ impl Editor {
 
     /// A bracket that a drag from here takes along, if nothing else is closer.
     fn grip(&self, p: &Pointer) -> Option<Grip> {
-        let takes = matches!(self.tool, Tool::Select(_) | Tool::Repeat(_));
+        let takes = matches!(self.tool, Tool::Select(_) | Tool::SGroup(_));
         if !takes || p.shift || p.ctrl || p.alt || self.options.sequence {
             return None;
         }
@@ -1052,11 +1054,11 @@ impl Editor {
                         g.drag = Drag::Marquee;
                     }
                 }
-                Tool::Repeat(_) => g.drag = grip.map_or(Drag::Tool, Drag::Bracket),
-                Tool::Erase | Tool::SGroup if item.is_none() => {
+                Tool::Erase | Tool::SGroup(_) if item.is_none() => {
                     self.selection.clear();
                     g.drag = Drag::Marquee;
                 }
+                Tool::SGroup(_) => g.drag = grip.map_or(Drag::Tool, Drag::Bracket),
                 Tool::Plus
                 | Tool::Arrow(_)
                 | Tool::MultitailArrow
@@ -1074,10 +1076,10 @@ impl Editor {
         self.gesture = Some(g);
     }
 
-    /// Whether a click with the repeating unit tool is for the bond under a
+    /// Whether a click with the S-group tool is for the bond under a
     /// bracket: the next unit of a chain can start where this one ends.
     fn is_for_bond(&self, grip: Grip) -> bool {
-        let Tool::Repeat(shape) = self.tool else { return false };
+        let Tool::SGroup(shape) = self.tool else { return false };
         let has_shape = self.doc.sgroups.get(grip.group).is_some_and(|g| g.brackets == Some(shape));
         let has_first = self.selection.iter().any(|i| matches!(i, Item::Bond(_)));
         grip.is_at_bond && (has_shape || has_first)
@@ -1467,11 +1469,12 @@ impl Editor {
                         self.selection = sel;
                     }
                 }
-                Tool::SGroup if moved => {
+                Tool::SGroup(_) if moved => {
                     let atoms = self.doc.atoms_of(&self.enclosed(&area, false));
                     self.selection = self.doc.selection_of(&atoms);
                     if !atoms.is_empty() {
-                        self.requests.push(Request::SGroup { id: None, atoms });
+                        let shape = self.shape();
+                        self.requests.push(Request::SGroup { id: None, atoms, shape });
                     }
                 }
                 _ => {}
@@ -1484,17 +1487,14 @@ impl Editor {
                     self.join(a, b, *hydrogen);
                 }
             }
-            (Drag::Tool, true) if matches!(self.tool, Tool::Repeat(_)) => {
+            (Drag::Tool, true) if matches!(self.tool, Tool::SGroup(_)) => {
                 let over = self.find(p.at);
-                if let Some(Item::SGroup(_)) = g.item {
-                    // The n does not go anywhere.
-                } else if over != g.item {
+                if over == g.item {
+                    self.click(p, over);
+                } else if let (Some(Item::Bond(_)), Some(Item::Bond(_))) = (g.item, over) {
                     // From one bond to the other does for two clicks.
-
                     self.selection.clear();
                     self.click(p, g.item);
-                    self.click(p, over);
-                } else {
                     self.click(p, over);
                 }
             }
@@ -1507,14 +1507,14 @@ impl Editor {
             (_, true) => self.doc.apply_merge(&merge),
             (Drag::Move, false) if matches!(self.tool, Tool::Text) => self.click(p, g.item),
             (Drag::Move | Drag::Bracket(_), false)
-                if !p.shift && !p.ctrl && !matches!(self.tool, Tool::Repeat(_)) =>
+                if !p.shift && !p.ctrl && !matches!(self.tool, Tool::SGroup(_)) =>
             {
                 if let Some(Item::SGroup(id)) = g.item
                     && self.is_on_subscript(id, p.at)
                     && let Some(group) = self.doc.sgroups.get(id)
                 {
                     let atoms = group.atoms.iter().copied().collect();
-                    self.requests.push(Request::SGroup { id: Some(id), atoms });
+                    self.requests.push(Request::SGroup { id: Some(id), atoms, shape: None });
                 }
             }
             (Drag::Tool | Drag::Idle | Drag::Bracket(_), false) => self.click(p, g.item),
@@ -1529,6 +1529,36 @@ impl Editor {
             self.settle();
         }
         self.hover(p);
+    }
+
+    /// Whether a click on these brackets is to change their shape, and not to
+    /// change the n or the rest.
+    fn has_other_shape(&self, group: Id, shape: Brackets, at: Vec2) -> bool {
+        let now = self.doc.sgroups.get(group).filter(|g| g.has_brackets()).and_then(|g| g.brackets);
+        now.is_some_and(|now| now != shape) && !self.is_on_subscript(group, at)
+    }
+
+    /// The shape of the brackets that the tool in hand makes.
+    fn shape(&self) -> Option<Brackets> {
+        match self.tool {
+            Tool::SGroup(shape) => Some(shape),
+            _ => None,
+        }
+    }
+
+    fn ask_for_group(&mut self, item: Option<Item>) {
+        let id = match item {
+            Some(Item::SGroup(g) | Item::SGroupData(g)) => Some(g),
+            _ => None,
+        };
+        let sel = item.into_iter().collect();
+        let atoms = id
+            .and_then(|g| self.doc.sgroups.get(g))
+            .map_or_else(|| self.doc.atoms_of(&sel), |g| g.atoms.iter().copied().collect());
+        if !atoms.is_empty() {
+            let shape = self.shape();
+            self.requests.push(Request::SGroup { id, atoms, shape });
+        }
     }
 
     /// Press and release in one place.
@@ -1673,31 +1703,14 @@ impl Editor {
                     _ => drop(self.doc.stamp(&template, p.at, 0.0)),
                 }
             }
-            Tool::SGroup => {
-                let id = match item {
-                    Some(Item::SGroup(g) | Item::SGroupData(g)) => Some(g),
-                    _ => None,
-                };
-                let sel = item.into_iter().collect();
-                let atoms = id
-                    .and_then(|g| self.doc.sgroups.get(g))
-                    .map_or_else(|| self.doc.atoms_of(&sel), |g| g.atoms.iter().copied().collect());
-                if !atoms.is_empty() {
-                    self.requests.push(Request::SGroup { id, atoms });
-                }
-            }
-            Tool::Repeat(shape) => {
+            Tool::SGroup(shape) => {
                 let before = std::mem::take(&mut self.selection);
                 let first = before.iter().find_map(|i| match i {
                     Item::Bond(b) => Some(*b),
                     _ => None,
                 });
                 match (item, first) {
-                    (Some(Item::SGroup(g)), _) if self.is_on_subscript(g, p.at) => {
-                        let atoms = self.doc.atoms_of(&Selection::from([Item::SGroup(g)]));
-                        self.requests.push(Request::SGroup { id: Some(g), atoms });
-                    }
-                    (Some(Item::SGroup(g)), _) => {
+                    (Some(Item::SGroup(g)), _) if self.has_other_shape(g, shape, p.at) => {
                         if let Some(g) = self.doc.sgroups.get_mut(g) {
                             g.brackets = Some(shape);
                         }
@@ -1712,7 +1725,12 @@ impl Editor {
                         }
                         Some(unit) => self.doc.add_unit(&unit, shape),
                     },
-                    _ => {}
+                    // The same bond twice is for its bracket, or itself.
+                    (Some(Item::Bond(_)), _) => {
+                        let group = self.grip(p).map(|grip| Item::SGroup(grip.group));
+                        self.ask_for_group(group.or(item));
+                    }
+                    _ => self.ask_for_group(item),
                 }
             }
             Tool::RGroupLabel => {
@@ -1865,7 +1883,7 @@ impl Editor {
                     return self.edit(|s| s.set_expanded(g, true));
                 }
                 let atoms = group.atoms.iter().copied().collect();
-                Request::SGroup { id: Some(g), atoms }
+                Request::SGroup { id: Some(g), atoms, shape: None }
             }
             Item::Text(t) => Request::Text { id: Some(t), at: p.at },
             Item::RGroup(n) => Request::RGroupLogic(n),

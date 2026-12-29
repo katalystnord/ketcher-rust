@@ -97,11 +97,10 @@ pub(super) const LEFT: &[&[&[Button]]] = &[
         &[("charge-minus", "Charge Minus", "-")],
     ],
     &[
-        &[("sgroup", "S-Group", "Ctrl+G")],
         &[
-            ("repeat-round", "Repeating Unit ( ), click two bonds", ""),
-            ("repeat-square", "Repeating Unit [ ], click two bonds", ""),
-            ("repeat-curly", "Repeating Unit { }, click two bonds", ""),
+            ("sgroup", "S-Group [ ]: click two bonds or select atoms", "Ctrl+G"),
+            ("sgroup-round", "S-Group ( ): click two bonds or select atoms", ""),
+            ("sgroup-curly", "S-Group { }: click two bonds or select atoms", ""),
         ],
         &[
             ("rgroup-label", "R-Group Label Tool", "Ctrl+R"),
@@ -395,10 +394,9 @@ impl Ketcher {
             "chain" => Tool::Chain,
             "charge-plus" => Tool::Charge(1),
             "charge-minus" => Tool::Charge(-1),
-            "sgroup" => Tool::SGroup,
-            "repeat-round" => Tool::Repeat(Brackets::Round),
-            "repeat-square" => Tool::Repeat(Brackets::Square),
-            "repeat-curly" => Tool::Repeat(Brackets::Curly),
+            "sgroup" => Tool::SGroup(Brackets::Square),
+            "sgroup-round" => Tool::SGroup(Brackets::Round),
+            "sgroup-curly" => Tool::SGroup(Brackets::Curly),
             "rgroup-label" => Tool::RGroupLabel,
             "rgroup-fragment" => Tool::RGroupFragment,
             "rgroup-attpoints" => Tool::AttachmentPoint,
@@ -420,8 +418,8 @@ impl Ketcher {
             }
             // Erasing or changing a selection leaves the tool in hand.
             let keeps = match tool {
-                Tool::Erase | Tool::SGroup | Tool::Charge(_) => !self.editor.selection.is_empty(),
-                Tool::Repeat(_) => self.editor.selected_unit().is_some(),
+                Tool::Erase | Tool::Charge(_) => !self.editor.selection.is_empty(),
+                Tool::SGroup(_) => self.editor.has_selection_for_group(),
                 _ => false,
             };
             if !keeps {

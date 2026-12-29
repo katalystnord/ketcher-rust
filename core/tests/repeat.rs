@@ -22,7 +22,7 @@ fn chain(n: u32) -> Struct {
 }
 fn editor(s: Struct) -> Editor {
     let mut e = Editor::new(s, Options::default());
-    e.choose(Tool::Repeat(Brackets::Round));
+    e.choose(Tool::SGroup(Brackets::Round));
     e
 }
 fn middle(e: &Editor, bond: Id) -> Vec2 {
@@ -63,7 +63,7 @@ fn two_clicks_make_a_unit() {
     assert!(a.out.dist(v2(-1.0, 0.0)) < 1e-9 && b.out.dist(v2(1.0, 0.0)) < 1e-9);
 
     // The other shape, by clicking a bracket.
-    e.choose(Tool::Repeat(Brackets::Square));
+    e.choose(Tool::SGroup(Brackets::Square));
     let end = b.ends()[0];
     click(&mut e, end.lerp(b.at, 0.3));
     assert_eq!(units(&e.doc), [(vec![2, 3], Some(Brackets::Square))]);
@@ -84,12 +84,10 @@ fn a_drag_or_a_selection_does_too() {
     e.release(&to);
     assert_eq!(units(&e.doc)[0].0, [1, 2, 3, 4]);
 
-    for items in [vec![Item::Atom(2), Item::Atom(3)], vec![Item::Bond(1), Item::Bond(3)]] {
-        let mut e = Editor::new(chain(6), Options::default());
-        e.selection = items.into_iter().collect();
-        e.choose(Tool::Repeat(Brackets::Square));
-        assert_eq!(units(&e.doc), [(vec![2, 3], Some(Brackets::Square))]);
-    }
+    let mut e = Editor::new(chain(6), Options::default());
+    e.selection = [Item::Bond(1), Item::Bond(3)].into();
+    e.choose(Tool::SGroup(Brackets::Square));
+    assert_eq!(units(&e.doc), [(vec![2, 3], Some(Brackets::Square))]);
 }
 
 #[test]
@@ -205,7 +203,7 @@ fn a_bracket_can_be_dragged_to_another_bond() {
 
 #[test]
 fn a_bracket_goes_along_with_the_pointer() {
-    for tool in [Tool::Repeat(Brackets::Square), Tool::Select(SelectMode::Rectangle)] {
+    for tool in [Tool::SGroup(Brackets::Square), Tool::Select(SelectMode::Rectangle)] {
         let mut e = editor(chain(9));
         click_bonds(&mut e, [1, 3]);
         let before = e.doc.clone();
@@ -261,7 +259,8 @@ fn a_click_on_the_n_asks_for_another() {
     // It is small, so near it will do, and with the tool that drew it too.
     click(&mut e, at + v2(0.3, 0.1));
     assert!(matches!(e.requests.pop(), Some(Request::SGroup { id: Some(_), .. })));
-    e.choose(Tool::Repeat(Brackets::Round));
+    e.selection.clear();
+    e.choose(Tool::SGroup(Brackets::Round));
     click(&mut e, at + v2(0.2, 0.1));
     assert!(matches!(e.requests.pop(), Some(Request::SGroup { id: Some(_), .. })));
     e.choose(Tool::Select(SelectMode::Rectangle));
@@ -269,4 +268,41 @@ fn a_click_on_the_n_asks_for_another() {
     let on_bracket = middle(&e, 3) + v2(0.0, 0.4);
     click(&mut e, on_bracket);
     assert!(e.requests.is_empty() && !e.selection.is_empty());
+}
+
+#[test]
+fn all_other_groups_are_asked_about() {
+    let is_for = |r: Option<Request>, id: Option<Id>, atoms: &[Id]| {
+        let atoms: BTreeSet<Id> = atoms.iter().copied().collect();
+        matches!(r, Some(Request::SGroup { id: i, atoms: a, .. }) if i == id && a == atoms)
+    };
+    // Selected atoms, also when brackets could go around them.
+    let mut e = Editor::new(chain(6), Options::default());
+    e.selection = [Item::Atom(2), Item::Atom(3)].into();
+    e.choose(Tool::SGroup(Brackets::Round));
+    assert!(is_for(e.requests.pop(), None, &[2, 3]) && e.doc.sgroups.is_empty());
+
+    // An atom right away, a bond with the second click.
+    let mut e = editor(chain(6));
+    let at = e.doc.pos(3);
+    click(&mut e, at);
+    assert!(is_for(e.requests.pop(), None, &[3]));
+    let at = middle(&e, 2);
+    click(&mut e, at);
+    assert!(e.requests.is_empty());
+    // One bond that waits for another is not a selection.
+    assert!(!e.has_selection_for_group());
+    click(&mut e, at);
+    assert!(is_for(e.requests.pop(), None, &[2, 3]) && e.selection.is_empty());
+
+    // Brackets that have the shape already.
+    click_bonds(&mut e, [1, 3]);
+    let on_bracket = middle(&e, 3) + v2(0.0, -0.5);
+    click(&mut e, on_bracket);
+    assert!(is_for(e.requests.pop(), Some(0), &[2, 3]));
+    // Where they cross the bond it takes two clicks.
+    let at = middle(&e, 3);
+    click(&mut e, at);
+    click(&mut e, at);
+    assert!(is_for(e.requests.pop(), Some(0), &[2, 3]) && e.requests.is_empty());
 }

@@ -208,12 +208,13 @@ impl Dialog {
                 let query = b.custom_query.clone();
                 Dialog::Bond { kind, topology: b.topology, center, query, ids }
             }
-            Request::SGroup { id, atoms } => {
+            Request::SGroup { id, atoms, shape } => {
                 let sel = s.selection_of(&atoms);
                 let group = id.and_then(|id| s.sgroups.get(id)).cloned().unwrap_or_else(|| {
                     let mut g = SGroup::new(SGroupKind::Data, atoms.into_iter().collect());
                     g.context = Some(s.context_of(&sel).into());
                     g.absolute = Some(true);
+                    g.brackets = shape;
                     g
                 });
                 Dialog::SGroup(Box::new(GroupForm {

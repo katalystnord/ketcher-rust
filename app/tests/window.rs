@@ -13,7 +13,7 @@ use ketcher::dialogs::Dialog;
 use ketcher::worker::Purpose;
 use ketcher_core::editor::Tool;
 use ketcher_core::geom::v2;
-use ketcher_core::model::{Atom, Bond, BondKind, BondStereo, Id};
+use ketcher_core::model::{Atom, Bond, BondKind, BondStereo, Brackets, Id};
 use ketcher_core::monomers::{Class, Entry};
 use ketcher_core::scene::Item;
 
@@ -1461,7 +1461,7 @@ fn a_repeating_unit_takes_two_clicks() {
     let mut h = window();
     h.state_mut().read(b"CCOCC", ketcher::worker::Purpose::Open);
     wait(&mut h);
-    press_button(&mut h, "Repeating Unit ( ), click two bonds");
+    run(&mut h, "sgroup-round");
     let ids = atoms(&h);
     for pair in [[1, 2], [2, 3]] {
         let [a, b] = pair.map(|i: usize| screen_of_atom(h.state(), ids[i]));
@@ -1487,7 +1487,7 @@ fn a_polymer_weighs_what_its_chain_does() {
     let mut h = window();
     h.state_mut().read(b"COCCOC", ketcher::worker::Purpose::Open);
     wait(&mut h);
-    press_button(&mut h, "Repeating Unit ( ), click two bonds");
+    run(&mut h, "sgroup-round");
     let ids = atoms(&h);
     for pair in [[1, 2], [4, 5]] {
         let [a, b] = pair.map(|i: usize| screen_of_atom(h.state(), ids[i]));
@@ -1649,7 +1649,7 @@ fn a_bracket_is_dragged_and_its_n_typed_over() {
     h.run_steps(3);
     let chain = atoms(&h);
     let on_bond = |h: &Window, i: usize| at(h, chain[i]).lerp(at(h, chain[i + 1]), 0.5);
-    run(&mut h, "repeat-round");
+    run(&mut h, "sgroup-round");
     for i in [1, 3] {
         let p = on_bond(&h, i);
         click(&mut h, p);
@@ -1676,4 +1676,20 @@ fn a_bracket_is_dragged_and_its_n_typed_over() {
     press_key(&mut h, Key::Enter);
     assert!(h.state().dialog.is_none());
     assert_eq!(unit(&h), (chain[2..6].to_vec(), "25".into()));
+}
+
+#[test]
+fn the_s_group_button_holds_three_kinds_of_brackets() {
+    let mut h = window();
+    run(&mut h, "bond-single");
+    click(&mut h, middle());
+    let first = "S-Group [ ]: click two bonds or select atoms (Ctrl+G)";
+    press_button(&mut h, first);
+    press_button(&mut h, first);
+    press_button(&mut h, "S-Group { }: click two bonds or select atoms");
+    assert_eq!(h.state().active, "sgroup-curly");
+    let p = at(&h, atoms(&h)[0]);
+    click(&mut h, p);
+    let Some(Dialog::SGroup(form)) = &h.state().dialog else { panic!("no window") };
+    assert_eq!(form.brackets(), Some(Brackets::Curly));
 }
