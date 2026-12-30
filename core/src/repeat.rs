@@ -172,12 +172,14 @@ impl Struct {
     pub fn move_bracket(&mut self, group: Id, from: Id, to: Id) -> Result<(), &'static str> {
         let g = self.sgroups.get(group).ok_or(NO_UNIT)?;
         let (kind, atoms) = (g.kind.clone(), g.atoms.iter().copied().collect());
+        let atoms: BTreeSet<Id> = atoms;
         let mut others = self.bonds.iter().filter(|(id, b)| *id != from && is_crossing(&atoms, b));
         let (Some((other, b)), None) = (others.next(), others.next()) else {
             return Err(NO_UNIT);
         };
         let inside = if atoms.contains(&b.begin) { b.begin } else { b.end };
-        let unit = self.unit_with(other, to, Some(inside)).ok_or(NO_UNIT)?;
+        let mut unit = self.unit_with(other, to, Some(inside)).ok_or(NO_UNIT)?;
+        unit.extend(self.ions_kept(&atoms, &unit));
         // The group itself is not in its own way.
         let mut rest = self.clone();
         rest.sgroups.remove(group);
@@ -193,8 +195,12 @@ impl Struct {
     /// Put brackets of this shape around a repeating unit. One that is there
     /// already only changes its shape.
     pub fn add_unit(&mut self, atoms: &BTreeSet<Id>, shape: Brackets) {
+        // Ions in it do not make it another one.
+        let molecules = self.molecules();
+        let bonded = |a: &Id| molecules.iter().any(|m| m.contains(a) && !m.is_disjoint(atoms));
         let same = |g: &&mut SGroup| {
-            g.kind == SGroupKind::Sru && g.atoms.iter().copied().collect::<BTreeSet<_>>() == *atoms
+            let chain: BTreeSet<Id> = g.atoms.iter().copied().filter(|a| bonded(a)).collect();
+            g.kind == SGroupKind::Sru && chain == *atoms
         };
         if let Some(g) = self.sgroups.values_mut().find(same) {
             g.brackets = Some(shape);

@@ -1846,7 +1846,7 @@ dependencies = [
 
 [[package]]
 name = "ketcher"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64",
  "cfb",
@@ -1870,7 +1870,7 @@ dependencies = [
 
 [[package]]
 name = "ketcher-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde_json",
  "ttf-parser",
@@ -1878,7 +1878,7 @@ dependencies = [
 
 [[package]]
 name = "ketcher-indigo"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "ketcher-core",
  "libloading",

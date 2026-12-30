@@ -183,6 +183,7 @@ pub(super) fn values(
 pub(super) fn chains(
     ctx: &Context,
     chains: &mut [(Chain, Vec<f64>)],
+    left_out: &[String],
     decimals: &mut usize,
 ) -> bool {
     let answer = window(ctx, "Calculated Values", 330.0, &["Close"], true, |ui| {
@@ -229,6 +230,9 @@ pub(super) fn chains(
             }
         });
         grid(ui, "places", |ui| {
+            if !left_out.is_empty() {
+                row(ui, "Not counted", |ui| drop(ui.label(left_out.join(", "))))
+            }
             row(ui, "Decimal places", |ui| {
                 ui.add(egui::DragValue::new(decimals).range(0..=7));
             });

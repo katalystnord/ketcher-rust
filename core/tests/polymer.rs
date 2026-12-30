@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use ketcher_core::geom::v2;
 use ketcher_core::model::*;
-use ketcher_core::polymer::{Chain, chains};
+use ketcher_core::polymer::{Chain, chains, ions_left_out};
 use ketcher_core::topology::{Topology, ValenceMode};
 
 /// A chain of these atoms, with a unit around some of them.
@@ -97,4 +97,25 @@ fn ions_in_the_brackets_and_a_part_that_is_chosen() {
     assert_eq!(chain.units[0].part.formula(), "C H2 Na O");
     assert_eq!(of(&s, [1].into()), found);
     assert!(of(&s, [other].into()).is_empty());
+}
+
+#[test]
+fn ions_that_are_not_counted_are_named() {
+    let mut s = drawn(&["C", "C", "O"], &[(&[1, 2], "n")]);
+    let named = |s: &Struct, chosen: BTreeSet<Id>| {
+        ions_left_out(s, &Topology::new(s, ValenceMode::Default), &chosen)
+    };
+    let mut add =
+        |label: &str, charge, x| s.atoms.add(Atom { charge, ..Atom::new(label, v2(x, 9.0)) });
+    let sodium = add("Na", 1, 0.0);
+    let calcium = add("Ca", 2, 3.0);
+    let ammonium = add("N", 1, 6.0);
+    add("Na", 1, 9.0);
+    add("O", 0, 12.0);
+    assert_eq!(named(&s, s.atoms.ids().collect()), ["Na+", "Ca 2+", "H4N+"]);
+    assert_eq!(named(&s, [ammonium].into()), ["H4N+"]);
+    assert!(named(&s, [0].into()).is_empty());
+    s.sgroups.values_mut().next().unwrap().atoms.extend([sodium, calcium]);
+    s.atoms.remove(ammonium);
+    assert_eq!(named(&s, s.atoms.ids().collect()), ["Na+"]);
 }

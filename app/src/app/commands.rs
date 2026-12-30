@@ -477,7 +477,8 @@ impl Ketcher {
                 let chains = polymer::chains(doc, &t, &chosen);
                 if !chains.is_empty() {
                     // Indigo does not weigh repeating units.
-                    self.dialog = Some(Dialog::chains(chains));
+                    let left_out = polymer::ions_left_out(doc, &t, &chosen);
+                    self.dialog = Some(Dialog::chains(chains, left_out));
                     return;
                 }
                 self.dialog = Some(Dialog::values());

@@ -222,6 +222,13 @@ impl Ketcher {
         // What the entry under the pointer in a menu is about.
         let line = Stroke::new(1.2, canvas::HOVER_LINE);
         lights.paint(&painter, &view, &lit, canvas::HOVERED, line);
+        // Brackets do not show by themselves what is in them, such as ions.
+        if let Some(Item::SGroup(id)) = e.hover
+            && let Some(g) = e.doc.sgroups.get(id).filter(|g| !g.is_contracted())
+        {
+            let inside = e.doc.selection_of(&g.atoms.iter().copied().collect());
+            lights.paint(&painter, &view, &inside, canvas::HOVERED, Stroke::NONE);
+        }
         if let Some(item) = e.hover {
             let on = e.selection.contains(&item);
             let fill = if on { canvas::HOVERED } else { Color32::TRANSPARENT };

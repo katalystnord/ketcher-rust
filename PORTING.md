@@ -57,10 +57,15 @@ Compared with Ketcher 3.23.0-rc.1.
   through that V3000 and ChemDraw files get it. In KET files it is
   written the way Indigo does from 1.52 on (`brackets`); Ketcher 3.23 passes over it
   and shows the group like any other SRU polymer. S-groups made the usual way look as they do in Ketcher.
+- **Ions of a repeating unit.** An ion next to an opposite charge in a unit joins the
+  unit, whether it was there before the brackets or comes later, and in the same step
+  to undo. "Next to" is within one and a half bond lengths, and an ion that lies nearer
+  to a charge elsewhere stays out. Files are opened as they are; the rule applies from
+  the first change on. Pointing at brackets lights up all that is in them.
 - **What a polymer weighs.** Indigo refuses to weigh repeating units, so for a
   polymer Calculated Values shows the end groups, each unit, and the weight of the
   chain for a number of units. Typing a weight gives the number. Ends drawn as `*`
-  weigh nothing.
+  weigh nothing. Ions that belong to no chain are named as not counted.
 - **Keys over an atom.** `T` and `5` to `8` hang a ring on it (over a bond they fuse
   one to it), and `G` adds two methyls. `Enter` opens a small window to type what it
   is: an element with its charge, `OH` or `NH2`, or a group such as `Ph` or `Boc`.

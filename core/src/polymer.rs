@@ -91,6 +91,39 @@ fn mass_of(label: &str, isotope: Option<i32>) -> Option<(&'static str, f64)> {
     Some((e.label, mass))
 }
 
+/// The ions that are not in a chain, and so not in its weight, each once.
+pub fn ions_left_out(s: &Struct, t: &Topology, chosen: &BTreeSet<Id>) -> Vec<String> {
+    let molecules = s.molecules_with_groups(|g| g.kind == SGroupKind::Sru);
+    let is_chain = |m: &BTreeSet<Id>| {
+        let units = s.sgroups.values().filter(|g| g.kind == SGroupKind::Sru);
+        units.flat_map(|g| &g.atoms).any(|a| m.contains(a))
+    };
+    let mut out: Vec<String> = Vec::new();
+    for m in molecules.into_iter().filter(|m| !m.is_disjoint(chosen) && !is_chain(m)) {
+        let charge = s.charge_of(&m);
+        if charge == 0 {
+            continue;
+        }
+        let mut part = Part::default();
+        for (id, atom) in m.iter().filter_map(|id| Some((*id, s.atoms.get(*id)?))) {
+            if let Some((label, mass)) = mass_of(&atom.label, atom.isotope) {
+                part.add(label, mass, 1);
+            }
+            part.add("H", 0.0, u32::try_from(t.info(id).implicit_h).unwrap_or(0));
+        }
+        let count = Some(charge.abs()).filter(|n| *n > 1).map(|n| n.to_string());
+        let sign = if charge > 0 { "+" } else { "-" };
+        // A number would be taken for one of atoms without a gap: Ca 2+.
+        let gap = if count.is_some() { " " } else { "" };
+        let formula = part.formula().replace(' ', "");
+        let name = format!("{formula}{gap}{}{sign}", count.unwrap_or_default());
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
 /// The molecules that have repeating units, and any of the chosen atoms: a part
 /// of a chain is not a polymer.
 pub fn chains(s: &Struct, t: &Topology, chosen: &BTreeSet<Id>) -> Vec<Chain> {

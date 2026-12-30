@@ -23,7 +23,7 @@ AppImage for Linux, which runs once it is made executable, a `.deb` for Debian 1
 and Ubuntu 22.04 or newer, and archives for Windows and Intel Macs. Those two are
 not signed, so the system warns about them. The `.deb` installs with
 
-    sudo apt install ./ketcher-rust_0.3.0_amd64.deb
+    sudo apt install ./ketcher-rust_0.3.1_amd64.deb
 
 and starts from the menu, or as `ketcher-rust`.
 

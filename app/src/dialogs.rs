@@ -111,6 +111,8 @@ pub enum Dialog {
     /// The same for polymers, with how many there are of each unit.
     Chains {
         chains: Vec<(Chain, Vec<f64>)>,
+        /// Ions that belong to none of them.
+        left_out: Vec<String>,
         decimals: usize,
     },
     Settings {
@@ -190,14 +192,15 @@ impl Dialog {
         let count = drawn.filter(|n| (1..=unroll::MOST).contains(n)).unwrap_or(3);
         Some(Dialog::Unroll { group, count })
     }
-    pub fn chains(chains: Vec<Chain>) -> Dialog {
+    pub fn chains(chains: Vec<Chain>, left_out: Vec<String>) -> Dialog {
         // The n that is drawn, if it is a number.
         let drawn = |u: &Unit| u.label.trim().parse().ok().filter(|n| *n > 0.0).unwrap_or(10.0);
         let with_n = |c: Chain| {
             let n = c.units.iter().map(drawn).collect();
             (c, n)
         };
-        Dialog::Chains { chains: chains.into_iter().map(with_n).collect(), decimals: 1 }
+        let chains = chains.into_iter().map(with_n).collect();
+        Dialog::Chains { chains, left_out, decimals: 1 }
     }
     pub fn values() -> Dialog {
         Dialog::Values { values: None, decimals: [3, 3, 1] }
@@ -349,7 +352,9 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
         Dialog::Label { item, text } => atoms::label(app, ctx, *item, text),
         Dialog::Unroll { group, count } => groups::unroll(app, ctx, *group, count),
         Dialog::Values { values, decimals } => checks::values(ctx, values, decimals),
-        Dialog::Chains { chains, decimals } => checks::chains(ctx, chains, decimals),
+        Dialog::Chains { chains, left_out, decimals } => {
+            checks::chains(ctx, chains, left_out, decimals)
+        }
         Dialog::Settings { form, tab, trouble } => settings::settings(app, ctx, form, tab, trouble),
         Dialog::Open { text, kind } => files::open(app, ctx, text, kind),
         Dialog::Create(form) => form.show(app, ctx),

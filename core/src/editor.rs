@@ -297,12 +297,20 @@ impl Editor {
         self.refresh();
     }
 
+    /// Remember what was before a change. Returns whether there was one.
+    fn record(&mut self, before: Struct) -> bool {
+        if before != self.doc {
+            self.doc.join_ions();
+        }
+        self.history.record(before, &mut self.doc)
+    }
+
     /// Change the document as one step of undo.
     pub fn edit<T>(&mut self, change: impl FnOnce(&mut Struct) -> T) -> T {
         self.cancel();
         let before = self.doc.clone();
         let out = change(&mut self.doc);
-        if self.history.record(before, &mut self.doc) {
+        if self.record(before) {
             self.settle();
         }
         out
@@ -637,7 +645,7 @@ impl Editor {
         let before = std::mem::replace(&mut self.tool, tool.clone());
         let base = self.doc.clone();
         self.click(&Pointer::default(), Some(item));
-        if self.history.record(base, &mut self.doc) {
+        if self.record(base) {
             self.settle();
         }
         self.tool = before;
@@ -1641,7 +1649,7 @@ impl Editor {
             let old = g.base.select_all();
             self.selection = self.doc.select_all().difference(&old).copied().collect();
         }
-        if self.history.record(g.base, &mut self.doc) {
+        if self.record(g.base) {
             self.settle();
         }
         self.hover(p);

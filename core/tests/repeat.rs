@@ -306,3 +306,113 @@ fn all_other_groups_are_asked_about() {
     click(&mut e, at);
     assert!(is_for(e.requests.pop(), Some(0), &[2, 3]) && e.requests.is_empty());
 }
+
+fn charge(s: &mut Struct, atom: Id, charge: i32) {
+    s.atoms.get_mut(atom).unwrap().charge = charge;
+}
+fn ion(label: &str, charge: i32, at: Vec2) -> Atom {
+    Atom { charge, ..Atom::new(label, at) }
+}
+/// Eight carbons with charges on the fourth and the seventh.
+fn salt() -> Struct {
+    let mut s = chain(8);
+    charge(&mut s, 3, -1);
+    charge(&mut s, 6, -1);
+    s
+}
+fn near(s: &Struct, atom: Id) -> Vec2 {
+    s.pos(atom) + v2(0.0, 0.7)
+}
+
+#[test]
+fn an_ion_beside_a_unit_is_a_part_of_it() {
+    // Before the brackets.
+    let mut s = salt();
+    let at = near(&s, 3);
+    let sodium = s.atoms.add(ion("Na", 1, at));
+    let mut e = editor(s);
+    click_bonds(&mut e, [1, 3]);
+    assert_eq!(units(&e.doc), [(vec![2, 3, sodium], Some(Brackets::Round))]);
+    // It is not in the way of the brackets, nor of another shape for them.
+    let g = e.doc.sgroups.values().next().unwrap();
+    assert!(e.doc.brackets_of(g).unwrap()[0].at.dist(middle(&e, 1)) < 1e-9);
+    e.choose(Tool::SGroup(Brackets::Curly));
+    click_bonds(&mut e, [1, 3]);
+    assert_eq!(units(&e.doc), [(vec![2, 3, sodium], Some(Brackets::Curly))]);
+    e.undo();
+    e.undo();
+    assert!(e.doc.sgroups.is_empty() && e.doc.atoms.contains(sodium));
+
+    // After them, all of it one step to undo.
+    let mut e = editor(salt());
+    click_bonds(&mut e, [1, 3]);
+    let at = near(&e.doc, 3);
+    let sodium = e.edit(|s| s.atoms.add(ion("Na", 1, at)));
+    assert_eq!(units(&e.doc)[0].0, [2, 3, sodium]);
+    e.undo();
+    assert_eq!(units(&e.doc)[0].0, [2, 3]);
+    e.redo();
+    assert_eq!(units(&e.doc)[0].0, [2, 3, sodium]);
+
+    // Drawn as an atom, and only then charged.
+    let mut e = editor(salt());
+    click_bonds(&mut e, [1, 3]);
+    let sodium = e.edit(|s| s.atoms.add(ion("Na", 0, at)));
+    assert_eq!(units(&e.doc)[0].0, [2, 3]);
+    e.edit(|s| charge(s, sodium, 1));
+    assert_eq!(units(&e.doc)[0].0, [2, 3, sodium]);
+}
+
+#[test]
+fn other_ions_stay_out_of_a_unit() {
+    let mut e = editor(salt());
+    click_bonds(&mut e, [1, 3]);
+    let (by, by_other) = (near(&e.doc, 3), near(&e.doc, 6));
+    let far = e.doc.pos(3) + v2(0.0, 1.6);
+    // Of the same charge, too far away, beside a charge out of the unit, and none.
+    for atom in [ion("Cl", -1, by), ion("Na", 1, far), ion("Na", 1, by_other), ion("Na", 0, by)] {
+        e.edit(|s| s.atoms.add(atom));
+        assert_eq!(units(&e.doc)[0].0, [2, 3]);
+        e.undo();
+    }
+    // The nearest charge is the one that counts.
+    let between = by_other.lerp(e.doc.pos(3), 0.3);
+    e.edit(|s| s.atoms.add(ion("Na", 1, between)));
+    assert_eq!(units(&e.doc)[0].0, [2, 3]);
+}
+
+#[test]
+fn ions_of_several_atoms_and_units_in_units() {
+    let mut s = salt();
+    charge(&mut s, 3, 1);
+    let mut e = editor(s);
+    click_bonds(&mut e, [1, 3]);
+    click_bonds(&mut e, [0, 4]);
+    // Methoxide.
+    let at = near(&e.doc, 3);
+    let [o, c] = e.edit(|s| {
+        let o = s.atoms.add(ion("O", -1, at));
+        let c = s.atoms.add(Atom::new("C", at + v2(0.0, 1.0)));
+        s.bonds.add(Bond::new(o, c, BondKind::Single, BondStereo::None));
+        [o, c]
+    });
+    let atoms: Vec<Vec<Id>> = units(&e.doc).into_iter().map(|u| u.0).collect();
+    assert_eq!(atoms, [vec![2, 3, o, c], vec![1, 2, 3, 4, o, c]]);
+}
+
+#[test]
+fn a_dragged_bracket_keeps_the_ions_of_its_unit() {
+    let mut s = salt();
+    let at = near(&s, 3);
+    let sodium = s.atoms.add(ion("Na", 1, at));
+    // One that was put in the brackets by hand, far from any charge.
+    let lithium = s.atoms.add(ion("Li", 1, v2(2.0, 6.0)));
+    s.add_unit(&[2, 3, sodium, lithium].into(), Brackets::Round);
+    let group = s.sgroups.ids().next().unwrap();
+    let mut longer = s.clone();
+    longer.move_bracket(group, 3, 4).unwrap();
+    assert_eq!(units(&longer)[0].0, [2, 3, 4, sodium, lithium]);
+    // The sodium goes with its charge, which is outside now.
+    s.move_bracket(group, 3, 2).unwrap();
+    assert_eq!(units(&s)[0].0, [2, lithium]);
+}

@@ -12,6 +12,7 @@ pub mod generics;
 pub mod geom;
 pub mod haptic;
 pub mod held;
+mod ions;
 pub mod ket;
 pub mod kinds;
 pub mod label;
