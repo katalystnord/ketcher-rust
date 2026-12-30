@@ -19,8 +19,13 @@ ChemSketch files (`.sk2`).
 ## Installing
 
 The [releases](https://github.com/katalystnord/ketcher-rust/releases) have an
-AppImage for Linux, which runs once it is made executable, and archives for
-Windows and Intel Macs. Those two are not signed, so the system warns about them.
+AppImage for Linux, which runs once it is made executable, a `.deb` for Debian 12
+and Ubuntu 22.04 or newer, and archives for Windows and Intel Macs. Those two are
+not signed, so the system warns about them. The `.deb` installs with
+
+    sudo apt install ./ketcher-rust_0.3.0_amd64.deb
+
+and starts from the menu, or as `ketcher-rust`.
 
 ## Building it
 
@@ -33,9 +38,10 @@ library:
 A file can be given as an argument. Without Indigo the program runs, but
 SMILES, InChI, layout, checks and calculated values do not.
 
-To pack it as an AppImage on Linux, after a release build:
+To pack it as an AppImage or a `.deb` on Linux, after a release build:
 
     python3 scripts/appimage.py
+    python3 scripts/deb.py
 
 ## Testing
 

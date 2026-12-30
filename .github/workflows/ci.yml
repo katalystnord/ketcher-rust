@@ -56,10 +56,20 @@ jobs:
       - run: python3 scripts/fetch-engine.py
       - run: cargo build --release -p ketcher
       - run: python3 scripts/appimage.py
+      - run: python3 scripts/deb.py
+      # Installed where nothing is yet, to see that it asks for all it needs.
+      - run: >
+          docker run --rm -v "$PWD/target:/in:ro" debian:12 sh -c
+          'apt-get update -qq && apt-get install -y -qq --no-install-recommends /in/*.deb
+          && ! ldd /usr/bin/ketcher-rust /usr/lib/ketcher-rust/libindigo.so | grep "not found"'
       - uses: actions/upload-artifact@v7
         with:
           name: ketcher-rust-appimage
           path: target/*.AppImage
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ketcher-rust-deb
+          path: target/*.deb
 
   lint:
     runs-on: ubuntu-latest
