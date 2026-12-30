@@ -213,6 +213,22 @@ fn brush(p: &Paint, view: &View, fade: f32) -> (Color32, Stroke) {
     (fill, stroke)
 }
 
+/// The outline of a closed shape. egui draws the sharp corners of a closed line
+/// as spikes, such as the tip of a wedge, but cuts off those of an open line. So
+/// this is an open one, which begins and ends halfway along a side.
+fn outline(points: &[Pos2], stroke: Stroke) -> PathShape {
+    let mut points = points.to_vec();
+    while points.len() > 2 && points.first() == points.last() {
+        points.pop();
+    }
+    if let (Some(first), Some(last)) = (points.first(), points.last()) {
+        let seam = first.lerp(*last, 0.5);
+        points.insert(0, seam);
+        points.push(seam);
+    }
+    PathShape::line(points, stroke)
+}
+
 fn path(painter: &Painter, view: &View, segs: &[Seg], p: &Paint, fade: f32, clip: egui::Rect) {
     let (fill, stroke) = brush(p, view, fade);
     let mut line: Vec<Pos2> = Vec::new();
@@ -225,7 +241,7 @@ fn path(painter: &Painter, view: &View, segs: &[Seg], p: &Paint, fade: f32, clip
             painter.add(fill_polygon(&points, fill));
             // Meshes have hard edges; a hairline smooths them.
             if stroke.is_empty() {
-                painter.add(PathShape::closed_line(points.clone(), Stroke::new(0.6, fill)));
+                painter.add(outline(&points, Stroke::new(0.6, fill)));
             }
         }
         if stroke.is_empty() {
@@ -246,7 +262,7 @@ fn path(painter: &Painter, view: &View, segs: &[Seg], p: &Paint, fade: f32, clip
                 painter.extend(Shape::dashed_line(&points, stroke, on * longer, off * longer));
             }
         } else if closed {
-            painter.add(PathShape::closed_line(points, stroke));
+            painter.add(outline(&points, stroke));
         } else {
             painter.add(PathShape::line(points, stroke));
         }
@@ -495,4 +511,23 @@ fn capsule(a: Pos2, b: Pos2, side: egui::Vec2) -> Vec<Pos2> {
         })
     };
     arc(b, 0.0).chain(arc(a, std::f32::consts::PI)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::epaint::{TessellationOptions, Tessellator};
+
+    #[test]
+    fn the_tip_of_a_wedge_is_not_a_spike() {
+        let wedge = [pos2(50.0, 80.0), pos2(43.0, 5.0), pos2(57.0, 5.0)];
+        let stroke = Stroke::new(4.0, Color32::BLACK);
+        let mut drawn = Mesh::default();
+        let options = TessellationOptions::default();
+        Tessellator::new(1.0, options, [1, 1], Vec::new())
+            .tessellate_path(&outline(&wedge, stroke), &mut drawn);
+        let lowest = drawn.vertices.iter().map(|v| v.pos.y).fold(0.0, f32::max);
+        // Half the line's width, and the soft edge.
+        assert!((80.0..83.0).contains(&lowest), "{lowest}");
+    }
 }
