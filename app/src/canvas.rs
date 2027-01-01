@@ -11,9 +11,11 @@ use ketcher_core::geom::{Rect, Vec2, v2};
 use ketcher_core::model::{Id, SGroup, ShapeMode, Struct};
 use ketcher_core::scene::{Color, Form, Item, Options, Paint, Scene, Seg};
 
-pub const SELECTED: Color32 = Color32::from_rgb(0x57, 0xff, 0x8f);
-pub const HOVERED: Color32 = Color32::from_rgb(0xcc, 0xff, 0xdd);
-pub const HOVER_LINE: Color32 = Color32::from_rgb(0x00, 0x97, 0xa8);
+/// The blues are those of GridForge's logo, #3fa0dc and #2374b5; the fills are
+/// tints of the first, so that letters and bonds stay easy to read on them.
+pub const SELECTED: Color32 = Color32::from_rgb(0xa9, 0xd4, 0xef);
+pub const HOVERED: Color32 = Color32::from_rgb(0xdc, 0xee, 0xf9);
+pub const HOVER_LINE: Color32 = Color32::from_rgb(0x23, 0x74, 0xb5);
 /// The mark of an attachment group.
 const MARKER: Color32 = Color32::from_rgb(0xb4, 0xb9, 0xd6);
 

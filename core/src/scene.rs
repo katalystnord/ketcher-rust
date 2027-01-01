@@ -576,12 +576,12 @@ impl Builder<'_> {
     /// NO2 on the right of a ring, O2N on its left. Returns the boxes drawn.
     fn group_label(&mut self, item: Item, group: &SGroup) -> Vec<Rect> {
         let center = self.s.contracted_pos(group) * self.o.scale;
-        let bold = Style { bold: true, italic: false };
+        let plain = Style::default();
         let (big, small) = (self.o.font_size, self.o.sub_size);
         let atoms = || group.atoms.iter().filter_map(|a| self.s.atoms.get(*a));
         let has = |label: &str| atoms().any(|a| a.label == label);
         let Some(formula) = Formula::read(&group.name, &has) else {
-            return vec![self.text(item, DATA, center, &group.name, big, bold, BLACK)];
+            return vec![self.text(item, DATA, center, &group.name, big, plain, BLACK)];
         };
         let near = group.atoms.iter().flat_map(|a| self.t.neighbors(*a));
         let bonds: Vec<&HalfBond> = near
@@ -599,7 +599,7 @@ impl Builder<'_> {
         let runs = formula.runs(turned);
         let widths: Vec<f64> = runs
             .iter()
-            .map(|r| font::width(&r.text, if r.low { small } else { big }, bold))
+            .map(|r| font::width(&r.text, if r.low { small } else { big }, plain))
             .collect();
         let before = match bond {
             Some(_) => {
@@ -613,7 +613,7 @@ impl Builder<'_> {
         let mut boxes = Vec::new();
         for (r, w) in runs.iter().zip(widths) {
             let (size, y) = if r.low { (small, center.y + drop) } else { (big, center.y) };
-            boxes.push(self.text(item, DATA, v2(x + w / 2.0, y), &r.text, size, bold, BLACK));
+            boxes.push(self.text(item, DATA, v2(x + w / 2.0, y), &r.text, size, plain, BLACK));
             x += w;
         }
         boxes

@@ -92,5 +92,6 @@ Compared with Ketcher 3.23.0-rc.1.
 - **Labels of folded groups.** The counts in a formula are lowered, and its first atom is
   at the end of the bond: a group on the left of a ring reads O₂N or EtO₂C, where
   Ketcher writes NO2 and CO2Et on either side. Names that are not formulas, such as Boc
-  or TBDMS, stay as they are. Only the drawing differs; files keep the name as it was.
+  or TBDMS, stay as they are. The labels are not bold, as
+  journals ask. Only the drawing differs; files keep the name as it was.
 - **PDF.** Save writes a page of the size of the drawing, as lines and letters.

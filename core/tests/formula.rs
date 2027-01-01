@@ -4,7 +4,7 @@ use ketcher_core::editor::*;
 use ketcher_core::geom::{Rect, Vec2, v2};
 use ketcher_core::library;
 use ketcher_core::model::*;
-use ketcher_core::scene::{Form, Item, Options, Scene};
+use ketcher_core::scene::{Form, Item, Mark, Options, Scene};
 
 /// A carbon with this group of the library on a bond in this direction.
 fn bonded(name: &str, dir: Vec2) -> Struct {
@@ -105,4 +105,13 @@ fn a_turned_label_is_found_where_it_is_drawn() {
     e.choose(Tool::Select(SelectMode::Rectangle));
     e.hover(&Pointer { at: o, ..Default::default() });
     assert_eq!(e.hover, Some(Item::SGroup(id)));
+}
+
+#[test]
+fn labels_of_groups_are_not_bold() {
+    for name in ["NO2", "Boc"] {
+        let scene = Scene::new(&bonded(name, RIGHT), &Options::default());
+        let is_bold = |m: &&Mark| matches!(&m.form, Form::Text { style, .. } if style.bold);
+        assert_eq!(scene.marks.iter().filter(is_bold).count(), 0, "{name}");
+    }
 }
