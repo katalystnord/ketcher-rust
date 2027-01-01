@@ -716,8 +716,9 @@ impl Editor {
             for (id, g) in s.sgroups.iter() {
                 if g.is_contracted() {
                     let c = s.contracted_pos(g);
-                    let w = font::width(&g.name, self.options.font_size, font::Style::default());
-                    let r = Rect::centered(c, w / scale + 0.2, 0.6);
+                    let label = s.contracted_atom(g).and_then(|a| self.scene.labels.get(&a));
+                    let (x, w) = label.map_or((c.x, 0.0), |r| (r.center().x / scale, r.width()));
+                    let r = Rect::centered(v2(x, c.y), w / scale + 0.2, 0.6);
                     if r.contains(p) {
                         offer(p.dist(c).min(REACH / 2.0), REACH, Item::SGroup(id));
                     }

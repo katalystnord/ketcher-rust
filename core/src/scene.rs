@@ -7,12 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::elements::element;
 use crate::font::{self, Style};
+use crate::formula::Formula;
 use crate::geom::{Rect, Vec2, v2};
 use crate::haptic::HapticEnd;
 use crate::model::*;
 use crate::repeat::Bracket;
 use crate::routes::Route;
-use crate::topology::{Topology, ValenceMode};
+use crate::topology::{HalfBond, Topology, ValenceMode};
 
 mod monomers;
 mod sequence;
@@ -538,11 +539,11 @@ impl Builder<'_> {
         let item = Item::Atom(id);
         if let Some(group) = self.hidden.get(&id).and_then(|g| self.s.sgroups.get(*g)) {
             if self.s.contracted_atom(group) == Some(id) {
-                let center = self.s.contracted_pos(group) * self.o.scale;
-                let bold = Style { bold: true, italic: false };
-                let r = self.text(item, DATA, center, &group.name, self.o.font_size, bold, BLACK);
-                self.scene.labels.insert(id, r);
-                self.boxes.insert(id, vec![r]);
+                let boxes = self.group_label(item, group);
+                if let Some(r) = boxes.iter().copied().reduce(Rect::union) {
+                    self.scene.labels.insert(id, r);
+                }
+                self.boxes.insert(id, boxes);
                 self.visible.insert(id);
             }
             return;
@@ -568,6 +569,54 @@ impl Builder<'_> {
         }
         self.atom_notes(id, a, ps, color);
         self.attachment_points(id, a, ps, color);
+    }
+
+    /// The name of a collapsed group. A formula gets its counts lowered, and one
+    /// with a single bond has the atom it is bonded by at the end of that bond:
+    /// NO2 on the right of a ring, O2N on its left. Returns the boxes drawn.
+    fn group_label(&mut self, item: Item, group: &SGroup) -> Vec<Rect> {
+        let center = self.s.contracted_pos(group) * self.o.scale;
+        let bold = Style { bold: true, italic: false };
+        let (big, small) = (self.o.font_size, self.o.sub_size);
+        let atoms = || group.atoms.iter().filter_map(|a| self.s.atoms.get(*a));
+        let has = |label: &str| atoms().any(|a| a.label == label);
+        let Some(formula) = Formula::read(&group.name, &has) else {
+            return vec![self.text(item, DATA, center, &group.name, big, bold, BLACK)];
+        };
+        let near = group.atoms.iter().flat_map(|a| self.t.neighbors(*a));
+        let bonds: Vec<&HalfBond> = near
+            .map(|h| &self.t.half_bonds[*h])
+            .filter(|h| !group.atoms.contains(&h.end))
+            .collect();
+        let bond = match bonds[..] {
+            [b] if self.s.atoms.get(b.begin).is_some_and(|a| formula.starts_with(&a.label)) => {
+                Some(b)
+            }
+            _ => None,
+        };
+        // Upright bonds keep the usual order, whatever the rounding.
+        let turned = bond.is_some_and(|b| b.dir.x > 0.1);
+        let runs = formula.runs(turned);
+        let widths: Vec<f64> = runs
+            .iter()
+            .map(|r| font::width(&r.text, if r.low { small } else { big }, bold))
+            .collect();
+        let before = match bond {
+            Some(_) => {
+                let n = formula.anchor(turned);
+                widths[..n].iter().sum::<f64>() + widths[n] / 2.0
+            }
+            None => widths.iter().sum::<f64>() / 2.0,
+        };
+        let mut x = center.x - before;
+        let drop = 0.2 * font::height(big);
+        let mut boxes = Vec::new();
+        for (r, w) in runs.iter().zip(widths) {
+            let (size, y) = if r.low { (small, center.y + drop) } else { (big, center.y) };
+            boxes.push(self.text(item, DATA, v2(x + w / 2.0, y), &r.text, size, bold, BLACK));
+            x += w;
+        }
+        boxes
     }
 
     /// Element symbol with hydrogens, charge and so on. Returns the boxes drawn.

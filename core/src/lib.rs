@@ -8,6 +8,7 @@ pub mod editor;
 pub mod elements;
 pub mod expand;
 pub mod font;
+pub mod formula;
 pub mod generics;
 pub mod geom;
 pub mod haptic;

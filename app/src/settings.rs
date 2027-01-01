@@ -196,8 +196,6 @@ impl Settings {
         out
     }
 
-    /// The style journals of the American Chemical Society ask for, with
-    /// Ketcher's numbers, which are in points.
     /// Take on a journal's drawing style.
     pub fn set_style(&mut self, style: &JournalStyle) {
         let points = 96.0 / 72.0;
@@ -229,8 +227,9 @@ pub struct JournalStyle {
 
 /// ACS is Ketcher's own. The others are those of the ChemDraw 17.1 user guide,
 /// "Document Settings"; for RSC, the label size is that of the current author
-/// guidelines on rsc.org.
-pub const JOURNAL_STYLES: [JournalStyle; 4] = [
+/// guidelines on rsc.org. Nature's are from its "Style guide for chemical
+/// structures", which gives them in centimeters. Slide is BondSmith's.
+pub const JOURNAL_STYLES: [JournalStyle; 6] = [
     JournalStyle {
         name: "ACS",
         label_size: 10.0,
@@ -270,6 +269,26 @@ pub const JOURNAL_STYLES: [JournalStyle; 4] = [
         line_width: 0.8,
         bold_width: 2.0,
         hash_spacing: 2.5,
+    },
+    JournalStyle {
+        name: "Nature",
+        label_size: 6.0,
+        margin_width: 1.19,
+        bond_length: 10.8,
+        bond_spacing: 18.0,
+        line_width: 0.6,
+        bold_width: 1.56,
+        hash_spacing: 1.7,
+    },
+    JournalStyle {
+        name: "Slide",
+        label_size: 16.0,
+        margin_width: 2.4,
+        bond_length: 24.0,
+        bond_spacing: 20.0,
+        line_width: 1.4,
+        bold_width: 4.0,
+        hash_spacing: 3.5,
     },
 ];
 

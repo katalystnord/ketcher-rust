@@ -495,9 +495,10 @@ impl Highlights<'_> {
 
     fn group(&self, painter: &Painter, view: &View, id: Id, fill: Color32, line: Stroke) {
         let Some(g) = self.doc.sgroups.get(id) else { return };
-        let (size, c) = (self.options.font_size, self.doc.contracted_pos(g));
-        let w = ketcher_core::font::width(&g.name, size, Style::default());
-        let b = Rect::centered(c * self.options.scale, w + size * 0.8, size * 1.8);
+        let size = self.options.font_size;
+        let label = self.doc.contracted_atom(g).and_then(|a| self.scene.labels.get(&a));
+        let Some(r) = label else { return };
+        let b = Rect::centered(r.center(), r.width() + size * 0.8, r.height() + size * 0.65);
         painter.rect(view.rect(b), 4.0, fill, line, egui::StrokeKind::Middle);
     }
 }

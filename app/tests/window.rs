@@ -1592,6 +1592,9 @@ fn a_pdf_has_the_size_of_the_drawing() {
     // Two bonds of 14.4 points are 25 wide; the rest is letters and margin.
     assert!((25.0..75.0).contains(&widths[0]), "{widths:?}");
     assert!(widths[1] < widths[0] && widths[0] < widths[2], "{widths:?}");
+    // Nature's are the smallest of all, and those for slides the largest.
+    let of = |name| widths[JOURNAL_STYLES.iter().position(|s| s.name == name).unwrap()];
+    assert!(widths.iter().all(|w| of("Nature") <= *w && *w <= of("Slide")), "{widths:?}");
 }
 
 #[test]

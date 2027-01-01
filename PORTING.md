@@ -87,5 +87,10 @@ Compared with Ketcher 3.23.0-rc.1.
   at hand.
 - **Align.** The menu of a selection puts whole molecules, arrows and texts in line,
   or at even distances.
-- **Journal styles.** Settings have those of RSC, Wiley and Thieme next to ACS.
+- **Journal styles.** Settings have those of RSC, Wiley, Thieme and Nature next to ACS,
+  and a larger one for slides with the sizes of BondSmith's.
+- **Labels of folded groups.** The counts in a formula are lowered, and its first atom is
+  at the end of the bond: a group on the left of a ring reads O₂N or EtO₂C, where
+  Ketcher writes NO2 and CO2Et on either side. Names that are not formulas, such as Boc
+  or TBDMS, stay as they are. Only the drawing differs; files keep the name as it was.
 - **PDF.** Save writes a page of the size of the drawing, as lines and letters.
