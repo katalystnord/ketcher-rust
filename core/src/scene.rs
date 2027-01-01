@@ -433,6 +433,9 @@ fn polygon(points: &[Vec2]) -> Vec<Seg> {
     out
 }
 
+/// How much of the height of a line of text its capitals take.
+const LETTERS: f64 = 0.65;
+
 /// How much shorter an inner line is than its bond, next to a neighbor.
 fn line_shift(cos: f64, sin: f64) -> f64 {
     if sin < 0.0 || cos.abs() > 0.9 { 0.0 } else { sin / (1.0 - cos) }
@@ -619,6 +622,26 @@ impl Builder<'_> {
         boxes
     }
 
+    /// Where a charge goes instead of beside the label, when the bonds are so
+    /// short that it would cover one: above the label, or below it.
+    fn charge_apart(&self, id: Id, a: &Atom, ps: Vec2, width: f64, right: f64) -> Option<Vec2> {
+        let (big, small) = (self.o.font_size, self.o.sub_size);
+        if self.o.scale >= 2.0 * big || a.radical != Radical::None {
+            return None;
+        }
+        let near = self.t.neighbors(id);
+        let is_free = |at: Vec2| {
+            let r = Rect::centered(at, width, LETTERS * font::height(small));
+            near.iter().all(|h| r.shift_ray(ps, self.t.half_bonds[*h].dir) <= 0.0)
+        };
+        let beside = ps + v2(right + width / 2.0, -0.3 * font::height(big));
+        if is_free(beside) {
+            return None;
+        }
+        let away = 0.36 * (big + small);
+        [-away, away].map(|y| ps + v2(0.0, y)).into_iter().find(|at| is_free(*at))
+    }
+
     /// Element symbol with hydrogens, charge and so on. Returns the boxes drawn.
     fn atom_label(&mut self, id: Id, a: &Atom, ps: Vec2, color: Color) -> Vec<Rect> {
         let item = Item::Atom(id);
@@ -698,7 +721,10 @@ impl Builder<'_> {
             let sign = if a.charge < 0 { "\u{2013}" } else { "+" };
             let n = a.charge.unsigned_abs();
             let text = if n == 1 { sign.into() } else { format!("{n}{sign}") };
-            boxes.push(beside(self, &text, &mut right, 1.0, 0.5, -0.3));
+            match self.charge_apart(id, a, ps, font::width(&text, small, plain), right + delta) {
+                Some(at) => boxes.push(self.text(item, DATA, at, &text, small, plain, color)),
+                None => boxes.push(beside(self, &text, &mut right, 1.0, 0.5, -0.3)),
+            }
         }
         if a.explicit_valence >= 0 && self.o.show_valence {
             const ROMAN: [&str; 15] = [
@@ -890,10 +916,22 @@ impl Builder<'_> {
         let lw = self.o.line_width();
         let boxes = self.boxes.get(&atom).into_iter().flatten();
         let mut shift = boxes.map(|b| b.shift_ray(from, dir)).fold(0.0, f64::max);
-        if let Some(l) = length {
-            shift = shift.min((l / 2.0 - 3.0 * lw).max(0.0));
+        if shift <= 0.0 {
+            return from;
         }
-        if shift > 0.0 { from + dir * (shift + 3.0 * lw) } else { from }
+        shift += 3.0 * lw;
+        if let Some(l) = length {
+            // Between large labels on a short bond a good part of it must still
+            // show, so it comes closer, but not onto the letters themselves.
+            let boxes = self.boxes.get(&atom).into_iter().flatten();
+            let letters = boxes.map(|b| {
+                let c = b.center();
+                Rect::centered(c, b.width(), LETTERS * b.height()).shift_ray(from, dir)
+            });
+            let least = letters.fold(0.0, f64::max) + 0.05 * l;
+            shift = shift.min((0.3 * l).max(least)).min(l / 2.0);
+        }
+        from + dir * shift
     }
 
     fn ends(&self, id: Id, b: &Bond) -> Option<Ends> {

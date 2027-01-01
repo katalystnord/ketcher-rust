@@ -413,3 +413,37 @@ fn a_haptic_bond_is_drawn() {
     assert!(a.x > 0.0 && a.x < 0.6 * o.scale, "starts clear of Fe: {a:?}");
     assert!((b.x - 3.5 * o.scale).abs() < 0.01, "ends in the middle: {b:?}");
 }
+
+#[test]
+fn a_group_held_over_an_atom_shows_with_its_atoms() {
+    let mut s = Struct::default();
+    let a = s.atoms.add(Atom::new("C", v2(0.0, 0.0)));
+    let b = s.atoms.add(Atom::new("C", v2(1.0, 0.0)));
+    s.bonds.add(Bond::new(a, b, BondKind::Single, BondStereo::None));
+    let mut e = Editor::new(s.clone(), Options::default());
+    let template = template(library::FUNCTIONAL_GROUPS, "NO2");
+    e.choose(Tool::Group { template, lone: false });
+    e.hover(&at(5.0, 5.0));
+    assert_eq!(e.target(), None);
+    assert!(e.ghost.is_some(), "it follows the pointer");
+    e.hover(&at(1.0, 0.0));
+    assert_eq!(e.target(), Some(Item::Atom(b)));
+    e.show_preview(&at(1.0, 0.0));
+    let shown = e.preview.clone().expect("a preview");
+    assert!(e.ghost.is_none());
+    assert_eq!(shown.doc.atoms.len(), 4);
+    assert!(shown.doc.sgroups.values().all(|g| !g.is_contracted()));
+    // Nothing is changed by looking.
+    assert!(e.doc == s && !e.can_undo());
+    e.hover(&at(1.02, 0.0));
+    assert!(e.preview.is_some());
+    e.hover(&at(5.0, 5.0));
+    assert!(e.preview.is_none());
+    click(&mut e, 1.0, 0.0);
+    assert!(e.preview.is_none());
+    assert!(e.doc.sgroups.values().all(SGroup::is_contracted), "a click leaves the label");
+    assert_eq!(
+        e.doc.atoms.values().map(|a| a.pos).collect::<Vec<_>>(),
+        shown.doc.atoms.values().map(|a| a.pos).collect::<Vec<_>>()
+    );
+}

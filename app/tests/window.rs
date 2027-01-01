@@ -1811,3 +1811,21 @@ fn layout_leaves_curved_arrows_where_they_hold_on() {
     assert!(a.pos[0].dist(s.pos(ids[0]).lerp(s.pos(ids[1]), 0.5)) < 1e-3);
     assert!(a.pos[1].dist(s.pos(ids[2])) < 1e-3);
 }
+
+#[test]
+fn short_bonds_of_a_journal_are_drawn_at_a_size_to_work_with() {
+    use ketcher::settings::{JOURNAL_STYLES, Settings};
+    let mut h = window();
+    let on_screen = |h: &Window| h.state().settings.bond_length * f64::from(h.state().zoom);
+    assert_eq!(h.state().zoom, 1.0);
+    for style in &JOURNAL_STYLES {
+        let mut s = Settings::default();
+        s.set_style(style);
+        let usual = s.bond_length * f64::from(s.usual_zoom());
+        assert!((usual - 40.0).abs() < 0.01, "{}: {usual}", style.name);
+        h.state_mut().apply_settings(s);
+        assert!((on_screen(&h) - 40.0).abs() < 0.01, "{}", style.name);
+    }
+    h.state_mut().apply_settings(Settings::default());
+    assert!((h.state().zoom - 1.0).abs() < 1e-3);
+}

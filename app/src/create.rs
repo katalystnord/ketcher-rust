@@ -193,7 +193,7 @@ impl CreateForm {
             form.paint(&painter, &self.draft, &spot, radius, self.is_tried);
         }
         for p in &self.draft.points {
-            painter.circle_filled(spot(p.leaving), radius, Color32::from_rgb(0xc5, 0xe3, 0xe6));
+            painter.circle_filled(spot(p.leaving), radius, crate::theme::PALE);
         }
         if let Some((id, _)) = near {
             painter.circle_stroke(spot(id), radius, Stroke::new(1.5, theme::PRIMARY));

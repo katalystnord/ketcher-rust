@@ -169,6 +169,14 @@ enum Label {
     Tool(Tool),
 }
 
+/// How the structure would look after a click.
+#[derive(Debug, Clone)]
+pub struct Preview {
+    pub on: Item,
+    pub doc: Struct,
+    pub scene: Scene,
+}
+
 pub struct Editor {
     pub doc: Struct,
     pub selection: Selection,
@@ -183,6 +191,8 @@ pub struct Editor {
     pub link: Option<[Vec2; 2]>,
     /// What is about to be pasted, where it would land.
     pub ghost: Option<Struct>,
+    /// The structure with what is in hand on the atom or bond pointed at.
+    pub preview: Option<Preview>,
     /// Angle or count of the drag in progress.
     pub info: String,
     pub rotation_step: f64,
@@ -266,6 +276,7 @@ impl Editor {
             marquee: Vec::new(),
             link: None,
             ghost: None,
+            preview: None,
             info: String::new(),
             rotation_step: 15.0,
             scene,
@@ -280,6 +291,7 @@ impl Editor {
 
     /// Bring the scene up to date with the document and options.
     pub fn refresh(&mut self) {
+        self.preview = None;
         self.topology = Topology::new(&self.doc, self.options.valence_mode);
         self.scene = Scene::with_topology(&self.doc, &self.topology, &self.options);
         self.revision += 1;
@@ -346,6 +358,7 @@ impl Editor {
 
     /// Drop a gesture in progress and what it did.
     pub fn cancel(&mut self) {
+        self.preview = None;
         if let Some(g) = self.gesture.take() {
             self.doc = g.base;
             self.settle();
@@ -510,6 +523,7 @@ impl Editor {
             _ => self.selection.clear(),
         }
         self.hover = None;
+        self.preview = None;
         self.ghost = None;
         self.tool = tool;
     }
@@ -1038,7 +1052,15 @@ impl Editor {
         if let Some(grip) = grip {
             self.hover = Some(Item::SGroup(grip.group));
         }
+        if self.preview.as_ref().is_some_and(|v| self.target() != Some(v.on)) {
+            self.preview = None;
+        }
         self.ghost = match &self.tool {
+            Tool::Template(t) | Tool::Group { template: t, .. } if self.preview.is_none() => {
+                let mut s = Struct::default();
+                s.stamp(t, p.at, 0.0);
+                Some(s)
+            }
             Tool::Monomer(s) => {
                 let mut s = (**s).clone();
                 s.translate(p.at);
@@ -1066,6 +1088,7 @@ impl Editor {
     }
 
     pub fn leave(&mut self) {
+        self.preview = None;
         self.hover = None;
         self.on_bracket = false;
         self.ghost = None;
@@ -1799,36 +1822,7 @@ impl Editor {
                     self.doc.change_bond(b, &Bond::new(0, 0, BondKind::Single, BondStereo::None));
                 }
             }
-            Tool::Template(t) => match (atom, item) {
-                (Some(a), _) => {
-                    let angle = self.outward(a, p.ctrl);
-                    self.doc.stamp_on_atom(&t, a, angle, false);
-                }
-                (_, Some(Item::Bond(b))) => {
-                    let flip = self.doc.flips_on(&t, b, &self.topology);
-                    let new = self.doc.stamp_on_bond(&t, b, flip);
-                    let merge = self.doc.find_merge(&new.into_iter().collect());
-                    self.doc.apply_merge(&merge);
-                }
-                _ => drop(self.doc.stamp(&t, p.at, 0.0)),
-            },
-            Tool::Group { template, lone } => {
-                let attached = |a: Id| !self.doc.bonds_of(a).is_empty();
-                match (atom, item) {
-                    (Some(a), _) if lone && attached(a) => {
-                        self.doc.stamp(&template, p.at, 0.0);
-                    }
-                    (Some(a), item) => {
-                        let a = match item {
-                            Some(Item::SGroup(g)) => self.strip_group(g).unwrap_or(a),
-                            _ => a,
-                        };
-                        let angle = self.outward(a, p.ctrl);
-                        self.doc.stamp_on_atom(&template, a, angle, false);
-                    }
-                    _ => drop(self.doc.stamp(&template, p.at, 0.0)),
-                }
-            }
+            Tool::Template(_) | Tool::Group { .. } => self.put_template(item, p),
             Tool::SGroup(shape) => {
                 let before = std::mem::take(&mut self.selection);
                 let first = before.iter().find_map(|i| match i {
@@ -1947,6 +1941,72 @@ impl Editor {
             }
             _ => None,
         }
+    }
+
+    /// Put the template or group in hand on what was clicked.
+    fn put_template(&mut self, item: Option<Item>, p: &Pointer) {
+        let atom = self.atom_of(item);
+        match self.tool.clone() {
+            Tool::Template(t) => match (atom, item) {
+                (Some(a), _) => {
+                    let angle = self.outward(a, p.ctrl);
+                    self.doc.stamp_on_atom(&t, a, angle, false);
+                }
+                (_, Some(Item::Bond(b))) => {
+                    let flip = self.doc.flips_on(&t, b, &self.topology);
+                    let new = self.doc.stamp_on_bond(&t, b, flip);
+                    let merge = self.doc.find_merge(&new.into_iter().collect());
+                    self.doc.apply_merge(&merge);
+                }
+                _ => drop(self.doc.stamp(&t, p.at, 0.0)),
+            },
+            Tool::Group { template, lone } => match (atom, item) {
+                (Some(a), _) if lone && !self.doc.bonds_of(a).is_empty() => {
+                    self.doc.stamp(&template, p.at, 0.0);
+                }
+                (Some(a), item) => {
+                    let a = match item {
+                        Some(Item::SGroup(g)) => self.strip_group(g).unwrap_or(a),
+                        _ => a,
+                    };
+                    let angle = self.outward(a, p.ctrl);
+                    self.doc.stamp_on_atom(&template, a, angle, false);
+                }
+                _ => drop(self.doc.stamp(&template, p.at, 0.0)),
+            },
+            _ => {}
+        }
+    }
+
+    /// What is under the pointer, if the template or group in hand would be
+    /// attached to it.
+    pub fn target(&self) -> Option<Item> {
+        let item = self.hover.filter(|_| self.gesture.is_none())?;
+        let can = match &self.tool {
+            Tool::Template(_) => {
+                self.atom_of(Some(item)).is_some() || matches!(item, Item::Bond(_))
+            }
+            Tool::Group { lone, .. } => {
+                self.atom_of(Some(item)).is_some_and(|a| !lone || self.doc.bonds_of(a).is_empty())
+            }
+            _ => false,
+        };
+        can.then_some(item)
+    }
+
+    /// Show how it would look on what is under the pointer. Groups are shown
+    /// with their atoms, also those that become a label on clicking.
+    pub fn show_preview(&mut self, p: &Pointer) {
+        let Some(on) = self.target() else { return };
+        let before = self.doc.clone();
+        self.put_template(Some(on), p);
+        let new: Vec<Id> =
+            self.doc.sgroups.ids().filter(|g| !before.sgroups.contains(*g)).collect();
+        new.into_iter().for_each(|g| self.doc.set_expanded(g, true));
+        let doc = std::mem::replace(&mut self.doc, before);
+        let scene = Scene::new(&doc, &self.options);
+        self.preview = Some(Preview { on, doc, scene });
+        self.ghost = None;
     }
 
     /// Leave only the attachment atom of a collapsed group.

@@ -94,4 +94,12 @@ Compared with Ketcher 3.23.0-rc.1.
   Ketcher writes NO2 and CO2Et on either side. Names that are not formulas, such as Boc
   or TBDMS, stay as they are. The labels are not bold, as
   journals ask. Only the drawing differs; files keep the name as it was.
+- **Blue.** Buttons, highlights and the logo have the blues of GridForge where
+  Ketcher has teal and green.
+- **Short bonds.** The styles of journals have short bonds and large letters.
+  The window starts zoomed in, so that they are as long as usual on the screen.
+  Bonds come closer to letters before they vanish, a charge that would cover a
+  bond goes above or below its atom, and charges and counts are smaller.
+- **Opening a group** leaves the rest of the structure where it is. Ketcher moves
+  it, which stretches bonds to groups from its own library.
 - **PDF.** Save writes a page of the size of the drawing, as lines and letters.

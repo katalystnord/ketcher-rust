@@ -75,6 +75,8 @@ pub struct Ketcher {
     pub leaving: bool,
     copied: Option<(String, Struct)>,
     ghost: Option<(Struct, Scene)>,
+    /// What the pointer has been on, and since when.
+    resting: (Option<ketcher_core::scene::Item>, f64),
     clipboard: Option<clipboard_rs::ClipboardContext>,
     own_picture: Option<OwnPicture>,
     /// Text on its way to the clipboard.
@@ -111,6 +113,7 @@ impl Ketcher {
         }
         let mut editor = Editor::new(Struct::default(), settings.options());
         editor.rotation_step = settings.rotation_step;
+        let zoom = settings.usual_zoom();
         Ketcher {
             editor,
             settings,
@@ -126,7 +129,7 @@ impl Ketcher {
             pictures: Pictures::default(),
             own_checks: Vec::new(),
             active: "select-rectangle".into(),
-            zoom: 1.0,
+            zoom,
             offset: vec2(0.0, 0.0),
             canvas: Rect::NOTHING,
             last_used: LEFT
@@ -155,6 +158,7 @@ impl Ketcher {
             leaving: false,
             copied: None,
             ghost: None,
+            resting: (None, 0.0),
             clipboard: None,
             own_picture: None,
             to_copy: None,
@@ -171,6 +175,11 @@ impl Ketcher {
         self.editor.options.sequence = self.is_sequence();
         self.editor.options.line = self.panel.rows[1];
         self.editor.rotation_step = s.rotation_step;
+        // The drawing keeps its size on the screen; only the percentage changes.
+        if s.bond_length != self.settings.bond_length {
+            let ratio = self.settings.bond_length / s.bond_length;
+            self.zoom_to(self.zoom * ratio as f32, self.canvas.min + self.offset);
+        }
         self.settings = s;
         self.editor.refresh();
     }

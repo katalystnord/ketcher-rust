@@ -4,8 +4,11 @@ use egui::{Color32, CornerRadius, FontFamily, FontId, Rect, RichText, Sense, Str
 
 use crate::icons::icon;
 
-pub const PRIMARY: Color32 = Color32::from_rgb(0x16, 0x77, 0x82);
-pub const PRIMARY_HOVER: Color32 = Color32::from_rgb(0x18, 0x87, 0x94);
+/// The blues are those of GridForge's logo, where Ketcher has teal.
+pub const PRIMARY: Color32 = Color32::from_rgb(0x23, 0x74, 0xb5);
+pub const PRIMARY_HOVER: Color32 = Color32::from_rgb(0x2c, 0x85, 0xcb);
+/// Behind what is selected.
+pub const PALE: Color32 = Color32::from_rgb(0xc8, 0xe3, 0xf5);
 pub const CANVAS: Color32 = Color32::from_rgb(0xfc, 0xfc, 0xfc);
 pub const LIGHT: Color32 = Color32::from_rgb(0xef, 0xf2, 0xf5);
 /// What cannot be used or changed, and lines between parts.
@@ -14,7 +17,7 @@ pub const DISABLED: Color32 = Color32::from_rgb(0xe1, 0xe5, 0xea);
 pub const FRAME: Color32 = Color32::from_rgb(0xb4, 0xb9, 0xd6);
 /// Outlines of fields.
 pub const LINE: Color32 = Color32::from_rgb(0xca, 0xd3, 0xdd);
-pub const LINE_HOVER: Color32 = Color32::from_rgb(0x43, 0xb5, 0xc0);
+pub const LINE_HOVER: Color32 = Color32::from_rgb(0x3f, 0xa0, 0xdc);
 pub const TEXT: Color32 = Color32::from_rgb(0x33, 0x33, 0x33);
 pub const GRAY: Color32 = Color32::from_rgb(0x58, 0x58, 0x58);
 pub const FAINT: Color32 = Color32::from_rgb(0xae, 0xae, 0xae);
@@ -34,7 +37,7 @@ pub fn install(ctx: &egui::Context) {
     v.extreme_bg_color = Color32::WHITE;
     v.window_stroke = Stroke::new(1.0, DISABLED);
     v.popup_shadow = shadow(3, 10, 60);
-    v.selection.bg_fill = Color32::from_rgb(0xc5, 0xe3, 0xe6);
+    v.selection.bg_fill = PALE;
     v.selection.stroke = Stroke::new(1.0, PRIMARY);
     v.hyperlink_color = PRIMARY;
     v.error_fg_color = ERROR;
@@ -82,7 +85,11 @@ pub fn group(margin: egui::Margin) -> egui::Frame {
 /// Draw an icon in one color.
 pub fn paint_icon(ui: &Ui, id: &str, rect: Rect, ink: Color32) {
     if let Some(source) = icon(id) {
-        egui::Image::new(source).fit_to_exact_size(rect.size()).tint(ink).paint_at(ui, rect);
+        // Some are wider than tall; they keep their shape.
+        let [w, h] = crate::icons::size(id);
+        let fit = vec2(w, h) * (rect.width() / w).min(rect.height() / h);
+        let rect = Rect::from_center_size(rect.center(), fit);
+        egui::Image::new(source).fit_to_exact_size(fit).tint(ink).paint_at(ui, rect);
     }
 }
 
@@ -143,15 +150,15 @@ fn mark(ui: &mut Ui, on: bool, text: &str, round: bool) -> egui::Response {
     let enabled = ui.is_enabled();
     r.widget_info(|| egui::WidgetInfo::selected(kind, enabled, on, text));
     let square = Rect::from_center_size(rect.left_center() + vec2(8.0, 0.0), vec2(16.0, 16.0));
-    let teal = if enabled { PRIMARY } else { FAINT };
+    let main = if enabled { PRIMARY } else { FAINT };
     let line = if r.hovered() || r.has_focus() { LINE_HOVER } else { FAINT };
     let p = ui.painter();
     let c = square.center();
     if round {
-        let ring = if on { Stroke::new(4.0, teal) } else { Stroke::new(1.5, line) };
+        let ring = if on { Stroke::new(4.0, main) } else { Stroke::new(1.5, line) };
         p.circle(c, 7.5 - ring.width / 2.0, Color32::WHITE, ring);
     } else if on {
-        p.rect_filled(square, 3.0, teal);
+        p.rect_filled(square, 3.0, main);
         let tick = vec![c + vec2(-4.0, 0.0), c + vec2(-1.2, 3.0), c + vec2(4.0, -3.0)];
         p.line(tick, Stroke::new(1.6, Color32::WHITE));
     } else {

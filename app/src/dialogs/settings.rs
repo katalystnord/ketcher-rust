@@ -149,7 +149,7 @@ pub(super) fn settings(
     tab: &mut usize,
     trouble: &mut Option<String>,
 ) -> bool {
-    let answer = window(ctx, "Settings", 520.0, APPLY, true, |ui| {
+    let answer = window(ctx, "Settings", 570.0, APPLY, true, |ui| {
         settings_form(ui, form, tab, trouble);
         Answer::Stay
     });

@@ -196,12 +196,19 @@ impl Settings {
         out
     }
 
+    /// The zoom at which bonds are at least as long on the screen as usual.
+    /// Journals ask for bonds so short that they are hard to draw at 100%.
+    pub fn usual_zoom(&self) -> f32 {
+        (Settings::default().bond_length / self.bond_length).clamp(1.0, 5.0) as f32
+    }
+
     /// Take on a journal's drawing style.
     pub fn set_style(&mut self, style: &JournalStyle) {
         let points = 96.0 / 72.0;
         self.atom_coloring = false;
         self.font_size = style.label_size * points;
-        self.sub_size = style.label_size * points;
+        // Smaller, or charges and counts cover bonds this short.
+        self.sub_size = 0.75 * style.label_size * points;
         self.component_margin = style.margin_width * points;
         self.high_resolution = true;
         self.bond_length = style.bond_length * points;

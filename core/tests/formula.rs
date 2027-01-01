@@ -115,3 +115,23 @@ fn labels_of_groups_are_not_bold() {
         assert_eq!(scene.marks.iter().filter(is_bold).count(), 0, "{name}");
     }
 }
+
+#[test]
+fn bonds_of_an_open_group_show_in_the_styles_of_journals() {
+    // Font sizes and bond lengths of ACS, RSC and a slide, in pixels.
+    for (font_size, scale) in [(13.33, 19.2), (9.33, 16.27), (21.33, 32.0), (13.0, 40.0)] {
+        for turn in 0..12 {
+            let mut s = bonded("NO2", Vec2::from_angle(f64::from(turn) * 30f64.to_radians()));
+            let all: Vec<Id> = s.sgroups.ids().collect();
+            all.into_iter().for_each(|g| s.set_expanded(g, true));
+            let o = Options { font_size, sub_size: 0.75 * font_size, scale, ..Options::default() };
+            let scene = Scene::new(&s, &o);
+            for id in s.bonds.ids() {
+                let marks = scene.marks.iter().filter(|m| m.item == Item::Bond(id));
+                let r = marks.filter_map(|m| m.form.bounds()).reduce(Rect::union).unwrap();
+                let long = r.width().hypot(r.height());
+                assert!(long > 0.2 * scale, "{font_size} {scale} turn {turn}: {long}");
+            }
+        }
+    }
+}

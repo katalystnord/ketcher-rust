@@ -140,6 +140,13 @@ impl Ketcher {
                 p.delta(),
             )
         });
+        // Letters on whole pixels are sharp, but would jump while bonds glide.
+        let glides = over && (down || middle || zoom != 1.0 || scroll != egui::Vec2::ZERO);
+        let snaps = ui.ctx().tessellation_options(|o| o.round_text_to_pixels);
+        if snaps == glides {
+            ui.ctx().tessellation_options_mut(|o| o.round_text_to_pixels = !glides);
+            ui.ctx().request_repaint();
+        }
         let hand = matches!(self.editor.tool, Tool::Hand);
         if hand && down && response.is_pointer_button_down_on() || middle && over {
             self.offset += moved;
@@ -179,6 +186,7 @@ impl Ketcher {
             self.editor.drag(&p, 1.0 / (f64::from(self.zoom) * self.settings.bond_length));
         } else if over {
             self.editor.hover(&p);
+            self.preview_soon(ui.ctx(), &p);
         } else {
             self.editor.leave();
         }
@@ -195,6 +203,24 @@ impl Ketcher {
             Tool::Text => egui::CursorIcon::Text,
             _ => egui::CursorIcon::Crosshair,
         });
+    }
+
+    /// Resting on an atom or bond shows what a click would make of it.
+    fn preview_soon(&mut self, ctx: &Context, p: &Pointer) {
+        const DELAY: f64 = 0.3;
+        let (now, target) = (ctx.input(|i| i.time), self.editor.target());
+        if self.resting.0 != target {
+            self.resting = (target, now);
+        }
+        if target.is_none() || self.editor.preview.is_some() {
+            return;
+        }
+        let left = self.resting.1 + DELAY - now;
+        if left <= 0.0 {
+            self.editor.show_preview(p);
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+        }
     }
 
     fn paint(&mut self, ui: &Ui, rect: Rect) {
@@ -243,14 +269,15 @@ impl Ketcher {
             _ => None,
         };
         let color = |item| match item {
-            Item::Link(id) if traced == Some(id) => Some([0x00, 0x97, 0xa8]),
+            Item::Link(id) if traced == Some(id) => Some([0x23, 0x74, 0xb5]),
             Item::Link(id) if traced.is_some() && side(id) => {
                 let is_hydrogen = e.doc.links.get(id).is_some_and(|l| l.is_hydrogen());
-                Some(if is_hydrogen { [0xd3, 0xd3, 0xd3] } else { [0xc0, 0xe2, 0xe6] })
+                Some(if is_hydrogen { [0xd3, 0xd3, 0xd3] } else { [0xbf, 0xde, 0xf2] })
             }
             _ => None,
         };
-        canvas::paint_as(&painter, &view, &e.scene, &e.doc, &mut self.pictures, 1.0, &color);
+        let (scene, doc) = e.preview.as_ref().map_or((&e.scene, &e.doc), |v| (&v.scene, &v.doc));
+        canvas::paint_as(&painter, &view, scene, doc, &mut self.pictures, 1.0, &color);
         lights.markers(&painter, &view, &e.selection, e.hover);
         // What would be joined on letting go.
         let targets = e.merge.atoms.values().map(|to| Item::Atom(*to));

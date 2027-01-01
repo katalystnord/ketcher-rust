@@ -25,6 +25,17 @@ thread_local! {
     static WHITE: RefCell<HashMap<&'static str, Arc<[u8]>>> = RefCell::default();
 }
 
+/// Width and height of an icon as it was drawn.
+pub fn size(name: &str) -> [f32; 2] {
+    let view_box = svg(name).and_then(|(_, svg)| svg.split("viewBox=\"").nth(1));
+    let numbers = view_box.and_then(|v| v.split('"').next()).unwrap_or_default();
+    let numbers: Vec<f32> = numbers.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+    match numbers[..] {
+        [_, _, w, h] if w > 0.0 && h > 0.0 => [w, h],
+        _ => [1.0, 1.0],
+    }
+}
+
 /// An icon in white, to be tinted.
 pub fn icon(name: &str) -> Option<ImageSource<'static>> {
     let (uri, svg) = svg(name)?;

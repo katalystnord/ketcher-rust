@@ -50,6 +50,8 @@ fn main() {
         "repeat",
         "chains",
         "haptic",
+        "journal",
+        "held",
     ];
     // Only some of them, if asked.
     let only = std::env::var("VIEWS").unwrap_or_default();
@@ -274,6 +276,37 @@ fn main() {
                 let group = s.attachment_groups.ids().next().unwrap();
                 h.state_mut().editor.selection = h.state().editor.doc.select_group(group);
                 h.run_steps(3);
+            }
+            "journal" | "held" => {
+                use ketcher_core::{editor::Tool, library};
+                h.state_mut().run(&ctx, "clear");
+                h.state_mut().read(b"Cc1nc(C)nc(C)n1", ketcher::worker::Purpose::Open);
+                settle(&mut h);
+                let groups = library::read(library::FUNCTIONAL_GROUPS);
+                let template = groups.into_iter().find(|t| t.name == "NO2").unwrap();
+                let doc = h.state().editor.doc.clone();
+                let ends: Vec<u32> =
+                    doc.atoms.ids().filter(|a| doc.bonds_of(*a).len() == 1).collect();
+                if view == "held" {
+                    let at = ketcher::app::screen_of_atom(h.state(), ends[0]);
+                    h.state_mut().editor.choose(Tool::Group { template, lone: false });
+                    h.event(Event::PointerMoved(at));
+                    h.run_steps(60);
+                } else {
+                    let mut s = ketcher::settings::Settings::default();
+                    s.set_style(&ketcher::settings::JOURNAL_STYLES[0]);
+                    h.state_mut().apply_settings(s);
+                    h.state_mut().editor.edit(|s| {
+                        let middle = s.bounds().unwrap().center();
+                        for a in ends {
+                            let angle = (s.pos(a) - middle).angle();
+                            s.stamp_on_atom(&template, a, Some(angle), false);
+                        }
+                        let all: Vec<u32> = s.sgroups.ids().collect();
+                        all.into_iter().for_each(|g| s.set_expanded(g, true));
+                    });
+                    h.run_steps(3);
+                }
             }
             "micro-monomers" => {
                 h.state_mut().run(&ctx, "clear");
