@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Benzene on a blue shield">
+  <!-- The shield is from the BondSmith icon, MIT License, Copyright (c) 2026 Bio for Humanity / BondSmith Contributors. -->
+  <polygon points="32,3 57.1,17.5 57.1,46.5 32,61 6.9,46.5 6.9,17.5" fill="#2563eb"/>
+  <polygon points="32.00,13.00 48.45,22.50 48.45,41.50 32.00,51.00 15.55,41.50 15.55,22.50" fill="none" stroke="#ffffff" stroke-width="2.8" stroke-linejoin="round"/>
+  <path d="M33.30,19.75 L41.96,24.75 M41.96,39.25 L33.30,44.25 M20.75,37.00 L20.75,27.00" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
+</svg>
