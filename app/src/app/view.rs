@@ -200,6 +200,8 @@ impl Ketcher {
             }
             Tool::Select(_) if self.editor.hover.is_some() => egui::CursorIcon::PointingHand,
             Tool::Select(_) => egui::CursorIcon::Default,
+            Tool::Turn if down => egui::CursorIcon::Grabbing,
+            Tool::Turn => egui::CursorIcon::Grab,
             Tool::Text => egui::CursorIcon::Text,
             _ => egui::CursorIcon::Crosshair,
         });

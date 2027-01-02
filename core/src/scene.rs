@@ -253,6 +253,7 @@ impl Scene {
             flags: stereo_flags(s),
             hidden,
             part,
+            heavy: s.heavy_bonds(),
         };
         b.images_and_shapes();
         for (id, atom) in s.atoms.iter() {
@@ -395,6 +396,8 @@ struct Builder<'a> {
     hidden: BTreeMap<Id, Id>,
     /// The monomers that are shown as the atoms they are made of.
     part: Option<crate::expand::Part>,
+    /// Front bonds of Haworth rings; the narrow end, if there is one.
+    heavy: BTreeMap<Id, Option<Id>>,
 }
 
 const BOND: u8 = 1;
@@ -1098,6 +1101,27 @@ impl Builder<'_> {
         let mut segs: Vec<Seg> = Vec::new();
         let mut paint = line;
         match (b.kind, b.stereo) {
+            (BondKind::Single, BondStereo::None) if self.heavy.contains_key(&id) => {
+                paint = o.solid(color);
+                let narrow = self.heavy[&id];
+                let end = |p: Vec2, atom: Id, hb: usize| {
+                    let is_heavy = |n: &&usize| {
+                        let near = self.t.half_bonds[**n].bond;
+                        near != id && self.heavy.contains_key(&near)
+                    };
+                    match self.t.neighbors(atom).iter().find(is_heavy) {
+                        _ if narrow == Some(atom) => vec![p],
+                        Some(n) => {
+                            let (x, y) = self.miter(p, hb, *n);
+                            vec![x, y]
+                        }
+                        None => vec![p],
+                    }
+                };
+                let mut points = end(e.a, b.begin, e.hb);
+                points.extend(end(e.b, b.end, e.hb + 1));
+                segs = polygon(&points);
+            }
             (BondKind::Single, BondStereo::Up) => {
                 let near = wedges[1].filter(|_| !self.visible.contains(&b.end));
                 paint = o.solid(color);

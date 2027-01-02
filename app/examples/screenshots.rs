@@ -31,6 +31,8 @@ fn main() {
         "context",
         "zoom",
         "3d",
+        "shape",
+        "haworth",
         "copy",
         "macro",
         "macro-rna",
@@ -143,6 +145,8 @@ fn main() {
                     v.rotate(0.6, 0.5);
                 }
             }
+            "shape" => h.state_mut().run(&ctx, "optimize-3d"),
+            "haworth" => h.state_mut().run(&ctx, "haworth"),
             "copy" => h.get_by_label("Ways to copy").click(),
             "zoom" => h.get_by_label("Zoom").click(),
             "macro" | "macro-rna" | "macro-chem" => {

@@ -13,7 +13,8 @@ Repeating units of polymers can be drawn by clicking two bonds with the S-Group
 tool, and written out as a whole chain. Other additions to Ketcher are the
 weights of polymer chains, keys that grow rings or go from atom to atom, typed
 groups such as Boc, turning a molecule until a bond is level, curved arrows that
-stay at their atoms and bonds, aligning, journal styles, PDF, and opening
+stay at their atoms and bonds, aligning, journal styles, PDF, a button that gives
+a drawing its shape in space, Haworth projections of sugars, and opening
 ChemSketch files (`.sk2`).
 
 ## Installing

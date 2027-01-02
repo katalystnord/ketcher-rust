@@ -275,6 +275,30 @@ fn a_structure_turned_in_3d_keeps_its_new_shape() {
 }
 
 #[test]
+fn a_drawing_gets_a_shape_that_turns_on_the_canvas() {
+    let mut h = window();
+    run(&mut h, "template-2");
+    click(&mut h, middle());
+    let flat = h.state().editor.doc.clone();
+    h.get_by_label("3D Optimization").click();
+    h.run_steps(3);
+    let shape = h.state().editor.doc.clone();
+    assert!(shape.atoms.values().any(|a| a.z.abs() > 0.1));
+    assert!(matches!(h.state().editor.tool, Tool::Turn));
+    drag(&mut h, middle(), middle() + vec2(80.0, 30.0));
+    assert!(h.state().editor.doc != shape);
+    run(&mut h, "undo");
+    assert!(h.state().editor.doc == shape);
+    run(&mut h, "undo");
+    assert!(h.state().editor.doc == flat);
+    // Cyclohexane is no sugar.
+    h.get_by_label("Haworth Projection").click();
+    h.run_steps(3);
+    assert!(h.state().dialog.is_some());
+    assert!(h.state().editor.doc == flat);
+}
+
+#[test]
 fn opens_smiles_and_calculates() {
     let mut h = window();
     wait(&mut h);

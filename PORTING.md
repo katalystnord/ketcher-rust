@@ -48,6 +48,20 @@ Compared with Ketcher 3.23.0-rc.1.
 
 # What is not in Ketcher
 
+- **3D Optimization.** A button in the top bar gives a flat drawing a shape in
+  space (`core/src/shape.rs`): springs for bonds, angles and planes, atoms that
+  push each other away, and the handedness that the wedges say. It is for looking
+  at, not for energies. Sugars and lone six-membered rings are shown as chairs are
+  drawn, a sugar with its ring O at the back right. Afterwards the Turn in 3D tool
+  (under the hand) turns molecules on the canvas. Depth then says the handedness
+  and the wedges go, except where the drawing leaves some centers open: there
+  the others keep wedges, the open ones get a wavy bond, and the picture stays flat,
+  because Indigo misreads wedges between atoms that have depth. Wedges at double
+  bonds and aromatic rings (allenes, biaryls) are refused. At most 150 atoms.
+- **Haworth projections.** The button beside it draws furanoses and pyranoses that
+  way, with the rings of disaccharides and longer chains linked up. The front of such a
+  ring is drawn heavy. That is not written to files, but follows from the depth,
+  so other programs show thin lines there.
 - **Repeating units with brackets on the bonds.** The button under the S-group
   one takes two clicks, on the bonds the brackets are to cut, and makes an SRU
   polymer group of what is between them. Its brackets are round, square or curly, black,

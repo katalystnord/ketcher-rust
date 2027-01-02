@@ -55,6 +55,9 @@ pub fn icon(name: &str) -> Option<ImageSource<'static>> {
 #[rustfmt::skip]
 icons! {
     "3d"
+    "optimize-3d"
+    "haworth"
+    "turn-3d"
     "about"
     "add-image"
     "analyse"

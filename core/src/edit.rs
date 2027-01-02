@@ -961,6 +961,12 @@ impl Struct {
         if !mirrored {
             return;
         }
+        // What is in front goes to the back, like the wedges.
+        for id in &atoms {
+            if let Some(a) = self.atoms.get_mut(*id).filter(|a| a.z != 0.0) {
+                a.z = -a.z;
+            }
+        }
         for b in self.bonds.values_mut() {
             let inside = atoms.contains(&b.begin) && atoms.contains(&b.end);
             if inside && b.kind == BondKind::Single {

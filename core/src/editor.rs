@@ -15,6 +15,7 @@ use crate::model::*;
 use crate::monomers::{Joint, Kinds, REACH as REACH_OF_MONOMER};
 use crate::repeat::{Bracket, Grip, NO_UNIT, OVERLAP};
 use crate::scene::{Form, Item, Options, Scene};
+use crate::shape::NoShape;
 use crate::topology::Topology;
 
 /// Directions of new bonds, rings and chains snap to this step.
@@ -35,6 +36,8 @@ pub enum SelectMode {
 #[derive(Debug, Clone)]
 pub enum Tool {
     Hand,
+    /// Dragging turns structures in space.
+    Turn,
     Select(SelectMode),
     Erase,
     Atom(Box<Atom>),
@@ -143,6 +146,11 @@ enum Drag {
         from: f64,
     },
     Resize(Handle),
+    /// These parts turn in space, from how they are there.
+    Turn {
+        parts: Vec<BTreeSet<Id>>,
+        shape: Box<Struct>,
+    },
     /// A bracket of a repeating unit goes along, without its atoms.
     Bracket(Grip),
     /// The tool's own drag.
@@ -326,6 +334,42 @@ impl Editor {
             self.settle();
         }
         out
+    }
+
+    /// What is turned in space: the molecule under the pointer, or what is
+    /// selected, or everything.
+    fn parts_in_space(&self, item: Option<Item>) -> Vec<BTreeSet<Id>> {
+        let chosen = match item {
+            Some(i) if !self.selection.contains(&i) => self.doc.atoms_of(&Selection::from([i])),
+            _ => self.doc.atoms_of(&self.selection),
+        };
+        let mut parts = self.doc.components();
+        parts.retain(|p| chosen.is_empty() || !p.is_disjoint(&chosen));
+        parts
+    }
+
+    fn shape_up(
+        &mut self,
+        change: impl FnOnce(&mut Struct) -> Result<(), NoShape>,
+    ) -> Result<(), NoShape> {
+        let mut new = self.doc.clone();
+        change(&mut new)?;
+        if new != self.doc {
+            self.edit(|s| *s = new);
+        }
+        Ok(())
+    }
+
+    /// Give what is selected, or everything, a shape in space.
+    pub fn optimize_3d(&mut self) -> Result<(), NoShape> {
+        let parts = self.parts_in_space(None);
+        self.shape_up(|s| s.optimize_3d(&parts))
+    }
+
+    /// Draw the sugars that are selected, or all, as Haworth projections.
+    pub fn haworth(&mut self) -> Result<(), NoShape> {
+        let parts = self.parts_in_space(None);
+        self.shape_up(|s| s.haworth(&parts))
     }
 
     /// Start over with another document, which cannot be undone.
@@ -519,7 +563,7 @@ impl Editor {
             Tool::RGroupFragment if !atoms.is_empty() => {
                 return self.requests.push(Request::RGroupFragment(atoms[0]));
             }
-            Tool::Hand | Tool::Select(_) => {}
+            Tool::Hand | Tool::Turn | Tool::Select(_) => {}
             _ => self.selection.clear(),
         }
         self.hover = None;
@@ -961,6 +1005,7 @@ impl Editor {
             Tool::Link { .. } => matches!(item, Monomer(_) | Link(_)),
             Tool::Select(_) | Tool::Erase => item != Decoration,
             Tool::Atom(_) | Tool::Template(_) if matches!(item, SGroup(_)) => true,
+            Tool::Turn => matches!(item, Atom(_) | Bond(_)),
             Tool::Atom(_) | Tool::Charge(_) | Tool::RGroupLabel => matches!(item, Atom(_)),
             Tool::AttachmentPoint | Tool::Map | Tool::Unmap => matches!(item, Atom(_)),
             Tool::Bond { .. } | Tool::Haptic => {
@@ -1200,6 +1245,17 @@ impl Editor {
                     self.selection = item.into_iter().collect();
                     g.drag = Drag::Move;
                 }
+                Tool::Turn => {
+                    let parts = self.parts_in_space(item);
+                    let mut shape = Box::new(self.doc.clone());
+                    g.drag = match shape.add_depth(&parts) {
+                        Ok(()) => Drag::Turn { parts, shape },
+                        Err(why) => {
+                            self.requests.push(Request::Refuse(why.text()));
+                            Drag::Idle
+                        }
+                    };
+                }
                 Tool::Text | Tool::Image | Tool::Charge(_) | Tool::Unmap => g.drag = Drag::Idle,
                 _ => {}
             }
@@ -1296,6 +1352,15 @@ impl Editor {
                     self.doc.move_by(&self.selection, p.at - g.start);
                     self.show_merge(&self.selection.clone());
                 }
+                self.refresh();
+            }
+            Drag::Turn { parts, shape } => {
+                let way = (p.at - g.start) * 0.5;
+                self.doc = *shape;
+                for part in &parts {
+                    self.doc.turn_3d(part, way.x, way.y);
+                }
+                self.doc.flatten_marked(&parts);
                 self.refresh();
             }
             Drag::Rotate { center, from } => {
@@ -1739,7 +1804,7 @@ impl Editor {
         }
         self.remember_label(&tool);
         match tool {
-            Tool::Hand | Tool::Select(_) => {}
+            Tool::Hand | Tool::Turn | Tool::Select(_) => {}
             Tool::Erase => {
                 let sel: Selection = item.into_iter().collect();
                 if self.may_delete(&sel) {

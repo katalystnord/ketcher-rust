@@ -278,6 +278,13 @@ impl Bond {
             custom_query: None,
         }
     }
+    /// Make an atom at one end the first.
+    pub(crate) fn turn_to_begin(&mut self, atom: Id) {
+        if self.end == atom {
+            std::mem::swap(&mut self.begin, &mut self.end);
+        }
+    }
+
     pub fn joins(&self, a: Id, b: Id) -> bool {
         (self.begin == a && self.end == b) || (self.begin == b && self.end == a)
     }

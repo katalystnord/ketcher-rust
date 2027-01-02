@@ -43,6 +43,8 @@ pub(super) const TOP: &[&[Button]] = &[
         ("analyse", "Calculated Values", "Alt+C"),
         ("explicit-hydrogens", "Add/Remove explicit hydrogens", ""),
         ("expand-monomers", "Expand monomers to atoms", ""),
+        ("optimize-3d", "3D Optimization", ""),
+        ("haworth", "Haworth Projection", ""),
         ("3d", "3D Viewer", ""),
     ],
     // The last group is on the right.
@@ -65,7 +67,7 @@ pub(super) const COPIES: [Button; 4] = [
 /// Buttons with several tools behind them show the one used last.
 pub(super) const LEFT: &[&[&[Button]]] = &[
     &[
-        &[("hand", "Hand tool", "Ctrl+Alt+H")],
+        &[("hand", "Hand tool", "Ctrl+Alt+H"), ("turn-3d", "Turn in 3D", "")],
         &[
             ("select-rectangle", "Rectangle Selection", "Esc"),
             ("select-lasso", "Lasso Selection", "Esc"),
@@ -373,6 +375,7 @@ impl Ketcher {
         }
         Some(match id {
             "hand" => Tool::Hand,
+            "turn-3d" => Tool::Turn,
             "select-rectangle" => Tool::Select(SelectMode::Rectangle),
             "select-lasso" => Tool::Select(SelectMode::Lasso),
             "select-structure" => Tool::Select(SelectMode::Structure),
@@ -528,6 +531,16 @@ impl Ketcher {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!on));
             }
             "help" => ctx.open_url(egui::OpenUrl::new_tab(HELP)),
+            "optimize-3d" => match self.editor.optimize_3d() {
+                // The next thing to do is to look at it from elsewhere.
+                Ok(()) => self.run(ctx, "turn-3d"),
+                Err(why) => self.say("3D Optimization", why.text()),
+            },
+            "haworth" => {
+                if let Err(why) = self.editor.haworth() {
+                    self.say("Haworth Projection", why.text());
+                }
+            }
             "3d" => self.dialog = Some(Dialog::View3d(Box::default())),
             "about" => self.dialog = Some(Dialog::About),
             "period-table" => self.dialog = Some(Dialog::Periodic { kind: 0, chosen: Vec::new() }),

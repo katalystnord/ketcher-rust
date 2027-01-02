@@ -1,0 +1,163 @@
+//! What 3D optimization and Haworth projections look like.
+
+use std::f64::consts::PI;
+
+use ketcher_core::editor::{Editor, Pointer, Tool};
+use ketcher_core::geom::v2;
+use ketcher_core::model::*;
+use ketcher_core::shape::NoShape;
+use ketcher_core::{library, mol};
+
+fn sugar(group: &str, name: &str) -> Struct {
+    let records = mol::read_sdf(library::STRUCTURES);
+    let is = |r: &&mol::SdfRecord| {
+        r.prop("group") == Some(group) && r.molfile.trim_start().starts_with(name)
+    };
+    let record = records.iter().find(is).expect("it is in the library");
+    let mut s = mol::read(record.molfile.trim_start_matches(['\r', '\n'])).unwrap();
+    s.rescale();
+    s
+}
+
+fn place(s: &Struct, id: Id) -> [f64; 3] {
+    let a = s.atoms.get(id).unwrap();
+    [a.pos.x, -a.pos.y, a.z]
+}
+
+/// The ring with its O first, one way around.
+fn ring(s: &Struct) -> Vec<Id> {
+    let near = |id: Id| -> Vec<Id> {
+        let other = |b: Id| {
+            let b = s.bonds.get(b).unwrap();
+            if b.begin == id { b.end } else { b.begin }
+        };
+        s.bonds_of(id).into_iter().map(other).collect()
+    };
+    let o = s.atoms.iter().find(|(id, a)| a.label == "O" && near(*id).len() == 2).unwrap().0;
+    fn on(path: &mut Vec<Id>, near: &dyn Fn(Id) -> Vec<Id>) -> bool {
+        let (first, last) = (path[0], *path.last().unwrap());
+        for next in near(last) {
+            if next == first && path.len() > 2 {
+                return true;
+            }
+            if !path.contains(&next) {
+                path.push(next);
+                if on(path, near) {
+                    return true;
+                }
+                path.pop();
+            }
+        }
+        false
+    }
+    let mut path = vec![o];
+    assert!(on(&mut path, &near));
+    path
+}
+
+fn torsion(p: [[f64; 3]; 4]) -> f64 {
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    };
+    let (a, b, c) = (sub(p[1], p[0]), sub(p[2], p[1]), sub(p[3], p[2]));
+    let (n, m) = (cross(a, b), cross(b, c));
+    (dot(b, b).sqrt() * dot(a, m)).atan2(dot(n, m)) * 180.0 / PI
+}
+
+#[test]
+fn glucose_is_a_chair_with_its_oxygen_at_the_back_right() {
+    let mut s = sugar("beta-D-Sugars", "beta-D-Glucopyranose");
+    s.optimize_3d(&s.components()).unwrap();
+    let ring = ring(&s);
+    assert_eq!(ring.len(), 6);
+    let at = |k: usize| place(&s, ring[k % 6]);
+    for k in 0..6 {
+        let t = torsion([at(k), at(k + 1), at(k + 2), at(k + 3)]);
+        let next = torsion([at(k + 1), at(k + 2), at(k + 3), at(k + 4)]);
+        assert!((40.0..75.0).contains(&t.abs()), "{t}");
+        assert!(t * next < 0.0, "up and down in turn");
+    }
+    let middle = [0, 1, 2].map(|i| (0..6).map(|k| at(k)[i]).sum::<f64>() / 6.0);
+    assert!(at(0)[0] > middle[0] && at(0)[1] > middle[1] && at(0)[2] < middle[2]);
+    // Beta: everything points outward, which only the right chair does.
+    for k in 1..6 {
+        let out = s.bonds_of(ring[k]).into_iter().map(|b| s.bonds.get(b).unwrap());
+        let ends = out.map(|b| if b.begin == ring[k] { b.end } else { b.begin });
+        for end in ends.filter(|e| !ring.contains(e)) {
+            let t = torsion([at(k + 4), at(k + 5), at(k), place(&s, end)]);
+            assert!(t.abs() > 140.0, "{k}: {t}");
+        }
+    }
+    assert!(s.bonds.values().all(|b| b.stereo == BondStereo::None), "depth says it all");
+}
+
+#[test]
+fn haworth_has_alpha_below_and_beta_above() {
+    for (group, sign) in [("alpha-D-Sugars", -1.0), ("beta-D-Sugars", 1.0)] {
+        let mut s = sugar(group, &format!("{}-D-Glucopyranose", &group[..group.len() - 9]));
+        s.haworth(&s.components()).unwrap();
+        // C1 is on the right, and its OH straight above or below.
+        let ring = ring(&s);
+        let right = |a: &&Id| (s.pos(**a).x * 1e6) as i64;
+        let c1 = *ring.iter().max_by_key(right).unwrap();
+        let oh = s.bonds_of(c1).into_iter().map(|b| s.bonds.get(b).unwrap());
+        let mut oh = oh.map(|b| if b.begin == c1 { b.end } else { b.begin });
+        let oh = oh.find(|a| !ring.contains(a)).unwrap();
+        let (c1, oh) = (place(&s, c1), place(&s, oh));
+        assert!((oh[0] - c1[0]).abs() < 1e-6);
+        assert!((oh[1] - c1[1]) * sign > 0.5, "{group}");
+    }
+}
+
+#[test]
+fn what_cannot_be_kept_is_refused() {
+    let mut s = Struct::default();
+    for x in 0..3 {
+        s.atoms.add(Atom::new("C", v2(f64::from(x), 0.0)));
+    }
+    s.bonds.add(Bond::new(0, 1, BondKind::Single, BondStereo::None));
+    s.bonds.add(Bond::new(1, 2, BondKind::Single, BondStereo::None));
+    assert_eq!(s.clone().haworth(&s.components()), Err(NoShape::NoSugar));
+    // An allene with a wedge.
+    let mut s = Struct::default();
+    for (label, x, y) in
+        [("C", 0., 0.), ("C", 1., 0.), ("C", 2., 0.), ("F", -0.5, 0.9), ("F", 2.5, 0.9)]
+    {
+        s.atoms.add(Atom::new(label, v2(x, y)));
+    }
+    s.bonds.add(Bond::new(0, 1, BondKind::Double, BondStereo::None));
+    s.bonds.add(Bond::new(1, 2, BondKind::Double, BondStereo::None));
+    s.bonds.add(Bond::new(0, 3, BondKind::Single, BondStereo::Up));
+    s.bonds.add(Bond::new(2, 4, BondKind::Single, BondStereo::None));
+    let before = s.clone();
+    assert_eq!(s.optimize_3d(&s.components()), Err(NoShape::Axial));
+    assert!(s == before);
+}
+
+#[test]
+fn a_drag_turns_and_one_undo_takes_it_back() {
+    let mut e = Editor::default();
+    let flat = sugar("alpha-D-Sugars", "alpha-D-Glucopyranose");
+    e.open(flat.clone());
+    e.optimize_3d().unwrap();
+    let shape = e.doc.clone();
+    e.undo();
+    assert!(e.doc == flat);
+    e.redo();
+    e.choose(Tool::Turn);
+    let from = e.doc.bounds().unwrap().center();
+    let at = |x: f64| Pointer { at: from + v2(x, 0.0), ..Pointer::default() };
+    e.press(&at(0.0));
+    e.release(&at(0.0));
+    assert!(e.doc == shape, "a click changes nothing");
+    e.press(&at(0.0));
+    for x in [0.5, 1.0, 2.0] {
+        e.drag(&at(x), 0.02);
+    }
+    e.release(&at(2.0));
+    assert!(e.doc != shape);
+    e.undo();
+    assert!(e.doc == shape);
+}
