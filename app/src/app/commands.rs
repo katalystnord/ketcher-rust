@@ -463,9 +463,18 @@ impl Ketcher {
             "redo" => self.editor.redo(),
             "layout" => self.transform(Action::Layout),
             "clean" => {
-                let chosen = self.editor.doc.atoms_of(&self.editor.selection);
+                if self.pending.is_some() {
+                    return;
+                }
+                let chosen = self.editor.tidy_projections();
+                if chosen.is_empty() {
+                    return;
+                }
                 let order = ket::atom_order(&self.editor.doc).into_iter();
-                let at = order.enumerate().filter(|(_, a)| chosen.contains(a));
+                // No atoms are all of them.
+                let is_all =
+                    self.editor.selection.is_empty() && chosen.len() == self.editor.doc.atoms.len();
+                let at = order.enumerate().filter(|(_, a)| !is_all && chosen.contains(a));
                 self.transform(Action::Clean(at.map(|(i, _)| i as i32).collect()));
             }
             "arom" => self.transform(Action::Aromatize),

@@ -316,6 +316,7 @@ impl Ketcher {
                                 s.rescale();
                             }
                             s.keep_brackets(&self.editor.doc);
+                            s.keep_stereo(&self.editor.doc);
                             s.put_held_back(&self.editor.doc);
                             self.editor.edit(|doc| *doc = s);
                             self.editor.selection.clear();

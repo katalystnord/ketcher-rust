@@ -10,6 +10,7 @@
 //! misreads wedges between atoms that have depth.
 
 mod chain;
+mod keep;
 
 pub use chain::Chain;
 
@@ -163,6 +164,9 @@ enum Form {
     Planar,
     Tetrahedral,
 }
+
+/// A center with its neighbors, of which one may be H, and its handedness.
+type Hand = (Id, [Option<Id>; 4], f64);
 
 /// Atoms with their hydrogens, and where they are in the drawing.
 struct Balls {
@@ -431,6 +435,25 @@ impl Balls {
         };
         let is_open = |i: &usize| kinds(*i) == 4 || may_be_trans(*i);
         self.open = (0..self.ids.len()).filter(is_open).collect();
+    }
+
+    /// What is known of centers, for these atoms. Centers that do not have the
+    /// same neighbors anymore are left out.
+    fn adopt(&self, hands: &[Hand]) -> Vec<(usize, [usize; 4], f64)> {
+        let index: BTreeMap<Id, usize> =
+            self.ids.iter().enumerate().map(|(i, a)| (*a, i)).collect();
+        let adopted = hands.iter().filter_map(|(id, near, sign)| {
+            let i = *index.get(id)?;
+            let known = near.map(|j| j.and_then(|j| index.get(&j).copied()));
+            let mut rest = self.near[i].iter().copied().filter(|j| !known.contains(&Some(*j)));
+            let other = rest.next();
+            let is_same = self.near[i].len() == 4
+                && rest.next().is_none()
+                && known.iter().flatten().all(|j| self.near[i].contains(j));
+            let all = known.map(|j| j.or(other).unwrap_or(usize::MAX));
+            (is_same && !all.contains(&usize::MAX)).then_some((i, all, *sign))
+        });
+        adopted.collect()
     }
 
     fn radius(&self, i: usize) -> f64 {
@@ -818,6 +841,49 @@ fn sugar_rings(b: &Balls) -> Vec<Vec<usize>> {
     out
 }
 
+/// How much the atoms and bonds of a view are on top of each other. `of_h` is how
+/// much atoms H count.
+fn crowd(at: &[Point], b: &Balls, of_h: f64) -> f64 {
+    let drawn = b.ids.len();
+    let is_h = |i: usize| b.number[i] == 1;
+    let mut sum = 0.0;
+    for i in 0..drawn {
+        for j in 0..i {
+            // Labels are wide, and worst on top of each other.
+            let labels = [i, j].iter().filter(|k| b.number[**k] != 6).count() as i32;
+            let wide = 1.0 - 0.2 * f64::from(labels);
+            let d = ((at[i][0] - at[j][0]) * wide).hypot(at[i][1] - at[j][1]);
+            let weight = if is_h(i) || is_h(j) { of_h } else { 2f64.powi(labels) };
+            sum += weight * (-5.0 * d / UNIT).exp();
+        }
+        let near: Vec<usize> =
+            b.near[i].iter().copied().filter(|j| *j < drawn && !is_h(*j) && !is_h(*j)).collect();
+        let way = |j: usize| {
+            let d = sub(at[j], at[i]);
+            unit([d[0], d[1], 0.0])
+        };
+        // Nor may bonds lie on each other.
+        for (k, j) in near.iter().enumerate() {
+            for l in &near[..k] {
+                let along = dot(way(*j), way(*l));
+                sum += if along > 0.98 {
+                    6.0
+                } else if along > 0.9 {
+                    1.0
+                } else {
+                    0.0
+                };
+            }
+        }
+        // A chain that looks straight does not show its atom.
+        if let ([x, y], 6) = (&near[..], b.number[i]) {
+            let [v, w] = [way(*x), way(*y)];
+            sum += if cross(v, w)[2].abs() < 0.25 { 0.5 } else { 0.0 };
+        }
+    }
+    sum
+}
+
 /// Turn so that this ring is seen as chairs are drawn: from the front and a
 /// little from above, with the O at the back on the right. Of such views, the one
 /// that keeps the atoms of the drawing apart best.
@@ -840,50 +906,8 @@ fn as_chair(at: &mut [Point], ring: &[usize], b: &Balls) {
         });
         turned.collect()
     };
-    let drawn = b.ids.len();
     // Atoms H that are drawn matter less than seeing the ring well.
-    let is_h = |i: usize| b.number[i] == 1;
-    let crowd = |at: &[Point]| {
-        let mut sum = 0.0;
-        for i in 0..drawn {
-            for j in 0..i {
-                // Labels are wide, and worst on top of each other.
-                let labels = [i, j].iter().filter(|k| b.number[**k] != 6).count() as i32;
-                let wide = 1.0 - 0.2 * f64::from(labels);
-                let d = ((at[i][0] - at[j][0]) * wide).hypot(at[i][1] - at[j][1]);
-                let weight = if is_h(i) || is_h(j) { 0.1 } else { 2f64.powi(labels) };
-                sum += weight * (-5.0 * d / UNIT).exp();
-            }
-            let near: Vec<usize> = b.near[i]
-                .iter()
-                .copied()
-                .filter(|j| *j < drawn && !is_h(*j) && !is_h(*j))
-                .collect();
-            let way = |j: usize| {
-                let d = sub(at[j], at[i]);
-                unit([d[0], d[1], 0.0])
-            };
-            // Nor may bonds lie on each other.
-            for (k, j) in near.iter().enumerate() {
-                for l in &near[..k] {
-                    let along = dot(way(*j), way(*l));
-                    sum += if along > 0.98 {
-                        6.0
-                    } else if along > 0.9 {
-                        1.0
-                    } else {
-                        0.0
-                    };
-                }
-            }
-            // A chain that looks straight does not show its atom.
-            if let ([x, y], 6) = (&near[..], b.number[i]) {
-                let [v, w] = [way(*x), way(*y)];
-                sum += if cross(v, w)[2].abs() < 0.25 { 0.5 } else { 0.0 };
-            }
-        }
-        sum
-    };
+    let crowd = |at: &[Point]| crowd(at, b, 0.1);
     // The front goes a little to the left, so that no bond is seen end on, or to
     // the right if the chair is the other one, with its right end up.
     let way = if n == 6 && dot(spoke(1), up) > 0.0 { 2.0 } else { -2.0 };
@@ -928,11 +952,36 @@ fn as_drawn(at: &mut [Point], b: &Balls) {
     }
 }
 
+/// Tilt a view a little if that keeps the atoms apart better.
+fn tilt(at: &mut [Point], b: &Balls) {
+    let seen = |across: f64, down: f64| -> Vec<Point> {
+        let ((s, c), (t, d)) = (across.to_radians().sin_cos(), down.to_radians().sin_cos());
+        let turned = at.iter().map(|[x, y, z]| {
+            let (x, z) = (c * x + s * z, c * z - s * x);
+            [x, d * y + t * z, d * z - t * y]
+        });
+        turned.collect()
+    };
+    let steps = || (-4..=4).map(|k| 10.0 * f64::from(k));
+    let views = steps().flat_map(|x| steps().map(move |y| (x, y)));
+    let scored = views.map(|(x, y)| {
+        let view = seen(x, y);
+        (crowd(&view, b, 2.0) + 0.01 * x.hypot(y), view)
+    });
+    if let Some((_, best)) = scored.min_by(|a, b| a.0.total_cmp(&b.0)) {
+        at.copy_from_slice(&best);
+    }
+}
+
 impl Struct {
     /// Give these parts a shape in space, and the view of it that is usual.
     pub fn optimize_3d(&mut self, parts: &[BTreeSet<Id>]) -> Result<(), NoShape> {
-        self.shape(parts, true)?;
-        self.flatten_marked(parts);
+        let mut new = self.clone();
+        let parts: Vec<_> =
+            parts.iter().map(|p| new.leave_fischer(p).unwrap_or_else(|| p.clone())).collect();
+        new.shape(&parts, true)?;
+        new.flatten_marked(&parts);
+        *self = new;
         Ok(())
     }
 
@@ -977,7 +1026,12 @@ impl Struct {
             let largest = sugars.iter().max_by_key(|r| r.len());
             match largest.or_else(|| b.rings.iter().find(chairs).filter(|_| b.rings.len() == 1)) {
                 Some(ring) if is_usual => as_chair(&mut at, ring, &b),
-                _ => as_drawn(&mut at, &b),
+                _ => {
+                    as_drawn(&mut at, &b);
+                    if is_usual {
+                        tilt(&mut at, &b);
+                    }
+                }
             }
             all.push((b, at));
         }

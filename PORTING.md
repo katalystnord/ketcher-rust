@@ -52,7 +52,9 @@ Compared with Ketcher 3.23.0-rc.1.
   space (`core/src/shape.rs`): springs for bonds, angles and planes, atoms that
   push each other away, and the handedness that the wedges say. It is for looking
   at, not for energies. Sugars and lone six-membered rings are shown as chairs are
-  drawn, a sugar with its ring O at the back right. Afterwards the Turn in 3D tool
+  drawn, a sugar with its ring O at the back right. Other molecules stay as they were
+  drawn, tilted a little if that keeps labels apart. A Fischer projection loses its H
+  atoms and the names at its ends first. Afterwards the Turn in 3D tool
   (under the hand) turns molecules on the canvas. Depth then says the handedness
   and the wedges go, except where the drawing leaves some centers open: there
   the others keep wedges, the open ones get a wavy bond, and the picture stays flat,
@@ -68,9 +70,16 @@ Compared with Ketcher 3.23.0-rc.1.
   the H atoms shown (`core/src/shape/chain.rs`). A ring opens if its first carbon has a
   free OH. In a Fischer projection depth says the handedness (what is to the
   left and right is in front), so that files keep it without wedges;
-  Indigo and RDKit both read that. The Haworth button closes a chain again, to a
+  Indigo and RDKit both read that. A zigzag that is drawn already keeps its side;
+  others have C2 on the right, as most of Ketcher's. The Haworth button closes a chain again, to a
   six-membered ring if it is an aldose that can, else to a five-membered one. The
   chain does not say whether the new center is alpha or beta: it gets a wavy bond.
+- **Stereocenters after Clean Up and added hydrogens.** Indigo flattens structures
+  with depth there and puts no wedges instead, which loses or changes the centers.
+  They are compared after every such step (`core/src/shape/keep.rs`), and get their
+  depth or wedges back.
+  Clean Up does not go to Indigo for Haworth and Fischer projections, which
+  would get crooked there: they are drawn again as what they are.
 - **Perspective drawings.** The chairs among Ketcher's templates are flat pictures
   whose wedges only make the front edge heavy. All these buttons read a ring with such an
   edge by what is above and below it. Indigo reads those wedges as stereo bonds, so

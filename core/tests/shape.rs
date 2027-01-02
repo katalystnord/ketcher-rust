@@ -149,6 +149,44 @@ fn glucose_is_right_left_right_right_in_a_fischer_projection() {
 }
 
 #[test]
+fn labels_stay_apart_in_3d() {
+    let records = mol::read_sdf(library::STRUCTURES);
+    for r in records.iter().filter(|r| r.prop("group") == Some("D-Sugars")) {
+        let text = r.molfile.trim_start_matches(['\r', '\n']);
+        let mut s = mol::read(text).unwrap();
+        s.rescale();
+        let count = s.atoms.len();
+        s.open_chain(&s.components(), Chain::Fischer).unwrap();
+        s.optimize_3d(&s.components()).unwrap();
+        // The H atoms and the names were for the projection only.
+        assert_eq!((s.atoms.len(), s.sgroups.len()), (count, 0));
+        let labels: Vec<_> = s.atoms.values().filter(|a| a.label != "C").map(|a| a.pos).collect();
+        for (i, a) in labels.iter().enumerate() {
+            let near = labels[..i].iter().map(|b| a.dist(*b)).fold(f64::MAX, f64::min);
+            assert!(near > 0.5, "{}: {near}", text.lines().next().unwrap());
+        }
+    }
+}
+
+#[test]
+fn a_chain_is_not_turned_over() {
+    let records = mol::read_sdf(library::STRUCTURES);
+    let chains: Vec<_> = records.iter().filter(|r| r.prop("group") == Some("D-Sugars")).collect();
+    assert_eq!(chains.len(), 21);
+    for r in chains {
+        let text = r.molfile.trim_start_matches(['\r', '\n']);
+        let mut s = mol::read(text).unwrap();
+        s.rescale();
+        let wedges = |s: &Struct| -> Vec<_> {
+            s.bonds.values().map(|b| (b.stereo, s.pos(b.end).x > s.pos(b.begin).x)).collect()
+        };
+        let old = wedges(&s);
+        s.open_chain(&s.components(), Chain::Zigzag).unwrap();
+        assert_eq!(wedges(&s), old, "{}", text.lines().next().unwrap());
+    }
+}
+
+#[test]
 fn what_is_no_single_sugar_does_not_open() {
     // A glycoside has no free OH at its first carbon.
     let mut s = sugar("alpha-D-Sugars", "alpha-D-Glucopyranose");

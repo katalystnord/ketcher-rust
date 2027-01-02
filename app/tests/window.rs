@@ -307,6 +307,46 @@ fn a_drawing_gets_a_shape_that_turns_on_the_canvas() {
 }
 
 #[test]
+fn cleaning_up_a_fischer_projection_keeps_its_centers() {
+    let mut h = window();
+    wait(&mut h);
+    if h.state().worker.is_missing() {
+        assert!(std::env::var_os("CI").is_none(), "Indigo must be there in CI");
+        return;
+    }
+    h.state_mut().read(b"OC[C@@H](O)[C@@H](O)[C@@H](O)[C@@H](O)C=O", Purpose::Open);
+    wait(&mut h);
+    run(&mut h, "fischer");
+    let wedges = |h: &Window| {
+        let bonds = h.state().editor.doc.bonds.values();
+        bonds.filter(|b| matches!(b.stereo, BondStereo::Up | BondStereo::Down)).count()
+    };
+    assert_eq!(wedges(&h), 0);
+    let places = |h: &Window| -> Vec<_> {
+        h.state().editor.doc.atoms.values().map(|a| (a.pos, a.z)).collect()
+    };
+    for view in ["fischer", "haworth"] {
+        run(&mut h, view);
+        let old = places(&h);
+        run(&mut h, "clean");
+        wait(&mut h);
+        let new = places(&h);
+        assert_eq!(old.len(), new.len());
+        assert!(
+            old.iter().zip(&new).all(|(a, b)| a.0.dist(b.0) < 0.01 && (a.1 - b.1).abs() < 0.01)
+        );
+    }
+    // A layout is flat, and says the same with wedges.
+    run(&mut h, "fischer");
+    run(&mut h, "layout");
+    wait(&mut h);
+    assert_eq!(wedges(&h), 4);
+    run(&mut h, "clean");
+    wait(&mut h);
+    assert_eq!(wedges(&h), 4);
+}
+
+#[test]
 fn opens_smiles_and_calculates() {
     let mut h = window();
     wait(&mut h);

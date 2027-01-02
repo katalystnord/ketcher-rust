@@ -372,6 +372,21 @@ impl Editor {
         self.shape_up(|s| s.haworth(&parts))
     }
 
+    /// Make projections among what is selected, or all, tidy again. Returns the
+    /// other atoms, which are still to be cleaned up.
+    pub fn tidy_projections(&mut self) -> BTreeSet<Id> {
+        let parts = self.parts_in_space(None);
+        let chosen = self.doc.atoms_of(&self.selection);
+        let mut done = BTreeSet::new();
+        let tidied = self.shape_up(|s| {
+            done = s.tidy_projections(&parts);
+            Ok(())
+        });
+        debug_assert!(tidied.is_ok());
+        let is_left = |a: &Id| !done.contains(a) && (chosen.is_empty() || chosen.contains(a));
+        self.doc.atoms.ids().filter(is_left).collect()
+    }
+
     /// Draw the sugars that are selected, or all, as open chains.
     pub fn open_chain(&mut self, how: Chain) -> Result<(), NoShape> {
         let parts = self.parts_in_space(None);

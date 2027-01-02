@@ -16,9 +16,6 @@ const ENDS: [&str; 3] = ["CHO", "CH2OH", "COOH"];
 /// How far a Fischer projection bends away from the viewer at each carbon.
 const BEND: f64 = 0.25;
 
-/// A center with its neighbors, of which one may be H, and its handedness.
-type Hand = (Id, [Option<Id>; 4], f64);
-
 impl Struct {
     /// Draw the sugars of these parts as open chains.
     pub fn open_chain(&mut self, parts: &[BTreeSet<Id>], how: Chain) -> Result<(), NoShape> {
@@ -53,8 +50,16 @@ impl Struct {
         new.bonds.get_mut(bond)?.kind = BondKind::Single;
         let (begin, end) = (b.ids[carbon], b.ids[closing]);
         new.bonds.add(Bond::new(begin, end, BondKind::Single, BondStereo::None));
+        let lost: BTreeSet<usize> = new.hydrogens_of(&b, closing).collect();
+        new.delete(&lost.iter().map(|i| Item::Atom(b.ids[*i])).collect());
         *self = new;
-        Some(part)
+        Some(part.into_iter().filter(|a| self.atoms.contains(*a)).collect())
+    }
+
+    /// H atoms that are drawn at this atom.
+    fn hydrogens_of<'a>(&'a self, b: &'a Balls, at: usize) -> impl Iterator<Item = usize> + 'a {
+        let is = |j: &usize| *j < b.ids.len() && self.is_plain_hydrogen(b.ids[*j]);
+        b.near[at].iter().copied().filter(is)
     }
 
     /// The O of an OH at this atom.
@@ -68,18 +73,56 @@ impl Struct {
         })
     }
 
-    /// Returns the atoms that there are now.
-    fn draw_chain(&mut self, part: &BTreeSet<Id>, how: Chain) -> Option<BTreeSet<Id>> {
-        if part.len() > MOST {
+    /// The names and H atoms of a Fischer projection are only for that: draw a
+    /// chain that has them as a zigzag. Returns the atoms that there are now.
+    pub(super) fn leave_fischer(&mut self, part: &BTreeSet<Id>) -> Option<BTreeSet<Id>> {
+        if self.named_ends(part).is_empty() {
             return None;
         }
+        if part.len() > MOST || !Balls::new(self, part).rings.is_empty() {
+            return None;
+        }
+        let mut new = self.clone();
+        let part = new.draw_chain(part, Chain::Zigzag)?;
+        *self = new;
+        Some(part)
+    }
+
+    /// Draw these parts again as the projections that they are, straight. Returns the
+    /// atoms of those that are any.
+    pub fn tidy_projections(&mut self, parts: &[BTreeSet<Id>]) -> BTreeSet<Id> {
+        let front = self.heavy_bonds();
+        let mut done = BTreeSet::new();
+        for part in parts.iter().filter(|p| self.has_depth(p)).cloned().collect::<Vec<_>>() {
+            let in_part = |b: &Id| self.bonds.get(*b).is_some_and(|b| part.contains(&b.begin));
+            let is_haworth = front.keys().any(in_part);
+            let is_fischer = !self.named_ends(&part).is_empty();
+            let one = std::slice::from_ref(&part);
+            let is_drawn = (is_haworth && self.haworth(one).is_ok())
+                || (is_fischer && self.open_chain(one, Chain::Fischer).is_ok());
+            // Atoms H may be new.
+            if let Some(a) = part.iter().find(|a| is_drawn && self.atoms.contains(**a)) {
+                done.extend(self.component_of(*a));
+            }
+        }
+        done
+    }
+
+    fn named_ends(&self, part: &BTreeSet<Id>) -> Vec<Id> {
         let is_end = |g: &SGroup| {
             g.is_contracted()
                 && ENDS.contains(&g.name.as_str())
                 && g.atoms.iter().all(|a| part.contains(a))
         };
-        let ends: Vec<Id> = self.sgroups.iter().filter(|(_, g)| is_end(g)).map(|x| x.0).collect();
-        for id in ends {
+        self.sgroups.iter().filter(|(_, g)| is_end(g)).map(|x| x.0).collect()
+    }
+
+    /// Returns the atoms that there are now.
+    fn draw_chain(&mut self, part: &BTreeSet<Id>, how: Chain) -> Option<BTreeSet<Id>> {
+        if part.len() > MOST {
+            return None;
+        }
+        for id in self.named_ends(part) {
             self.sgroups.remove(id);
         }
 
@@ -87,7 +130,7 @@ impl Struct {
         if b.is_axial {
             return None;
         }
-        let drawn_h: BTreeSet<usize> = (0..b.ids.len())
+        let mut drawn_h: BTreeSet<usize> = (0..b.ids.len())
             .filter(|i| {
                 self.is_plain_hydrogen(b.ids[*i])
                     && b.near[*i].len() == 1
@@ -103,6 +146,8 @@ impl Struct {
             .filter_map(|id| Some((*id, self.atoms.get(*id)?.stereo_label.clone())))
             .collect();
 
+        // Only a flat chain has a zigzag that can stay the way it is.
+        let is_bent = !b.rings.is_empty() || self.has_depth(part);
         let mut opened = None;
         if !b.rings.is_empty() {
             let ring = sugar_rings(&b).pop().filter(|_| b.rings.len() == 1)?;
@@ -113,6 +158,7 @@ impl Struct {
             let bond = self.bond_between(b.ids[carbon], b.ids[oxygen])?;
             self.bonds.get_mut(bond)?.kind = BondKind::Double;
             opened = Some(b.ids[carbon]);
+            drawn_h.extend(self.hydrogens_of(&b, oxygen).collect::<Vec<_>>());
         }
         for bond in self.bonds.values_mut() {
             if part.contains(&bond.begin) && bond.kind != BondKind::Double {
@@ -155,19 +201,18 @@ impl Struct {
         let mut b = Balls::new(self, &part);
         let index: BTreeMap<Id, usize> = b.ids.iter().enumerate().map(|(i, a)| (*a, i)).collect();
         let centers = std::mem::take(&mut b.open);
-        b.hands = hands
-            .iter()
-            .filter_map(|(id, near, sign)| {
-                let i = *index.get(id).filter(|i| centers.contains(i))?;
-                let known = near.map(|j| j.and_then(|j| index.get(&j).copied()));
-                let rest = b.near[i].iter().copied().find(|j| !known.contains(&Some(*j)))?;
-                Some((i, known.map(|j| j.unwrap_or(rest)), *sign))
-            })
-            .collect();
+        b.hands = b.adopt(&hands);
+        b.hands.retain(|(i, ..)| centers.contains(i));
         b.open = centers.into_iter().filter(|i| b.hands.iter().all(|(c, ..)| c != i)).collect();
         b.is_flat = how == Chain::Zigzag;
         let path: Vec<usize> = path.iter().filter_map(|a| index.get(a).copied()).collect();
-        let at = b.lay_chain(&path, how)?;
+        let is_right = is_bent || b.is_second_right(&path);
+        let at = b.lay_chain(&path, how, is_right)?;
+        // The chain stays where it was, whatever atoms H come and go beside it.
+        let n = b.ids.len();
+        let chain = |all: &[Point]| mean(&path.iter().map(|i| all[*i]).collect::<Vec<_>>());
+        let by = sub(sub(chain(&b.drawn), mean(&b.drawn[..n])), sub(chain(&at), mean(&at[..n])));
+        b.drawn.iter_mut().for_each(|p| *p = add(*p, by));
         self.put_in_space(&b, &at);
         for (i, id) in b.ids.iter().enumerate() {
             let old = labels.get(id).cloned().flatten();
@@ -257,17 +302,28 @@ impl Balls {
         best.map(|((_, first, _), path)| (path, 3 - first))
     }
 
+    /// Whether the second atom of a zigzag is on the right when the first is at the
+    /// top, as in most of Ketcher's templates, and where the drawing does not say.
+    fn is_second_right(&self, path: &[usize]) -> bool {
+        let [a, b, c, ..] = path else { return true };
+        let (along, out) =
+            (sub(self.drawn[*c], self.drawn[*a]), sub(self.drawn[*b], self.drawn[*a]));
+        cross(unit(along), unit(out))[2] > -0.1
+    }
+
     /// Where the atoms go, y up and z to the viewer.
-    fn lay_chain(&self, path: &[usize], how: Chain) -> Option<Vec<Point>> {
+    fn lay_chain(&self, path: &[usize], how: Chain, is_right: bool) -> Option<Vec<Point>> {
         let n = self.ids.len();
         let mut at = self.drawn.clone();
         let middle = (path.len() - 1) as f64 / 2.0;
         for (k, i) in path.iter().enumerate() {
             let down = k as f64;
             let p = match how {
-                Chain::Zigzag => {
-                    [if k % 2 == 0 { 0.25 } else { -0.25 }, -down * 0.75_f64.sqrt(), 0.0]
-                }
+                Chain::Zigzag => [
+                    if (k % 2 == 1) == is_right { 0.25 } else { -0.25 },
+                    -down * 0.75_f64.sqrt(),
+                    0.0,
+                ],
                 Chain::Fischer => [0.0, -down, -BEND * (down - middle).powi(2)],
             };
             at[*i] = mul(p, UNIT);
@@ -276,11 +332,13 @@ impl Balls {
             let mut out: Vec<usize> =
                 self.near[*i].iter().copied().filter(|j| *j < n && !path.contains(j)).collect();
             out.sort_by_key(|j| (self.carbonyl(*i) != Some(*j), self.number[*j] == 1, *j));
-            let side = if k % 2 == 0 { 0.0 } else { 180.0 };
+            let on_right = (k % 2 == 1) == is_right;
+            let side = if on_right { 0.0 } else { 180.0 };
             let (is_first, is_last) = (k == 0, k + 1 == path.len());
             let ways: &[f64] = match how {
-                Chain::Zigzag if is_first => &[120.0, 0.0],
-                Chain::Zigzag if is_last && k % 2 == 0 => &[240.0, 0.0],
+                Chain::Zigzag if is_first && on_right => &[120.0, 0.0],
+                Chain::Zigzag if is_first => &[60.0, 180.0],
+                Chain::Zigzag if is_last && on_right => &[240.0, 0.0],
                 Chain::Zigzag if is_last => &[300.0, 180.0],
                 Chain::Zigzag if out.len() > 1 => &[side - 30.0, side + 30.0],
                 Chain::Zigzag => &[side],

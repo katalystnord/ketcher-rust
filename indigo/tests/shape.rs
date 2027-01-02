@@ -173,12 +173,78 @@ fn rings_open_and_chains_close() {
             let mut shape = x.clone();
             shape.optimize_3d(&x.components()).unwrap();
             assert_eq!(name(&shape), want, "{n}, {how:?}, then 3D");
+            // With all H atoms drawn, those of the OH groups too.
+            let all = e.transform(&ket::write(s), &Action::ToggleHydrogens, &[]).unwrap();
+            let mut all = ket::read(&all).unwrap();
+            all.keep_stereo(s);
+            all.open_chain(&all.components(), how).unwrap();
+            assert_eq!(name(&all), want, "{n}, {how:?}, with H atoms");
+            if all.haworth(&all.components()).is_ok() {
+                all.open_chain(&all.components(), how).unwrap();
+                assert_eq!(name(&all), want, "{n}, {how:?}, with H atoms, closed and opened");
+            }
             let mut ring = x.clone();
             if ring.haworth(&x.components()).is_ok() {
                 ring.open_chain(&ring.components(), Chain::Zigzag).unwrap();
                 assert_eq!(name(&ring), want, "{n}, {how:?}, closed and opened");
             } else {
                 assert!(n.trim().ends_with("Erythrulose"), "{n} closes");
+            }
+        }
+    }
+}
+
+/// Steps in any order, as somebody does who tries all the buttons.
+#[test]
+fn a_walk_through_all_views_changes_nothing() {
+    let Some(e) = engine() else { return };
+    let views = ["chain", "Fischer", "3D", "turned", "layout", "clean", "hydrogens"];
+    let step = |s: &Struct, how: &str| -> Struct {
+        let mut x = s.clone();
+        let parts = s.components();
+        let by = |action: Action| {
+            let mut x = ket::read(&e.transform(&ket::write(s), &action, &[]).unwrap()).unwrap();
+            x.keep_stereo(s);
+            x
+        };
+        match how {
+            "chain" => x.open_chain(&parts, Chain::Zigzag).unwrap(),
+            "Fischer" => x.open_chain(&parts, Chain::Fischer).unwrap(),
+            "3D" => x.optimize_3d(&parts).unwrap(),
+            "turned" => {
+                x.add_depth(&parts).unwrap();
+                x.turn_3d(&parts[0], 0.5, 0.3);
+                x.flatten_marked(&parts);
+            }
+            "layout" => x = by(Action::Layout),
+            "clean" => x = by(Action::Clean(Vec::new())),
+            _ => x = by(Action::ToggleHydrogens),
+        }
+        x
+    };
+    let name = |s: &Struct| named(&e, &ket::write(s));
+    for (k, (n, s)) in group(&["D-Sugars"]).into_iter().step_by(3).enumerate() {
+        let want = name(&s);
+        for a in views {
+            let one = step(&s, a);
+            assert_eq!(name(&one), want, "{n}: {a}");
+            for b in views {
+                let two = step(&one, b);
+                assert_eq!(name(&two), want, "{n}: {a}, {b}");
+                // All of them pass three steps, but take long.
+                for c in views[..3].iter().filter(|_| k == 0) {
+                    assert_eq!(name(&step(&two, c)), want, "{n}: {a}, {b}, {c}");
+                }
+            }
+        }
+    }
+    for (n, s) in group(&["alpha-D-Sugars", "beta-D-Sugars"]) {
+        let want = name(&s);
+        let mut haworth = s.clone();
+        haworth.haworth(&s.components()).unwrap();
+        for (how, x) in [("Haworth", haworth), ("3D", step(&s, "3D"))] {
+            for then in &views[3..] {
+                assert_eq!(name(&step(&x, then)), want, "{n}: {how}, {then}");
             }
         }
     }
