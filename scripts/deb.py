@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack target/release/ketcher and engine/ into a .deb in target/.
+"""Build Ketcher and pack it and engine/ into a .deb in target/.
 
     python3 scripts/deb.py [PROGRAM]
 
@@ -77,7 +77,12 @@ def glibc(files):
 
 
 def main():
-    program = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "target/release/ketcher"
+    if len(sys.argv) > 1:
+        program = pathlib.Path(sys.argv[1])
+    else:
+        # Or else an old program would go into the package unnoticed.
+        subprocess.run(["cargo", "build", "--release", "-p", "ketcher"], cwd=ROOT, check=True)
+        program = ROOT / "target/release/ketcher"
     engine = [ROOT / "engine" / f"lib{n}.so" for n in ("indigo", "indigo-inchi")]
     for file in [program, *engine]:
         if not file.is_file():

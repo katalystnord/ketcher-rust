@@ -10,9 +10,7 @@ fn main() -> eframe::Result {
     if let Ok(icon) = icon {
         viewport = viewport.with_icon(icon);
     }
-    let mut options = eframe::NativeOptions { viewport, ..Default::default() };
-    // What is dragged stays at the pointer instead of some frames behind it.
-    options.wgpu_options.surface = eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY;
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
     let file = std::env::args_os().nth(1).map(std::path::PathBuf::from);
     eframe::run_native(
         "ketcher-rust",
