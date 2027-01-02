@@ -257,11 +257,14 @@ impl Struct {
                 _ => 0,
             });
         }
+        // Without wedges, depth may tell what centers are like.
+        let by_depth = parity.is_empty() && self.has_depth(&atoms);
         for id in atoms {
             let Some(a) = self.atoms.get_mut(id) else {
                 continue;
             };
             match parity.get(&id) {
+                None if by_depth && degree(id) > 2 => {}
                 Some(p) => {
                     a.stereo_label.get_or_insert_with(|| "abs".into());
                     a.stereo_parity = *p;

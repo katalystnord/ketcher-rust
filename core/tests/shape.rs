@@ -94,6 +94,31 @@ fn glucose_is_a_chair_with_its_oxygen_at_the_back_right() {
 }
 
 #[test]
+fn pyranoses_are_chairs() {
+    let mut count = 0;
+    for r in mol::read_sdf(library::STRUCTURES) {
+        let text = r.molfile.trim_start_matches(['\r', '\n']);
+        let name = text.lines().next().unwrap_or_default().trim();
+        if !r.prop("group").is_some_and(|g| g.ends_with("a-D-Sugars")) || !name.contains("pyranose")
+        {
+            continue;
+        }
+        count += 1;
+        let mut s = mol::read(text).unwrap();
+        s.rescale();
+        s.optimize_3d(&s.components()).unwrap();
+        let ring = ring(&s);
+        let at = |k: usize| place(&s, ring[k % 6]);
+        for k in 0..6 {
+            let t = torsion([at(k), at(k + 1), at(k + 2), at(k + 3)]);
+            let next = torsion([at(k + 1), at(k + 2), at(k + 3), at(k + 4)]);
+            assert!(t * next < 0.0 && t.abs() > 30.0, "{name}: {t} {next}");
+        }
+    }
+    assert_eq!(count, 24);
+}
+
+#[test]
 fn haworth_has_alpha_below_and_beta_above() {
     for (group, sign) in [("alpha-D-Sugars", -1.0), ("beta-D-Sugars", 1.0)] {
         let mut s = sugar(group, &format!("{}-D-Glucopyranose", &group[..group.len() - 9]));

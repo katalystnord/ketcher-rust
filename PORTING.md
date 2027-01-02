@@ -62,6 +62,11 @@ Compared with Ketcher 3.23.0-rc.1.
   way, with the rings of disaccharides and longer chains linked up. The front of such a
   ring is drawn heavy. That is not written to files, but follows from the depth,
   so other programs show thin lines there.
+  Drawn H atoms on the ring are left out, unless wedges tell its handedness.
+- **Perspective drawings.** The chairs among Ketcher's templates are flat pictures
+  whose wedges only make the front edge heavy. Both buttons read a ring with such an
+  edge by what is above and below it. Indigo reads those wedges as stereo bonds, so
+  SMILES made from the template itself are wrong at some centers.
 - **Repeating units with brackets on the bonds.** The button under the S-group
   one takes two clicks, on the bonds the brackets are to cut, and makes an SRU
   polymer group of what is between them. Its brackets are round, square or curly, black,

@@ -2,6 +2,7 @@
 //! as the drawings they come from, as the real library reads them.
 
 use ketcher_core::model::{BondStereo, Struct};
+use ketcher_core::scene::Item;
 use ketcher_core::{geom::v2, ket, library, mol, shape::NoShape};
 use ketcher_indigo::{Action, Engine, Format, Input};
 
@@ -99,6 +100,39 @@ fn centers_that_are_left_open_stay_open() {
             x.bonds.get_mut(id).unwrap().stereo = BondStereo::None;
             x.update_stereo(&[bond.begin]);
             check(&e, &format!("{name} without wedge {id}"), &x);
+        }
+    }
+}
+
+#[test]
+fn chairs_of_the_library_are_the_sugars_they_are_called() {
+    let Some(e) = engine() else { return };
+    let flat = sugars();
+    let records = mol::read_sdf(library::STRUCTURES);
+    let chairs: Vec<_> = records.iter().filter(|r| r.prop("group") == Some("Sugars")).collect();
+    assert_eq!(chairs.len(), 8);
+    for r in chairs {
+        let text = r.molfile.trim_start_matches(['\r', '\n']);
+        let name = text.lines().next().unwrap().trim();
+        let (_, same) = flat.iter().find(|(n, _)| n.trim() == name).expect(name);
+        let want = named(&e, &mol::write(same).unwrap());
+        let mut s = mol::read(text).unwrap();
+        s.rescale();
+        let parts = s.components();
+        let (mut shape, mut haworth) = (s.clone(), s.clone());
+        shape.optimize_3d(&parts).unwrap();
+        haworth.haworth(&parts).unwrap();
+        let mut turned = s.clone();
+        turned.add_depth(&parts).unwrap();
+        turned.turn_3d(&parts[0], 0.4, 0.1);
+        for (how, mut x) in [("3D", shape), ("Haworth", haworth), ("turned", turned)] {
+            let labels = x.atoms.values().filter(|a| a.stereo_label.is_some()).count();
+            assert!(labels >= 3, "{name}, {how}: they are still absolute");
+            // Without the H atoms that are drawn.
+            let h = x.atoms.iter().filter(|(_, a)| a.label == "H").map(|(id, _)| Item::Atom(id));
+            let h = h.collect();
+            x.delete(&h);
+            assert_eq!(named(&e, &mol::write(&x).unwrap()), want, "{name}, {how}");
         }
     }
 }

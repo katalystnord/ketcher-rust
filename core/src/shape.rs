@@ -14,7 +14,8 @@ use std::f64::consts::PI;
 
 use crate::elements::element;
 use crate::geom::v2;
-use crate::model::{BondKind, BondStereo, Id, Struct};
+use crate::model::{Atom, BondKind, BondStereo, Id, Struct};
+use crate::scene::Item;
 use crate::topology::{Topology, ValenceMode};
 
 /// Length of a bond of a drawing, in angstrom.
@@ -64,6 +65,24 @@ fn handedness(at: [Option<Point>; 4]) -> f64 {
             dot(a, cross(b, c)) * if (3 - h).is_multiple_of(2) { 1.0 } else { -1.0 }
         }
     }
+}
+
+/// Handedness of an atom of a ring that goes clockwise from above, with this
+/// neighbor above it. It is the kth of n, and `sides` are before and after it.
+fn seen_from_above(order: [usize; 4], sides: [usize; 2], above: usize, [k, n]: [usize; 2]) -> f64 {
+    // y is up, z to the front.
+    let spoke = |k: usize| {
+        let turn = -(k as f64) * 2.0 * PI / n as f64;
+        [turn.cos(), 0.0, -turn.sin()]
+    };
+    let here = spoke(k);
+    let place = |j: usize| match j {
+        j if j == sides[0] => sub(spoke(k + n - 1), here),
+        j if j == sides[1] => sub(spoke(k + 1), here),
+        j if j == above => add(mul(here, 0.5), [0.0, 1.0, 0.0]),
+        _ => add(mul(here, 0.5), [0.0, -1.0, 0.0]),
+    };
+    volume(order.map(place))
 }
 
 /// Smallest ring of each of these bonds, up to eight atoms.
@@ -270,7 +289,12 @@ impl Balls {
             wedges.insert((*a, *z), up);
             self.is_axial |= self.number[*a] == 6 && self.form[*a] != Form::Tetrahedral;
         }
+        // The heavy front of a ring in perspective is not about its centers.
+        let front = self.find_perspective(&wedges);
         for i in 0..n {
+            if front.contains(&i) {
+                continue;
+            }
             let Ok(near) = <[usize; 4]>::try_from(self.near[i].clone()) else { continue };
             if self.form[i] != Form::Tetrahedral
                 || near.iter().filter(|j| **j >= n).count() > 1
@@ -290,6 +314,53 @@ impl Balls {
                 self.hands.push((i, near, side.signum()));
             }
         }
+    }
+
+    /// Haworth projections and chairs have a bold bond between two wedges at the
+    /// front. There what is higher in the drawing is above the ring. Returns the
+    /// atoms of such rings.
+    fn find_perspective(&mut self, wedges: &BTreeMap<(usize, usize), f64>) -> BTreeSet<usize> {
+        let n = self.ids.len();
+        let is_wide = |from: usize, to: usize| wedges.get(&(from, to)).is_some_and(|up| *up > 0.0);
+        let mut out = BTreeSet::new();
+        for ring in self.rings.iter().filter(|r| matches!(r.len(), 5 | 6)) {
+            let size = ring.len();
+            let at = |k: usize| ring[k % size];
+            let front = (0..size).find(|k| {
+                let d = sub(self.drawn[at(k + 1)], self.drawn[at(*k)]);
+                (is_wide(at(*k), at(k + 1)) || is_wide(at(k + 1), at(*k)))
+                    && is_wide(at(k + size - 1), at(*k))
+                    && is_wide(at(k + 2), at(k + 1))
+                    && d[0].abs() > d[1].abs()
+            });
+            let Some(front) = front else { continue };
+            // From above, the front goes from the right to the left.
+            let mut ring = ring.clone();
+            if self.drawn[at(front + 1)][0] > self.drawn[at(front)][0] {
+                ring.reverse();
+            }
+            for (k, i) in ring.iter().enumerate() {
+                out.insert(*i);
+                let Ok(near) = <[usize; 4]>::try_from(self.near[*i].clone()) else { continue };
+                if self.form[*i] != Form::Tetrahedral {
+                    continue;
+                }
+                let sides = [ring[(k + size - 1) % size], ring[(k + 1) % size]];
+                let others: Vec<usize> =
+                    near.iter().copied().filter(|j| !sides.contains(j)).collect();
+                let height = |j: usize| {
+                    if j < n { unit(sub(self.drawn[j], self.drawn[*i]))[1] } else { 0.0 }
+                };
+                let [a, b] = others[..] else { continue };
+                if (a >= n && b >= n) || (height(a) - height(b)).abs() < 0.1 {
+                    continue;
+                }
+                let above = if height(a) > height(b) { a } else { b };
+                let side = seen_from_above(near, sides, above, [k, size]);
+                self.hands.push((*i, near, side.signum()));
+            }
+        }
+        out
     }
 
     /// Whether the centers are as drawn when the atoms are there.
@@ -620,9 +691,43 @@ impl Dice {
     }
 }
 
+/// What counts against a shape besides its strain: boats, and sugars that have
+/// their CH2OH upright instead of outward, which is not how they are drawn.
+fn unusual(b: &Balls, at: &[Point], chairs: &[&Vec<usize>], sugars: &[Vec<usize>]) -> f64 {
+    // The middle of a ring, and the way up from it.
+    let frame = |ring: &[usize]| {
+        let middle = mean(&ring.iter().map(|i| at[*i]).collect::<Vec<_>>());
+        let spoke = |k: usize| sub(at[ring[k % ring.len()]], middle);
+        let up = (0..ring.len()).fold([0.0; 3], |v, k| add(v, cross(spoke(k + 1), spoke(k))));
+        (middle, unit(up))
+    };
+    let is_boat = |ring: &&&Vec<usize>| {
+        let (middle, up) = frame(ring);
+        let height = |k: usize| dot(sub(at[ring[k % 6]], middle), up);
+        (0..6).any(|k| height(k) * height(k + 1) > -0.01)
+    };
+    let is_upright = |ring: &&Vec<usize>| {
+        let (_, up) = frame(ring);
+        let last = ring[5];
+        b.near[last].iter().any(|j| {
+            let is_outside = b.number[*j] == 6 && !ring.contains(j);
+            is_outside && dot(unit(sub(at[*j], at[last])), up).abs() > 0.7
+        })
+    };
+    let boats = chairs.iter().filter(is_boat).count();
+    let upright = sugars.iter().filter(|r| r.len() == 6).filter(is_upright).count();
+    6.0 * boats as f64 + 5.0 * upright as f64
+}
+
 fn relaxed(b: &Balls) -> Option<Vec<Point>> {
     let field = Field::new(b);
     let tries = (40_000 / field.apart.len().max(1)).clamp(4, 16);
+    let chairs: Vec<&Vec<usize>> = b
+        .rings
+        .iter()
+        .filter(|r| r.len() == 6 && r.iter().all(|i| b.form[*i] == Form::Tetrahedral))
+        .collect();
+    let sugars = sugar_rings(b);
     let attempt = |turn: usize| {
         let mut dice = Dice(7 + turn as u64);
         let spread = 0.3 + 0.9 * turn as f64 / tries as f64;
@@ -630,9 +735,27 @@ fn relaxed(b: &Balls) -> Option<Vec<Point>> {
         for p in &mut at {
             *p = add(*p, [0.05 * dice.roll(), 0.05 * dice.roll(), spread * dice.roll()]);
         }
+        // Most are held in one chair or the other at first.
+        if turn % 4 != 3 && !chairs.is_empty() {
+            let mut held = Field::new(b);
+            for ring in &chairs {
+                let way = match turn % 4 {
+                    0 => 1.0,
+                    1 => -1.0,
+                    _ => dice.roll().signum(),
+                };
+                held.turns.extend((0..6).map(|k| Turn {
+                    at: [0, 1, 2, 3].map(|j| ring[(k + j) % 6]),
+                    strength: 25.0,
+                    fold: 1.0,
+                    best: if k % 2 == 0 { way } else { -way },
+                }));
+            }
+            held.settle(&mut at, 800);
+        }
         let strain = field.settle(&mut at, 1500);
         let is_good = strain.is_finite() && field.keeps_hands(&at) && b.is_kept(&at);
-        is_good.then_some((strain, at))
+        is_good.then(|| (strain + unusual(b, &at, &chairs, &sugars), at))
     };
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(tries);
     let mut all: Vec<(f64, Vec<Point>)> = std::thread::scope(|scope| {
@@ -703,6 +826,8 @@ fn as_chair(at: &mut [Point], ring: &[usize], b: &Balls) {
         turned.collect()
     };
     let drawn = b.ids.len();
+    // Atoms H that are drawn matter less than seeing the ring well.
+    let is_h = |i: usize| b.number[i] == 1;
     let crowd = |at: &[Point]| {
         let mut sum = 0.0;
         for i in 0..drawn {
@@ -711,16 +836,30 @@ fn as_chair(at: &mut [Point], ring: &[usize], b: &Balls) {
                 let labels = [i, j].iter().filter(|k| b.number[**k] != 6).count() as i32;
                 let wide = 1.0 - 0.2 * f64::from(labels);
                 let d = ((at[i][0] - at[j][0]) * wide).hypot(at[i][1] - at[j][1]);
-                sum += 2f64.powi(labels) * (-5.0 * d / UNIT).exp();
+                let weight = if is_h(i) || is_h(j) { 0.1 } else { 2f64.powi(labels) };
+                sum += weight * (-5.0 * d / UNIT).exp();
             }
-            let near: Vec<usize> = b.near[i].iter().copied().filter(|j| *j < drawn).collect();
+            let near: Vec<usize> = b.near[i]
+                .iter()
+                .copied()
+                .filter(|j| *j < drawn && !is_h(*j) && !is_h(*j))
+                .collect();
             let way = |j: usize| {
                 let d = sub(at[j], at[i]);
                 unit([d[0], d[1], 0.0])
             };
             // Nor may bonds lie on each other.
             for (k, j) in near.iter().enumerate() {
-                sum += near[..k].iter().filter(|l| dot(way(*j), way(**l)) > 0.9).count() as f64;
+                for l in &near[..k] {
+                    let along = dot(way(*j), way(*l));
+                    sum += if along > 0.98 {
+                        6.0
+                    } else if along > 0.9 {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                }
             }
             // A chain that looks straight does not show its atom.
             if let ([x, y], 6) = (&near[..], b.number[i]) {
@@ -730,8 +869,13 @@ fn as_chair(at: &mut [Point], ring: &[usize], b: &Balls) {
         }
         sum
     };
-    let views =
-        (1..=9).flat_map(|t| (2..=7).map(move |e| (4.0 * f64::from(t), 5.0 * f64::from(e))));
+    // The front goes a little to the left, so that no bond is seen end on, or to
+    // the right if the chair is the other one, with its right end up.
+    let way = if n == 6 && dot(spoke(1), up) > 0.0 { 2.0 } else { -2.0 };
+    // From higher up a chair does not look like one.
+    let heights = if n == 6 { 10..=18 } else { 15..=30 };
+    let views = (6..=12)
+        .flat_map(|t| heights.clone().step_by(2).map(move |e| (way * f64::from(t), f64::from(e))));
     let best = views.map(|(t, e)| seen(t, e)).min_by(|a, b| crowd(a).total_cmp(&crowd(b)));
     if let Some(best) = best {
         at.copy_from_slice(&best);
@@ -847,8 +991,28 @@ impl Struct {
         }
         for (b, at) in all {
             self.put_in_space(&b, &at);
+            self.hide_hydrogens(&b);
         }
         Ok(())
+    }
+
+    /// Haworth projections do not show the H atoms of their rings. They stay if
+    /// wedges tell the handedness, which might be read from them.
+    fn hide_hydrogens(&mut self, b: &Balls) {
+        let marked = |x: &crate::model::Bond| x.stereo != BondStereo::None;
+        if self.bonds.values().any(|x| b.ids.contains(&x.begin) && marked(x)) {
+            return;
+        }
+        let rings = sugar_rings(b);
+        let extra = (0..b.ids.len()).filter(|i| {
+            let on_ring = b.near[*i].iter().any(|j| rings.iter().any(|r| r.contains(j)));
+            let is_plain = self.atoms.get(b.ids[*i]).is_some_and(|a| {
+                a.label == "H" && a.charge == 0 && a.isotope == Atom::new("H", a.pos).isotope
+            });
+            is_plain && on_ring && b.near[*i].len() == 1
+        });
+        let extra = extra.map(|i| Item::Atom(b.ids[i])).collect();
+        self.delete(&extra);
     }
 
     /// Whether any atom of this part is before or behind another.
@@ -1109,19 +1273,7 @@ impl<'a> Haworth<'a> {
             // Nobody said. What is drawn goes up, a hydrogen down.
             return if others[0] < self.b.ids.len() { 1.0 } else { -1.0 };
         };
-        // From above the ring goes clockwise: y is up, z to the front.
-        let spoke = |k: usize| {
-            let turn = -(k as f64) * 2.0 * PI / n as f64;
-            [turn.cos(), 0.0, -turn.sin()]
-        };
-        let here = spoke(k);
-        let place = |j: usize| match j {
-            j if j == sides[0] => sub(spoke(k + n - 1), here),
-            j if j == sides[1] => sub(spoke(k + 1), here),
-            j if j == others[0] => add(mul(here, 0.5), [0.0, 1.0, 0.0]),
-            _ => add(mul(here, 0.5), [0.0, -1.0, 0.0]),
-        };
-        if volume(order.map(place)) * sign > 0.0 { 1.0 } else { -1.0 }
+        if sign * seen_from_above(*order, sides, others[0], [k, n]) > 0.0 { 1.0 } else { -1.0 }
     }
 
     /// Put what is bonded to a ring above or below it. `side` has on which half
