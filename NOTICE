@@ -52,6 +52,9 @@ CPython. Its notices, and the texts of these licenses, are in
 app/data/LICENSE-nazuchem.txt. vendor/nazuchem-kernel is a part of it, changed as
 vendor/README.md says.
 
+Part of the names in app/data/hints.txt are from the word lists of OPSIN and the
+libraries of Ketcher.
+
 The structures in app/data/everyday-names.tsv are from PubChem
 (https://pubchem.ncbi.nlm.nih.gov), National Library of Medicine.
 

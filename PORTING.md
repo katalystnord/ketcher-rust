@@ -80,8 +80,9 @@ Compared with Ketcher 3.23.0-rc.1.
   depth or wedges back.
   Clean Up does not go to Indigo for Haworth and Fischer projections, which
   would get crooked there: they are drawn again as what they are.
-- **Chemical names.** Structure from Name (Ctrl+Shift+N) shows the structure while
-  the name is typed; a pasted name works as well. Calculated Values names each
+- **Chemical names.** Structure from Name (Ctrl+Shift+N) offers names while one is
+  typed (`app/data/hints.txt`, the best known first) and shows the structure; arrows
+  choose, Tab goes on from one, Enter takes it. A pasted name works as well. Calculated Values names each
   molecule, and salts as a whole. The names are made and read by the crate nazuchem
   (`app/src/names.rs`), which knows systematic names and many old ones;
   `app/data/everyday-names.tsv` adds others, such as aspirin and THF. A name is shown

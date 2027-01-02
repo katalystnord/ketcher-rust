@@ -16,6 +16,34 @@ use crate::theme;
 /// Names and SMILES, in lines. The structures are from PubChem.
 pub const EVERYDAY: &str = include_str!("../data/everyday-names.tsv");
 
+/// Names to offer while one is typed, the best known ones first.
+pub const KNOWN: &str = include_str!("../data/hints.txt");
+
+/// Known names that go on from what was typed, then those with a later word or
+/// part that does.
+pub fn hints(typed: &str, most: usize) -> Vec<&'static str> {
+    let typed = typed.trim().to_ascii_lowercase();
+    if typed.is_empty() {
+        return Vec::new();
+    }
+    // At the start, at the start of a word, or nowhere.
+    let place = |name: &str| {
+        let name = name.to_ascii_lowercase();
+        let mut found = name.match_indices(&typed).map(|(i, _)| i);
+        match found.next()? {
+            0 => Some(0),
+            i => std::iter::once(i)
+                .chain(found)
+                .any(|i| !name.as_bytes()[i - 1].is_ascii_alphanumeric())
+                .then_some(1),
+        }
+    };
+    let mut all: Vec<_> = KNOWN.lines().filter_map(|n| Some((place(n)?, n))).collect();
+    // Keeps the order of the list within both.
+    all.sort_by_key(|(place, _)| *place);
+    all.into_iter().take(most).map(|(_, n)| n).collect()
+}
+
 /// The structure that a name stands for, as SMILES.
 pub fn to_smiles(name: &str) -> Result<String> {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");

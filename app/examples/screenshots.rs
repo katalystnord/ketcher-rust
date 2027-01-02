@@ -129,9 +129,7 @@ fn main() {
             "name" | "no-name" => {
                 h.state_mut().run(&ctx, "name");
                 h.run_steps(3);
-                h.event(Event::Text(
-                    if view == "name" { "penicillin G" } else { "penicilin" }.into(),
-                ));
+                h.event(Event::Text(if view == "name" { "caf" } else { "xqz" }.into()));
                 h.run_steps(3);
                 settle(&mut h);
             }

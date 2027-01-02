@@ -406,18 +406,39 @@ fn a_typed_name_becomes_a_structure() {
         return;
     }
     run(&mut h, "name");
-    let wait_for = |h: &mut Window, ready: bool| {
-        h.run_steps(3);
-        wait(h);
+    let shown = |h: &mut Window| {
+        for _ in 0..4 {
+            h.run_steps(3);
+            wait(h);
+        }
         match &h.state().dialog {
-            Some(Dialog::Name(form)) => assert_eq!(form.is_ready(), ready, "{}", form.name),
+            Some(Dialog::Name(form)) => form.is_ready().then(|| form.target().to_string()),
             _ => panic!("no window for names"),
         }
     };
+    type_key(&mut h, "xqz");
+    assert_eq!(shown(&mut h), None);
+    for _ in 0..3 {
+        h.key_press(Key::Backspace);
+        h.run_steps(2);
+    }
+    // Hints as it is typed: the first, others with the arrows, Tab to go on.
+    type_key(&mut h, "eth");
+    assert_eq!(shown(&mut h).as_deref(), Some("ethanol"));
+    h.key_press(Key::ArrowDown);
+    let second = shown(&mut h).unwrap();
+    assert_ne!(second, "ethanol");
+    h.key_press(Key::ArrowUp);
+    assert_eq!(shown(&mut h).as_deref(), Some("ethanol"));
+    h.key_press(Key::Tab);
+    h.run_steps(3);
+    type_key(&mut h, "amine");
+    assert_eq!(shown(&mut h).as_deref(), Some("ethanolamine"));
+    h.state_mut().dialog = None;
+    h.run_steps(2);
+    run(&mut h, "name");
     type_key(&mut h, "aspir");
-    wait_for(&mut h, false);
-    type_key(&mut h, "in");
-    wait_for(&mut h, true);
+    assert_eq!(shown(&mut h).as_deref(), Some("aspirin"));
     h.key_press(Key::Enter);
     h.run_steps(3);
     assert!(h.state().dialog.is_none());

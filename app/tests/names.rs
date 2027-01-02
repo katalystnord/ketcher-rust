@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use ketcher::names::{EVERYDAY, Mixture, of, open, to_smiles};
+use ketcher::names::{EVERYDAY, KNOWN, Mixture, hints, of, open, to_smiles};
 use ketcher_core::{ket, mol};
 use ketcher_indigo::{Engine, Format, Input};
 
@@ -58,4 +58,18 @@ fn what_is_not_understood_is_told() {
     let why = |name| to_smiles(name).unwrap_err().to_string();
     assert_eq!(why("ethanoll"), "This part of the name is not known: l");
     assert_eq!(why("asprin"), "This name is not known, or could mean several things.");
+}
+
+#[test]
+fn hints_are_names_and_the_known_ones_come_first() {
+    let unread: Vec<_> = KNOWN.lines().filter(|n| to_smiles(n).is_err()).collect();
+    assert!(unread.is_empty(), "{unread:?}");
+    for (typed, name) in
+        [("caf", "caffeine"), ("Asp", "aspirin"), ("th", "THF"), ("testo", "testosterone")]
+    {
+        assert_eq!(hints(typed, 8)[0], name);
+    }
+    assert!(hints("crown", 8).contains(&"18-crown-6"));
+    assert!(hints("  ", 8).is_empty() && hints("xqz", 8).is_empty());
+    assert_eq!(hints("a", 8).len(), 8);
 }
