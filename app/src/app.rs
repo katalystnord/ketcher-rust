@@ -11,13 +11,13 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use egui::{Color32, Context, Pos2, Rect, Ui, vec2};
-use ketcher_core::edit::Selection;
-use ketcher_core::editor::{Editor, Pointer, Request};
-use ketcher_core::geom::{Vec2, v2};
-use ketcher_core::library;
-use ketcher_core::model::{Id, Struct};
-use ketcher_core::monomers::Library;
-use ketcher_core::scene::{Item, Scene};
+use ketch_core::edit::Selection;
+use ketch_core::editor::{Editor, Pointer, Request};
+use ketch_core::geom::{Vec2, v2};
+use ketch_core::library;
+use ketch_core::model::{Id, Struct};
+use ketch_core::monomers::Library;
+use ketch_core::scene::{Item, Scene};
 
 use crate::canvas::{self, Pictures};
 use crate::dialogs::{self, Answer, Dialog, Libraries};
@@ -34,7 +34,7 @@ use commands::{LEFT, LEFT_MACRO};
 pub use bars::chevron;
 pub use commands::{buttons, commands};
 
-pub struct Ketcher {
+pub struct Ketch {
     pub editor: Editor,
     pub settings: Settings,
     pub dialog: Option<Dialog>,
@@ -57,7 +57,7 @@ pub struct Ketcher {
     pub sequencing: Sequencing,
     pub measuring: Measuring,
     recent: Vec<&'static str>,
-    rings: Vec<Rc<ketcher_core::edit::Template>>,
+    rings: Vec<Rc<ketch_core::edit::Template>>,
     /// Transformation being calculated, and the document it is for.
     pub(crate) pending: Option<(u64, u64)>,
     preview: u64,
@@ -76,15 +76,15 @@ pub struct Ketcher {
     copied: Option<(String, Struct)>,
     ghost: Option<(Struct, Scene)>,
     /// What the pointer has been on, and since when.
-    resting: (Option<ketcher_core::scene::Item>, f64),
+    resting: (Option<ketch_core::scene::Item>, f64),
     clipboard: Option<clipboard_rs::ClipboardContext>,
     own_picture: Option<OwnPicture>,
     /// Text on its way to the clipboard.
     to_copy: Option<String>,
 }
 
-impl Ketcher {
-    pub fn new(ctx: &Context, storage: Option<&dyn eframe::Storage>) -> Ketcher {
+impl Ketch {
+    pub fn new(ctx: &Context, storage: Option<&dyn eframe::Storage>) -> Ketch {
         canvas::install_fonts(ctx);
         egui_extras::install_image_loaders(ctx);
         // Like Ketcher, whose canvas and icons are made for a light background.
@@ -114,7 +114,7 @@ impl Ketcher {
         let mut editor = Editor::new(Struct::default(), settings.options());
         editor.rotation_step = settings.rotation_step;
         let zoom = settings.usual_zoom();
-        Ketcher {
+        Ketch {
             editor,
             settings,
             dialog: None,
@@ -291,12 +291,12 @@ impl Ketcher {
     fn title(&self) -> String {
         let name = self.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy());
         let mark = if self.has_changes() { "*" } else { "" };
-        let program = concat!("Ketcher ", env!("CARGO_PKG_VERSION"));
+        let program = concat!("Ketch ", env!("CARGO_PKG_VERSION"));
         name.map_or(program.into(), |n| format!("{mark}{n} - {program}"))
     }
 }
 
-impl eframe::App for Ketcher {
+impl eframe::App for Ketch {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.frame(ui);
         let title = self.title();
@@ -318,15 +318,15 @@ impl eframe::App for Ketcher {
 }
 
 /// Where an atom is on the screen, for tests.
-pub fn screen_of_atom(app: &Ketcher, id: Id) -> Pos2 {
+pub fn screen_of_atom(app: &Ketch, id: Id) -> Pos2 {
     app.to_screen(app.editor.doc.atoms.get(id).map_or(v2(0.0, 0.0), |a| a.pos))
 }
 
-pub fn screen_of_monomer(app: &Ketcher, id: Id) -> Pos2 {
+pub fn screen_of_monomer(app: &Ketch, id: Id) -> Pos2 {
     app.to_screen(app.editor.doc.monomers.get(id).map_or(v2(0.0, 0.0), |m| m.pos))
 }
 
 /// Where the middle of an attachment group is on the screen, for tests.
-pub fn screen_of_group(app: &Ketcher, id: Id) -> Pos2 {
+pub fn screen_of_group(app: &Ketch, id: Id) -> Pos2 {
     app.to_screen(app.editor.doc.group_center(id).unwrap_or_default())
 }

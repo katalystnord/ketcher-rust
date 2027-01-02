@@ -5,11 +5,11 @@ use std::collections::HashMap;
 use base64::Engine as _;
 use egui::epaint::{CubicBezierShape, Mesh, PathShape};
 use egui::{Color32, FontFamily, FontId, Painter, Pos2, Shape, Stroke, pos2, vec2};
-use ketcher_core::edit::Selection;
-use ketcher_core::font::Style;
-use ketcher_core::geom::{Rect, Vec2, v2};
-use ketcher_core::model::{Id, SGroup, ShapeMode, Struct};
-use ketcher_core::scene::{Color, Form, Item, Options, Paint, Scene, Seg};
+use ketch_core::edit::Selection;
+use ketch_core::font::Style;
+use ketch_core::geom::{Rect, Vec2, v2};
+use ketch_core::model::{Id, SGroup, ShapeMode, Struct};
+use ketch_core::scene::{Color, Form, Item, Options, Paint, Scene, Seg};
 
 /// The blues are those of GridForge's logo, #3fa0dc and #2374b5; the fills are
 /// tints of the first, so that letters and bonds stay easy to read on them.
@@ -53,7 +53,7 @@ pub fn color(c: Color) -> Color32 {
 
 /// The bundled fonts, by the names used here.
 pub fn install_fonts(ctx: &egui::Context) {
-    use ketcher_core::font;
+    use ketch_core::font;
     let mut fonts = egui::FontDefinitions::default();
     let fallback = fonts.families[&FontFamily::Proportional].clone();
     for (name, data) in [
@@ -91,7 +91,7 @@ impl Pictures {
     fn get(
         &mut self,
         ctx: &egui::Context,
-        m: &ketcher_core::model::Image,
+        m: &ketch_core::model::Image,
     ) -> Option<egui::TextureId> {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut h = DefaultHasher::new();
@@ -146,7 +146,7 @@ pub fn paint_as(
     doc: &Struct,
     pictures: &mut Pictures,
     fade: f32,
-    other: &dyn Fn(Item) -> Option<ketcher_core::scene::Color>,
+    other: &dyn Fn(Item) -> Option<ketch_core::scene::Color>,
 ) {
     let clip = painter.clip_rect().expand(20.0);
     for mark in &scene.marks {
@@ -258,7 +258,7 @@ fn path(painter: &Painter, view: &View, segs: &[Seg], p: &Paint, fade: f32, clip
             // A line to an atom absurdly far away gets longer dashes, or egui
             // would never come to the end of it.
             let length: f32 = points.windows(2).map(|w| w[0].distance(w[1])).sum();
-            let most = ketcher_core::scene::MOST_PIECES as f32;
+            let most = ketch_core::scene::MOST_PIECES as f32;
             let longer = (length / (on + off) / most).max(1.0);
             if longer.is_finite() {
                 painter.extend(Shape::dashed_line(&points, stroke, on * longer, off * longer));

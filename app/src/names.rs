@@ -6,8 +6,8 @@
 use std::collections::BTreeSet;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use ketcher_core::model::Struct;
-use ketcher_indigo::{Engine, Input, Settings};
+use ketch_core::model::Struct;
+use ketch_indigo::{Engine, Input, Settings};
 use nazuchem::{Budget, s2n};
 
 use crate::error::{Error, Result};

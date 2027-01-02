@@ -3,14 +3,14 @@
 use std::collections::BTreeSet;
 
 use egui::{Color32, Context, Stroke, vec2};
-use ketcher_core::create::{About, Draft, MOST_MODIFICATIONS, Opened, POINTS};
-use ketcher_core::edit::Selection;
-use ketcher_core::geom::{Rect, v2};
-use ketcher_core::model::{Id, Struct};
-use ketcher_core::monomers::{Class, Library};
-use ketcher_core::scene::{Options, Scene};
+use ketch_core::create::{About, Draft, MOST_MODIFICATIONS, Opened, POINTS};
+use ketch_core::edit::Selection;
+use ketch_core::geom::{Rect, v2};
+use ketch_core::model::{Id, Struct};
+use ketch_core::monomers::{Class, Library};
+use ketch_core::scene::{Options, Scene};
 
-use crate::app::Ketcher;
+use crate::app::Ketch;
 use crate::canvas::{self, View};
 use crate::dialogs::{Answer, combo, field, grid, outlined, window};
 use crate::theme;
@@ -66,7 +66,7 @@ impl CreateForm {
     }
 
     /// Change the document: where the atoms are, or where the monomers were.
-    fn put(&self, app: &mut Ketcher, make: impl FnOnce(&mut Struct)) {
+    fn put(&self, app: &mut Ketch, make: impl FnOnce(&mut Struct)) {
         app.editor.edit(|s| match &self.opened {
             Some(opened) => opened.finish(s, make),
             None => make(s),
@@ -91,7 +91,7 @@ impl CreateForm {
         Some(CreateForm { draft, about, is_tried: false, instances, preset: None, opened: None })
     }
 
-    pub fn show(&mut self, app: &mut Ketcher, ctx: &Context) -> bool {
+    pub fn show(&mut self, app: &mut Ketch, ctx: &Context) -> bool {
         let title = if self.draft.editing.is_some() || !self.instances.is_empty() {
             "Edit Monomer"
         } else {
@@ -172,7 +172,7 @@ impl CreateForm {
     }
 
     /// The structure, in which atoms can be clicked.
-    fn picture(&mut self, ui: &mut egui::Ui, app: &mut Ketcher) {
+    fn picture(&mut self, ui: &mut egui::Ui, app: &mut Ketch) {
         let (rect, r) = ui.allocate_exact_size(vec2(376.0, 330.0), egui::Sense::click_and_drag());
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "Structure"));
         let line = Stroke::new(1.0, theme::LINE);

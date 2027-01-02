@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use ketcher_core::{ket, mol, topology};
+use ketch_core::{ket, mol, topology};
 use serde_json::Value;
 
 fn corpus(kind: &str) -> Vec<PathBuf> {
@@ -125,7 +125,7 @@ fn molfiles_survive_a_round_trip() {
                 }
             };
             let second = mol::read(&written).unwrap_or_else(|e| panic!("{name}: {e}"));
-            let size = |s: &ketcher_core::model::Struct| {
+            let size = |s: &ketch_core::model::Struct| {
                 (s.atoms.len(), s.bonds.len(), s.sgroups.len(), s.rgroups.len())
             };
             if size(&first) != size(&second) {

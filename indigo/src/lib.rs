@@ -247,18 +247,14 @@ impl std::fmt::Debug for Engine {
 }
 
 impl Engine {
-    /// Folders to look in: `KETCHER_ENGINE`, beside the program, and `engine`
+    /// Folders to look in: `KETCH_ENGINE`, beside the program, and `engine`
     /// up the tree from it, where the fetch script puts the library.
     pub fn places() -> Vec<PathBuf> {
         let mut out: Vec<PathBuf> =
-            std::env::var_os("KETCHER_ENGINE").map(Into::into).into_iter().collect();
+            std::env::var_os("KETCH_ENGINE").map(Into::into).into_iter().collect();
         let exe = std::env::current_exe().and_then(|p| p.canonicalize());
         if let Some(dir) = exe.as_deref().ok().and_then(Path::parent) {
-            out.extend([
-                dir.to_path_buf(),
-                dir.join("../lib/ketcher-rust"),
-                dir.join("../Frameworks"),
-            ]);
+            out.extend([dir.to_path_buf(), dir.join("../lib/ketch"), dir.join("../Frameworks")]);
             out.extend(dir.ancestors().take(5).map(|d| d.join("engine")));
         }
         out

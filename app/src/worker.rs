@@ -4,8 +4,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
-use ketcher_core::model::Struct;
-use ketcher_indigo::{Engine, Properties};
+use ketch_core::model::Struct;
+use ketch_indigo::{Engine, Properties};
 
 use crate::error::{Error, Result};
 
@@ -44,7 +44,7 @@ pub enum Output {
 }
 
 type Work = Box<dyn FnOnce(&Engine) -> Result<Output> + Send>;
-type Status = std::result::Result<String, Arc<ketcher_indigo::Error>>;
+type Status = std::result::Result<String, Arc<ketch_indigo::Error>>;
 
 pub struct Worker {
     /// Monomers for the engine to know from the next job on.
@@ -69,7 +69,7 @@ impl Worker {
         std::thread::spawn(move || {
             let mut engine = Engine::find().map_err(Arc::new);
             if let Ok(e) = &mut engine {
-                e.set_monomers(ketcher_core::monomers::LIBRARY);
+                e.set_monomers(ketch_core::monomers::LIBRARY);
             }
             // Nobody listens any more if the window was closed right away.
             let _ = tell.send(engine.as_ref().map(Engine::version).map_err(Arc::clone));

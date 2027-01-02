@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack target/release/ketcher and engine/ into an AppImage in target/.
+"""Pack target/release/ketch and engine/ into an AppImage in target/.
 
 Needs mksquashfs (squashfs-tools). The result runs on systems whose glibc is
 at least as new as that of the machine the program was built on.
@@ -19,13 +19,13 @@ DIGEST = "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DESKTOP = """[Desktop Entry]
 Type=Application
-Name=Ketcher (Rust)
+Name=Ketch
 Comment=Draw chemical structures and reactions
-Exec=ketcher %f
-Icon=ketcher-rust
+Exec=ketch %f
+Icon=ketch
 Terminal=false
 Categories=Science;Chemistry;Education;
-StartupWMClass=ketcher-rust
+StartupWMClass=ketch
 """
 
 
@@ -45,7 +45,7 @@ def main():
     if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
         sys.exit("This makes AppImages for Linux on x86_64 only.")
     libraries = [ROOT / "engine" / f"lib{n}.so" for n in ("indigo", "indigo-inchi")]
-    program = ROOT / "target/release/ketcher"
+    program = ROOT / "target/release/ketch"
     for file in [program, *libraries]:
         if not file.is_file():
             sys.exit(f"{file} is missing; see README.md.")
@@ -54,25 +54,25 @@ def main():
 
     tree = ROOT / "target/AppDir"
     shutil.rmtree(tree, ignore_errors=True)
-    lib, doc = tree / "usr/lib/ketcher-rust", tree / "usr/share/doc/ketcher-rust"
+    lib, doc = tree / "usr/lib/ketch", tree / "usr/share/doc/ketch"
     for folder in (tree / "usr/bin", lib, doc):
         folder.mkdir(parents=True)
-    shutil.copy(program, tree / "usr/bin/ketcher")
+    shutil.copy(program, tree / "usr/bin/ketch")
     for file in libraries:
         shutil.copy(file, lib)
     for name in ("LICENSE", "NOTICE", "core/data/LICENSE-LiberationSans.txt",
                  "app/data/LICENSE-nazuchem.txt"):
         shutil.copy(ROOT / name, doc)
-    shutil.copy(ROOT / "app/assets/icon.png", tree / "ketcher-rust.png")
-    (tree / ".DirIcon").symlink_to("ketcher-rust.png")
-    (tree / "ketcher-rust.desktop").write_text(DESKTOP)
-    (tree / "AppRun").symlink_to("usr/bin/ketcher")
+    shutil.copy(ROOT / "app/assets/icon.png", tree / "ketch.png")
+    (tree / ".DirIcon").symlink_to("ketch.png")
+    (tree / "ketch.desktop").write_text(DESKTOP)
+    (tree / "AppRun").symlink_to("usr/bin/ketch")
 
     image = ROOT / "target/appimage.squashfs"
     image.unlink(missing_ok=True)
     subprocess.run(["mksquashfs", tree, image, "-root-owned", "-noappend", "-quiet",
                     "-no-progress", "-comp", "zstd"], check=True)
-    out = ROOT / f"target/Ketcher-Rust-{version}-x86_64.AppImage"
+    out = ROOT / f"target/Ketch-{version}-x86_64.AppImage"
     out.unlink(missing_ok=True)
     out.write_bytes(head + image.read_bytes())
     out.chmod(0o755)

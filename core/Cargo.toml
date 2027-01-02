@@ -1,6 +1,6 @@
 [package]
-name = "ketcher-core"
-description = "Headless molecule model, file formats, editing and drawing for Ketcher in Rust"
+name = "ketch-core"
+description = "Headless molecule model, file formats, editing and drawing for Ketch"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

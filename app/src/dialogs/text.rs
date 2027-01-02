@@ -1,12 +1,12 @@
 //! The editor of formatted text.
 
 use egui::{Context, Ui};
-use ketcher_core::geom::Vec2;
-use ketcher_core::model::{Id, Text};
-use ketcher_core::scene::text_size;
+use ketch_core::geom::Vec2;
+use ketch_core::model::{Id, Text};
+use ketch_core::scene::text_size;
 
 use super::parts::{APPLY, Answer, window};
-use crate::app::Ketcher;
+use crate::app::Ketch;
 use crate::rich::Rich;
 use crate::theme;
 
@@ -15,7 +15,7 @@ const SYMBOLS: &str = "\u{b0}\u{b1}\u{b7}\u{d7}\u{2190}\u{2191}\u{2192}\u{2193}\
     \u{3bb}\u{3bc}\u{3bd}\u{3c0}\u{3c3}\u{3c4}\u{3c6}\u{3c8}\u{3c9}\u{393}\u{394}\u{3a3}\u{3a9}";
 
 pub(super) fn text_editor(
-    app: &mut Ketcher,
+    app: &mut Ketch,
     ctx: &Context,
     id: Option<Id>,
     at: Vec2,

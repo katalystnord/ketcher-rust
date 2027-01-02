@@ -1,12 +1,12 @@
 //! The canvas: zoom, pointer and painting.
 
 use egui::{Color32, Context, Pos2, Rect, Sense, Stroke, Ui, vec2};
-use ketcher_core::edit::Selection;
-use ketcher_core::editor::{Pointer, Tool};
-use ketcher_core::geom::Vec2;
-use ketcher_core::scene::{Item, Scene};
+use ketch_core::edit::Selection;
+use ketch_core::editor::{Pointer, Tool};
+use ketch_core::geom::Vec2;
+use ketch_core::scene::{Item, Scene};
 
-use super::Ketcher;
+use super::Ketch;
 use crate::canvas::{self, Highlights, View};
 use crate::theme::{self, icon_button};
 
@@ -17,7 +17,7 @@ const ZOOMS: [f32; 21] = [
 
 const SNAP_LINE: Color32 = Color32::from_rgb(0x36, 0x5c, 0xff);
 
-impl Ketcher {
+impl Ketch {
     pub fn canvas_width(&self) -> f32 {
         self.canvas.width()
     }

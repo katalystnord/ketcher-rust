@@ -1,12 +1,12 @@
 //! Typed labels, and putting molecules in line.
 
-use ketcher_core::arrange::Arrange;
-use ketcher_core::edit::Selection;
-use ketcher_core::geom::v2;
-use ketcher_core::label::{Typed, read, write};
-use ketcher_core::library;
-use ketcher_core::model::*;
-use ketcher_core::scene::Item;
+use ketch_core::arrange::Arrange;
+use ketch_core::edit::Selection;
+use ketch_core::geom::v2;
+use ketch_core::label::{Typed, read, write};
+use ketch_core::library;
+use ketch_core::model::*;
+use ketch_core::scene::Item;
 
 fn typed(text: &str, has_bonds: bool) -> String {
     match read(text, &library::read(library::FUNCTIONAL_GROUPS), has_bonds) {

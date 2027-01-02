@@ -1,11 +1,11 @@
 //! Pictures of the window with different things open, drawn without a screen.
 //!
-//!     cargo run -p ketcher --example screenshots -- FOLDER [FILE]
+//!     cargo run -p ketch --example screenshots -- FOLDER [FILE]
 
 use egui::{Event, Modifiers, PointerButton, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use ketcher::app::Ketcher;
+use ketch::app::Ketch;
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -70,14 +70,14 @@ fn main() {
             .with_size(vec2(1200.0, 800.0))
             .with_step_dt(1.0 / 60.0)
             .wgpu()
-            .build_eframe(|cc| Ketcher::new(&cc.egui_ctx, None));
+            .build_eframe(|cc| Ketch::new(&cc.egui_ctx, None));
         h.run_steps(3);
         if let Some(f) = &file {
             h.state_mut().open_path(f.as_ref());
         } else {
-            h.state_mut().read(b"C[C@H](N)c1ccc(cc1)C(=O)OCC", ketcher::worker::Purpose::Open);
+            h.state_mut().read(b"C[C@H](N)c1ccc(cc1)C(=O)OCC", ketch::worker::Purpose::Open);
         }
-        let settle = |h: &mut Harness<Ketcher>| {
+        let settle = |h: &mut Harness<Ketch>| {
             for _ in 0..400 {
                 h.step();
                 if !h.state().worker.is_busy() && h.state().worker.status.is_some() {
@@ -95,7 +95,7 @@ fn main() {
             }
             "atom" => {
                 let id = h.state().editor.doc.atoms.ids().next().unwrap();
-                let p = ketcher::app::screen_of_atom(h.state(), id);
+                let p = ketch::app::screen_of_atom(h.state(), id);
                 for pressed in [true, false, true, false] {
                     let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
                     h.event(Event::PointerMoved(p));
@@ -119,12 +119,12 @@ fn main() {
             }
             "bond" => {
                 let ids = h.state().editor.doc.bonds.ids().take(1).collect();
-                let request = ketcher_core::editor::Request::Bonds(ids);
+                let request = ketch_core::editor::Request::Bonds(ids);
                 h.state_mut().editor.requests.push(request);
             }
             "open" => {
                 let text = "CCO".into();
-                h.state_mut().dialog = Some(ketcher::dialogs::Dialog::Open { text, kind: 0 });
+                h.state_mut().dialog = Some(ketch::dialogs::Dialog::Open { text, kind: 0 });
             }
             "name" | "no-name" => {
                 h.state_mut().run(&ctx, "name");
@@ -135,7 +135,7 @@ fn main() {
             }
             "values" => {
                 let text = b"CC1(C)S[C@@H]2[C@H](NC(=O)Cc3ccccc3)C(=O)N2[C@H]1C(=O)O.C1CCOC1.*CC";
-                h.state_mut().read(text, ketcher::worker::Purpose::Open);
+                h.state_mut().read(text, ketch::worker::Purpose::Open);
                 settle(&mut h);
                 h.state_mut().run(&ctx, "analyse");
                 settle(&mut h);
@@ -149,7 +149,7 @@ fn main() {
             }
             "context" => {
                 let id = h.state().editor.doc.atoms.ids().next().unwrap();
-                let p = ketcher::app::screen_of_atom(h.state(), id);
+                let p = ketch::app::screen_of_atom(h.state(), id);
                 h.event(Event::PointerMoved(p));
                 h.step();
                 for pressed in [true, false] {
@@ -162,7 +162,7 @@ fn main() {
                 h.state_mut().settings.mode_3d = 1;
                 let ctx = h.ctx.clone();
                 h.state_mut().run(&ctx, "3d");
-                if let Some(ketcher::dialogs::Dialog::View3d(v)) = &mut h.state_mut().dialog {
+                if let Some(ketch::dialogs::Dialog::View3d(v)) = &mut h.state_mut().dialog {
                     v.rotate(0.6, 0.5);
                 }
             }
@@ -173,7 +173,7 @@ fn main() {
             "macro" | "macro-rna" | "macro-chem" => {
                 h.state_mut().run(&ctx, "clear");
                 let text = b"PEPTIDE1{A.C.D.E.F.G.[dA].K}$$$$V2.0";
-                h.state_mut().read(text, ketcher::worker::Purpose::Open);
+                h.state_mut().read(text, ketch::worker::Purpose::Open);
                 h.state_mut().set_macro(&ctx, true);
                 h.state_mut().panel.tab = ["macro", "macro-rna", "macro-chem"]
                     .iter()
@@ -186,18 +186,18 @@ fn main() {
             }
             "create" => {
                 h.state_mut().run(&ctx, "clear");
-                h.state_mut().read(b"N[C@@H](CS)C(=O)O", ketcher::worker::Purpose::Open);
+                h.state_mut().read(b"N[C@@H](CS)C(=O)O", ketch::worker::Purpose::Open);
                 settle(&mut h);
                 h.state_mut().run(&ctx, "create-monomer");
-                if let Some(ketcher::dialogs::Dialog::Create(form)) = &mut h.state_mut().dialog {
-                    form.about.class = Some(ketcher_core::monomers::Class::Peptide);
+                if let Some(ketch::dialogs::Dialog::Create(form)) = &mut h.state_mut().dialog {
+                    form.about.class = Some(ketch_core::monomers::Class::Peptide);
                     form.about.modifications = vec!["N-methylation".into(), "Inversion".into()];
                     for label in ["N", "O", "S"] {
                         let s = form.draft.part.clone();
                         let near =
                             |id| s.bonds.values().filter(move |b| b.begin == id || b.end == id);
                         let fits = |id: &u32| {
-                            near(*id).all(|b| b.kind == ketcher_core::model::BondKind::Single)
+                            near(*id).all(|b| b.kind == ketch_core::model::BondKind::Single)
                         };
                         let mut of = s.atoms.iter().filter(|(_, a)| a.label == label).map(|a| a.0);
                         let id = of.find(fits).unwrap();
@@ -206,8 +206,8 @@ fn main() {
                 }
             }
             "repeat" | "chains" => {
-                use ketcher_core::geom::v2;
-                use ketcher_core::model::{Brackets, Struct};
+                use ketch_core::geom::v2;
+                use ketch_core::model::{Brackets, Struct};
                 // Polystyrene, a polyether, PMMA standing up, and a branched one.
                 let all = [
                     ("CCC(c1ccccc1)C", [[0, 1], [2, 9]], v2(0.0, 0.0), 0.0, Brackets::Round),
@@ -231,7 +231,7 @@ fn main() {
                 let mut doc = Struct::default();
                 for (smiles, bonds, at, turn, shape) in all {
                     h.state_mut().run(&ctx, "clear");
-                    h.state_mut().read(smiles.as_bytes(), ketcher::worker::Purpose::Open);
+                    h.state_mut().read(smiles.as_bytes(), ketch::worker::Purpose::Open);
                     settle(&mut h);
                     let mut s = h.state().editor.doc.clone();
                     let middle = s.bounds().unwrap().center();
@@ -247,8 +247,8 @@ fn main() {
                     }
                     doc.merge(&s);
                 }
-                let ket = ketcher_core::ket::write(&doc);
-                h.state_mut().read(ket.as_bytes(), ketcher::worker::Purpose::Open);
+                let ket = ketch_core::ket::write(&doc);
+                h.state_mut().read(ket.as_bytes(), ketch::worker::Purpose::Open);
                 if view == "chains" {
                     settle(&mut h);
                     h.state_mut().run(&ctx, "analyse");
@@ -257,10 +257,10 @@ fn main() {
             "create-preset" => {
                 h.state_mut().run(&ctx, "clear");
                 let text = b"Nc1ncnc2c1ncn2C1OC(CO)C(OP(=O)(O)O)C1O";
-                h.state_mut().read(text, ketcher::worker::Purpose::Open);
+                h.state_mut().read(text, ketch::worker::Purpose::Open);
                 settle(&mut h);
                 h.state_mut().run(&ctx, "create-monomer");
-                if let Some(ketcher::dialogs::Dialog::Create(form)) = &mut h.state_mut().dialog {
+                if let Some(ketch::dialogs::Dialog::Create(form)) = &mut h.state_mut().dialog {
                     form.set_kind(6);
                     let ids: Vec<u32> = form.draft.part.atoms.ids().collect();
                     form.draft.toggle(ids[14]);
@@ -278,21 +278,21 @@ fn main() {
             "micro-expanded" => {
                 h.state_mut().run(&ctx, "clear");
                 let text = b"PEPTIDE1{A.C.D}$$$$V2.0";
-                h.state_mut().read(text, ketcher::worker::Purpose::Open);
+                h.state_mut().read(text, ketch::worker::Purpose::Open);
                 settle(&mut h);
                 h.state_mut().run(&ctx, "expand-monomers");
                 settle(&mut h);
             }
             "haptic" => {
-                use ketcher_core::haptic::HapticEnd;
-                use ketcher_core::model::Atom;
+                use ketch_core::haptic::HapticEnd;
+                use ketch_core::model::Atom;
                 h.state_mut().run(&ctx, "clear");
-                h.state_mut().read(b"c1ccccc1.c1ccccc1.c1ccccc1", ketcher::worker::Purpose::Open);
+                h.state_mut().read(b"c1ccccc1.c1ccccc1.c1ccccc1", ketch::worker::Purpose::Open);
                 settle(&mut h);
                 h.state_mut().editor.edit(|s| {
                     let groups: Vec<_> =
                         s.components().iter().map(|c| s.add_attachment_group(c)).collect();
-                    let at = s.group_center(groups[0]).unwrap() + ketcher_core::geom::v2(1.5, 3.0);
+                    let at = s.group_center(groups[0]).unwrap() + ketch_core::geom::v2(1.5, 3.0);
                     let cr = HapticEnd::Atom(s.add_atom(Atom::new("Cr", at)));
                     s.add_haptic([cr, HapticEnd::Group(groups[0])]);
                     s.add_haptic([cr, HapticEnd::Group(groups[1])]);
@@ -303,9 +303,9 @@ fn main() {
                 h.run_steps(3);
             }
             "journal" | "held" => {
-                use ketcher_core::{editor::Tool, library};
+                use ketch_core::{editor::Tool, library};
                 h.state_mut().run(&ctx, "clear");
-                h.state_mut().read(b"Cc1nc(C)nc(C)n1", ketcher::worker::Purpose::Open);
+                h.state_mut().read(b"Cc1nc(C)nc(C)n1", ketch::worker::Purpose::Open);
                 settle(&mut h);
                 let groups = library::read(library::FUNCTIONAL_GROUPS);
                 let template = groups.into_iter().find(|t| t.name == "NO2").unwrap();
@@ -313,13 +313,13 @@ fn main() {
                 let ends: Vec<u32> =
                     doc.atoms.ids().filter(|a| doc.bonds_of(*a).len() == 1).collect();
                 if view == "held" {
-                    let at = ketcher::app::screen_of_atom(h.state(), ends[0]);
+                    let at = ketch::app::screen_of_atom(h.state(), ends[0]);
                     h.state_mut().editor.choose(Tool::Group { template, lone: false });
                     h.event(Event::PointerMoved(at));
                     h.run_steps(60);
                 } else {
-                    let mut s = ketcher::settings::Settings::default();
-                    s.set_style(&ketcher::settings::JOURNAL_STYLES[0]);
+                    let mut s = ketch::settings::Settings::default();
+                    s.set_style(&ketch::settings::JOURNAL_STYLES[0]);
                     h.state_mut().apply_settings(s);
                     h.state_mut().editor.edit(|s| {
                         let middle = s.bounds().unwrap().center();
@@ -336,7 +336,7 @@ fn main() {
             "micro-monomers" => {
                 h.state_mut().run(&ctx, "clear");
                 let text = b"PEPTIDE1{A.C.D}$$$$V2.0";
-                h.state_mut().read(text, ketcher::worker::Purpose::Open);
+                h.state_mut().read(text, ketch::worker::Purpose::Open);
                 settle(&mut h);
             }
             "macro-side" => {
@@ -344,7 +344,7 @@ fn main() {
                 let text = b"PEPTIDE1{A.C.D.E.F.G.H.I.K.L.M.N.P.Q.R.S.T.V.W.Y.A.C.D.E.F.G.H.I.K.L.M.N.P.K.E.C}|\
                     CHEM1{[A6OH]}$PEPTIDE1,CHEM1,2:R3-1:R1|PEPTIDE1,PEPTIDE1,3:R3-29:R3|\
                     PEPTIDE1,PEPTIDE1,4:R3-9:R3|PEPTIDE1,PEPTIDE1,22:R3-36:R3$$$V2.0";
-                h.state_mut().read(text, ketcher::worker::Purpose::Open);
+                h.state_mut().read(text, ketch::worker::Purpose::Open);
                 h.state_mut().set_macro(&ctx, true);
                 settle(&mut h);
                 h.get_by_label("Snake layout").click();
@@ -353,7 +353,7 @@ fn main() {
             "macro-properties" | "macro-properties-rna" => {
                 h.state_mut().run(&ctx, "clear");
                 let text = b"PEPTIDE1{A.C.D.E.F.G.H.I.K.L}|RNA1{R(A)P.R(C)P.R(G)P.R(U)}$$$$V2.0";
-                h.state_mut().read(text, ketcher::worker::Purpose::Open);
+                h.state_mut().read(text, ketch::worker::Purpose::Open);
                 h.state_mut().set_macro(&ctx, true);
                 settle(&mut h);
                 h.get_by_label("Calculate properties").click();
@@ -369,7 +369,7 @@ fn main() {
             "macro-sequence" | "macro-antisense" | "macro-double" => {
                 h.state_mut().run(&ctx, "clear");
                 let text = b"PEPTIDE1{A.C.D.E.F.G.H.I.K.L.M.N.P.Q.R.S.T.V.W.Y}|RNA1{R(A)P.R(C)P.R(G)P.R(U)P.R(A)P.R(C)P.R(G)P.R(U)P.R(A)}$$$$V2.0";
-                h.state_mut().read(text, ketcher::worker::Purpose::Open);
+                h.state_mut().read(text, ketch::worker::Purpose::Open);
                 h.state_mut().set_macro(&ctx, true);
                 settle(&mut h);
                 if view != "macro-sequence" {
@@ -398,7 +398,7 @@ fn main() {
             "macro-snake" => {
                 h.state_mut().run(&ctx, "clear");
                 let text = b"PEPTIDE1{A.C.D.E.F.G.H.I.K.L.M.N.P.Q.R.S.T.V.W.Y}|RNA1{R(A)P.R(C)P.R(G)P.R(U)P.R(A)P.R(C)P.R(G)P.R(U)P.R(A)}$$$$V2.0";
-                h.state_mut().read(text, ketcher::worker::Purpose::Open);
+                h.state_mut().read(text, ketch::worker::Purpose::Open);
                 h.state_mut().set_macro(&ctx, true);
                 settle(&mut h);
                 h.get_by_label("Snake layout").click();
@@ -409,12 +409,8 @@ fn main() {
                 let mol = h.state().editor.doc.clone();
                 let atom = mol.atoms.ids().next();
                 let bond = mol.bonds.ids().nth(4);
-                h.state_mut().dialog = Some(ketcher::dialogs::Dialog::SaveTemplate {
-                    name,
-                    atom,
-                    bond,
-                    trouble: None,
-                });
+                h.state_mut().dialog =
+                    Some(ketch::dialogs::Dialog::SaveTemplate { name, atom, bond, trouble: None });
                 h.run_steps(3);
             }
             "template-lib" => {

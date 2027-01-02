@@ -5,10 +5,10 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
-use ketcher_core::editor::Editor;
-use ketcher_core::geom::{Rect, v2};
-use ketcher_core::ket;
-use ketcher_core::model::{Atom, Bond, BondKind, BondStereo, Image, Struct};
+use ketch_core::editor::Editor;
+use ketch_core::geom::{Rect, v2};
+use ketch_core::ket;
+use ketch_core::model::{Atom, Bond, BondKind, BondStereo, Image, Struct};
 
 struct Counting;
 static HELD: AtomicUsize = AtomicUsize::new(0);

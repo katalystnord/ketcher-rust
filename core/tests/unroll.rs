@@ -2,10 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use ketcher_core::geom::{Vec2, v2};
-use ketcher_core::model::*;
-use ketcher_core::unroll::{MOST, RING, UNKNOWN, UNLIKE, WEDGES};
-use ketcher_core::{ket, repeat::NO_UNIT};
+use ketch_core::geom::{Vec2, v2};
+use ketch_core::model::*;
+use ketch_core::unroll::{MOST, RING, UNKNOWN, UNLIKE, WEDGES};
+use ketch_core::{ket, repeat::NO_UNIT};
 
 /// A zigzag with these labels.
 fn chain(labels: &[&str]) -> Struct {

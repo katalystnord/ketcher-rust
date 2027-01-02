@@ -5,9 +5,9 @@ use std::sync::OnceLock;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use ketcher_core::model::Struct;
-use ketcher_core::{font, ket, mol, sk2, svg};
-use ketcher_indigo::{Format, Input};
+use ketch_core::model::Struct;
+use ketch_core::{font, ket, mol, sk2, svg};
+use ketch_indigo::{Format, Input};
 
 use resvg::{tiny_skia, usvg};
 
@@ -116,7 +116,7 @@ fn read_sdf(text: &str) -> Option<Read> {
         let mut s = mol::read(&record.molfile).ok()?;
         s.rescale();
         let Some(b) = s.bounds() else { continue };
-        s.translate(ketcher_core::geom::v2(x - b.min.x, -b.center().y));
+        s.translate(ketch_core::geom::v2(x - b.min.x, -b.center().y));
         x += b.width() + 1.5;
         all.merge(&s);
     }
@@ -242,7 +242,7 @@ pub fn render_svg(data: &[u8], scale: impl Fn(f32, f32) -> f32) -> Option<([usiz
 /// its size on paper at any resolution.
 pub fn picture(
     s: &Struct,
-    o: &ketcher_core::scene::Options,
+    o: &ketch_core::scene::Options,
     dpi: f32,
 ) -> Option<([usize; 2], Vec<u8>)> {
     let svg = svg::export(s, o, 10.0);
@@ -258,7 +258,7 @@ pub fn picture(
 }
 
 /// A PDF page as large as the drawing, which stays lines and letters.
-pub fn pdf(s: &Struct, o: &ketcher_core::scene::Options) -> Option<Vec<u8>> {
+pub fn pdf(s: &Struct, o: &ketch_core::scene::Options) -> Option<Vec<u8>> {
     let svg = svg::export(s, o, 10.0);
     let tree = usvg::Tree::from_data(svg.as_bytes(), svg_options()).ok()?;
     let page = svg2pdf::PageOptions { dpi: 96.0 };

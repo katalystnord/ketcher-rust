@@ -1,6 +1,6 @@
 //! Reading what Indigo says about macromolecules.
 
-use ketcher_core::properties::{OTHER, read};
+use ketch_core::properties::{OTHER, read};
 
 const ANSWER: &str = r#"[
   {"grossFormula":"C38 H48 N15 O26 P3","mass":1223.80298,

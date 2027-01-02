@@ -4,18 +4,18 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ketcher_core::ket::KetError;
-use ketcher_core::mol::MolError;
-use ketcher_core::sk2::Sk2Error;
+use ketch_core::ket::KetError;
+use ketch_core::mol::MolError;
+use ketch_core::sk2::Sk2Error;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug)]
 pub enum Error {
     /// Indigo could not do it.
-    Engine(ketcher_indigo::Error),
+    Engine(ketch_indigo::Error),
     /// There is no Indigo to do it.
-    NoEngine(Arc<ketcher_indigo::Error>),
+    NoEngine(Arc<ketch_indigo::Error>),
     /// A job for Indigo came to grief in this program.
     Broken,
     Ket(KetError),
@@ -71,7 +71,7 @@ macro_rules! from {
 }
 
 from! {
-    Engine(ketcher_indigo::Error);
+    Engine(ketch_indigo::Error);
     Ket(KetError);
     Mol(MolError);
     Sk2(Sk2Error);

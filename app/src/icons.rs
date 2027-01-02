@@ -12,7 +12,7 @@ macro_rules! icons {
         fn svg(name: &str) -> Option<(&'static str, &'static str)> {
             match name {
                 $($name => Some((
-                    concat!("bytes://ketcher/", $name, ".svg"),
+                    concat!("bytes://ketch/", $name, ".svg"),
                     include_str!(concat!("../assets/icons/", $name, ".svg")),
                 )),)*
                 _ => None,

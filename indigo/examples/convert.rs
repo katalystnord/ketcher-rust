@@ -3,7 +3,7 @@
 
 use std::io::Read;
 
-use ketcher_indigo::{Action, Engine, Format, Input};
+use ketch_indigo::{Action, Engine, Format, Input};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let to = std::env::args().nth(1).unwrap_or_default();

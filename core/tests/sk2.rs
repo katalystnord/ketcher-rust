@@ -1,8 +1,8 @@
 //! ChemSketch files: made here byte by byte, and one real one.
 
-use ketcher_core::geom::{Vec2, v2};
-use ketcher_core::model::*;
-use ketcher_core::{ket, scene::Options, sk2, svg};
+use ketch_core::geom::{Vec2, v2};
+use ketch_core::model::*;
+use ketch_core::{ket, scene::Options, sk2, svg};
 
 /// "Acid 190 NA Neg.sk2" of "Sophorolipid MS2 fragmentation pathways" by Benjamin Ingham and James Winterburn, CC BY 4.0,
 /// https://doi.org/10.48420/25285918.v1

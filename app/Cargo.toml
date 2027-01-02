@@ -1,6 +1,6 @@
 [package]
-name = "ketcher"
-description = "A chemical structure editor: Ketcher in Rust and egui"
+name = "ketch"
+description = "A chemical structure editor, a port of Ketcher to Rust and egui"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,8 +9,8 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
-ketcher-core = { path = "../core" }
-ketcher-indigo = { path = "../indigo" }
+ketch-core = { path = "../core" }
+ketch-indigo = { path = "../indigo" }
 egui = "0.35"
 eframe = { version = "0.35", default-features = false, features = [
     "accesskit",

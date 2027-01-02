@@ -2,12 +2,12 @@
 
 use std::path::Path;
 
-use ketcher_core::geom::Vec2;
-use ketcher_core::ket;
-use ketcher_core::model::{Image, Struct};
-use ketcher_indigo::{Action, Input};
+use ketch_core::geom::Vec2;
+use ketch_core::ket;
+use ketch_core::model::{Image, Struct};
+use ketch_indigo::{Action, Input};
 
-use super::Ketcher;
+use super::Ketch;
 use crate::dialogs::{self, Dialog, SaveForm, SlidesForm};
 use crate::error::{Error, Result};
 use crate::files::{self, Read, Save};
@@ -19,7 +19,7 @@ fn is_slides(d: &mut Dialog) -> bool {
     matches!(d, Dialog::Slides(_))
 }
 
-impl Ketcher {
+impl Ketch {
     /// Read text or a file; the structure arrives now or when Indigo is done.
     pub fn read(&mut self, bytes: &[u8], purpose: Purpose) {
         match files::read(bytes) {
@@ -42,7 +42,7 @@ impl Ketcher {
                         return Ok(Output::Text(ket));
                     }
                     match (e.open(&text, input, layout, &set), named) {
-                        (Err(ketcher_indigo::Error::Word), Some(Err(why))) => Err(why),
+                        (Err(ketch_indigo::Error::Word), Some(Err(why))) => Err(why),
                         (read, _) => read.map(Output::Text).map_err(Error::Engine),
                     }
                 });
@@ -139,7 +139,7 @@ impl Ketcher {
         let Some(path) = picked else { return false };
         let how = files::SAVES[format].2;
         let bytes = match how {
-            Save::Png | Save::Pdf | Save::Engine(ketcher_indigo::Format::CdxBase64) => {
+            Save::Png | Save::Pdf | Save::Engine(ketch_indigo::Format::CdxBase64) => {
                 files::from_base64(text)
             }
             _ => Some(text.as_bytes().to_vec()),
@@ -168,7 +168,7 @@ impl Ketcher {
         form.text = Some(match files::SAVES[form.format].2 {
             _ if doc.is_empty() => Err(Error::EmptyCanvas),
             Save::Ket => Ok(ket::write(doc)),
-            Save::Svg => Ok(ketcher_core::svg::export(doc, &self.editor.options, 10.0)),
+            Save::Svg => Ok(ketch_core::svg::export(doc, &self.editor.options, 10.0)),
             Save::Png => {
                 let dpi = self.settings.image_dpi() as f32;
                 files::picture(doc, &self.editor.options, dpi)
@@ -186,12 +186,12 @@ impl Ketcher {
                 } else {
                     let format = match how {
                         Save::Engine(f) => f,
-                        _ => ketcher_indigo::Format::MolV2000,
+                        _ => ketch_indigo::Format::MolV2000,
                     };
                     let text = files::for_engine(doc);
                     let set = self.settings.engine();
                     self.preview = self.worker.run(Purpose::Preview, move |e| {
-                        let input = ketcher_indigo::Input::Auto;
+                        let input = ketch_indigo::Input::Auto;
                         e.convert(&text, input, format, &set).map(Output::Text)
                     });
                     form.job = Some(self.preview);
@@ -232,7 +232,7 @@ impl Ketcher {
         };
         let scale = 1.0 / self.settings.bond_length;
         let (w, h) = (f64::from(w) * scale, f64::from(h) * scale);
-        let rect = ketcher_core::geom::Rect::centered(at, w, h);
+        let rect = ketch_core::geom::Rect::centered(at, w, h);
         let data = files::to_base64(bytes);
         self.editor.edit(|s| s.images.add(Image { format, rect, data }));
     }
@@ -247,7 +247,7 @@ impl Ketcher {
             return self.say("Expand monomers to atoms", text);
         }
         let ids: Vec<_> = doc.monomers.ids().collect();
-        let can = |s: &ketcher_core::model::Struct, id| s.monomer_atoms(id).is_some();
+        let can = |s: &ketch_core::model::Struct, id| s.monomer_atoms(id).is_some();
         let any_folded = ids.iter().any(|id| can(doc, *id) && !doc.is_expanded(*id));
         if !any_folded {
             return self.editor.edit(|s| {

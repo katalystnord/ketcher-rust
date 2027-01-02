@@ -4,10 +4,10 @@
 use std::time::{Duration, Instant};
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
-use ketcher_core::ket;
-use ketcher_core::properties::{Chain, read};
+use ketch_core::ket;
+use ketch_core::properties::{Chain, read};
 
-use crate::app::Ketcher;
+use crate::app::Ketch;
 use crate::theme;
 use crate::worker::{Output, Purpose};
 
@@ -82,7 +82,7 @@ fn mass_text(mass: f64) -> String {
 const ROW: f32 = 22.0;
 const INK: Color32 = Color32::from_rgb(0x58, 0x58, 0x58);
 
-impl Ketcher {
+impl Ketch {
     fn concentration(&self, which: &(String, Molar)) -> f64 {
         which.0.replace(',', ".").parse::<f64>().unwrap_or(0.0) / which.1.per_liter()
     }

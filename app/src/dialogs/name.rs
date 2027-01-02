@@ -1,12 +1,12 @@
 //! Typing a name to get its structure.
 
 use egui::{Context, vec2};
-use ketcher_core::model::Struct;
-use ketcher_core::scene::{Options, Scene};
+use ketch_core::model::Struct;
+use ketch_core::scene::{Options, Scene};
 
 use super::parts::{Answer, window};
 use super::slides::picture;
-use crate::app::Ketcher;
+use crate::app::Ketch;
 use crate::error::Result;
 use crate::names;
 use crate::theme;
@@ -75,7 +75,7 @@ impl NameForm {
         }
     }
 
-    pub(super) fn show(&mut self, app: &mut Ketcher, ctx: &Context) -> bool {
+    pub(super) fn show(&mut self, app: &mut Ketch, ctx: &Context) -> bool {
         self.keys(ctx);
         let buttons = &["Add to Canvas", "Cancel", "<Open as New Project"];
         let ready = self.is_ready();
@@ -143,7 +143,7 @@ impl NameForm {
         false
     }
 
-    fn picture(&self, ui: &mut egui::Ui, app: &mut Ketcher) {
+    fn picture(&self, ui: &mut egui::Ui, app: &mut Ketch) {
         let size = vec2(398.0, 300.0);
         match &self.read {
             Some(Ok(_)) if !self.target().is_empty() => picture(ui, app, size, self.read.as_ref()),

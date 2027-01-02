@@ -4,14 +4,14 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use egui::{Color32, Rect, Sense, Stroke, Ui, vec2};
-use ketcher_core::create::Draft;
-use ketcher_core::editor::Tool;
-use ketcher_core::model::Id;
-use ketcher_core::monomers::{Class, Entry, Kind, Library, Preset};
-use ketcher_core::scene::monomer_colors;
-use ketcher_core::strands::{Node, Sort};
+use ketch_core::create::Draft;
+use ketch_core::editor::Tool;
+use ketch_core::model::Id;
+use ketch_core::monomers::{Class, Entry, Kind, Library, Preset};
+use ketch_core::scene::monomer_colors;
+use ketch_core::strands::{Node, Sort};
 
-use crate::app::{Ketcher, chevron};
+use crate::app::{Ketch, chevron};
 use crate::canvas;
 use crate::chains::ChainChange;
 use crate::create::CreateForm;
@@ -121,7 +121,7 @@ impl Default for Panel {
             layout: 0,
             section: 0,
             favorites: BTreeSet::new(),
-            rows: [0, ketcher_core::scene::LINE],
+            rows: [0, ketch_core::scene::LINE],
             phosphates: [false; 3],
             card_width: 71.0,
             chosen: None,
@@ -172,7 +172,7 @@ enum Build {
     Save,
 }
 
-impl Ketcher {
+impl Ketch {
     pub fn set_macro(&mut self, ctx: &egui::Context, on: bool) {
         self.is_macro = on;
         self.editor.options.snake = self.is_snake();

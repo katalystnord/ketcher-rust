@@ -4,14 +4,14 @@
 use std::collections::BTreeSet;
 
 use egui::{Button, Ui};
-use ketcher_core::edit::Selection;
-use ketcher_core::ket;
-use ketcher_core::model::Id;
-use ketcher_core::scene::Item;
-use ketcher_core::strands::Node;
-use ketcher_indigo::Action;
+use ketch_core::edit::Selection;
+use ketch_core::ket;
+use ketch_core::model::Id;
+use ketch_core::scene::Item;
+use ketch_core::strands::Node;
+use ketch_indigo::Action;
 
-use crate::app::Ketcher;
+use crate::app::Ketch;
 use crate::create::CreateForm;
 use crate::dialogs::{Agreed, Dialog};
 use crate::macromolecules::Rna;
@@ -44,7 +44,7 @@ fn monomers(chosen: &Selection) -> BTreeSet<Id> {
     chosen.iter().filter_map(|i| if let Item::Monomer(m) = i { Some(*m) } else { None }).collect()
 }
 
-impl Ketcher {
+impl Ketch {
     /// What the menu of the canvas has for monomers.
     pub(crate) fn chain_menu(&mut self, ui: &mut Ui, chosen: &Selection) {
         let ids = monomers(chosen);
@@ -236,7 +236,7 @@ impl Ketcher {
         let (ket, mut set) = (ket::write(&self.editor.doc), self.settings.engine());
         set.iter_mut().filter(|s| s.0 == "smart-layout").for_each(|s| s.1 = "false".into());
         let purpose = Purpose::Replace { rescale: false };
-        let work = move |e: &ketcher_indigo::Engine| {
+        let work = move |e: &ketch_indigo::Engine| {
             e.transform(&ket, &Action::Layout, &set).map(Output::Text)
         };
         self.pending = Some((self.worker.run(purpose, work), self.editor.revision));

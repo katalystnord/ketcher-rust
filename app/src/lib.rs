@@ -1,4 +1,4 @@
-//! The window around [`ketcher_core::editor::Editor`].
+//! The window around [`ketch_core::editor::Editor`].
 
 pub mod app;
 pub mod canvas;

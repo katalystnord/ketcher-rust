@@ -1,18 +1,18 @@
 //! Properties of atoms and bonds.
 
 use egui::{Context, Ui};
-use ketcher_core::elements::element;
-use ketcher_core::label;
-use ketcher_core::model::{
+use ketch_core::elements::element;
+use ketch_core::label;
+use ketch_core::model::{
     Atom, AtomList, Bond, BondKind, BondStereo, BondTopology, Id, Inversion, Radical,
 };
 
 use super::parts::{
     self, APPLY, Answer, combo, field, grid, number, outlined, query_field, row, window,
 };
-use ketcher_core::scene::Item;
+use ketch_core::scene::Item;
 
-use crate::app::Ketcher;
+use crate::app::Ketch;
 use crate::theme;
 
 pub struct AtomForm {
@@ -29,7 +29,7 @@ pub struct AtomForm {
 }
 
 /// Typing what an atom is. Names of groups that begin like this are shown.
-pub(super) fn label(app: &mut Ketcher, ctx: &Context, item: Item, text: &mut String) -> bool {
+pub(super) fn label(app: &mut Ketch, ctx: &Context, item: Item, text: &mut String) -> bool {
     let groups = app.libraries.get(1).to_vec();
     let has_bonds = match item {
         Item::Atom(a) => !app.editor.doc.bonds_of(a).is_empty(),
@@ -141,7 +141,7 @@ impl AtomForm {
         Some(a)
     }
 
-    pub(super) fn show(&mut self, app: &mut Ketcher, ctx: &Context) -> bool {
+    pub(super) fn show(&mut self, app: &mut Ketch, ctx: &Context) -> bool {
         let valid = self.result().is_some();
         let mut fine = true;
         let answer = window(ctx, "Atom Properties", 340.0, APPLY, valid, |ui| {
@@ -379,7 +379,7 @@ fn bond_smarts(kind: BondKind, topology: BondTopology) -> &'static str {
 }
 
 pub(super) fn bond(
-    app: &mut Ketcher,
+    app: &mut Ketch,
     ctx: &Context,
     ids: &mut Vec<Id>,
     kind: &mut usize,
@@ -420,7 +420,7 @@ pub(super) fn bond(
 }
 
 pub(super) fn attachment(
-    app: &mut Ketcher,
+    app: &mut Ketch,
     ctx: &Context,
     atom: &mut Id,
     primary: &mut bool,
@@ -442,7 +442,7 @@ pub(super) fn attachment(
     answer == Answer::Stay
 }
 
-pub(super) fn stereo(app: &mut Ketcher, ctx: &Context, atoms: &[Id], label: &mut String) -> bool {
+pub(super) fn stereo(app: &mut Ketch, ctx: &Context, atoms: &[Id], label: &mut String) -> bool {
     let highest = |kind: &str| {
         let all = app.editor.doc.atoms.values().filter_map(|a| a.stereo_label.as_deref());
         all.filter_map(|l| l.strip_prefix(kind)?.parse::<u32>().ok()).max().unwrap_or(0)
@@ -493,7 +493,7 @@ mod tests {
     #[test]
     fn charges() {
         let charge = |t: &str| {
-            let mut f = AtomForm::new(Atom::new("N", ketcher_core::geom::Vec2::default()), vec![0]);
+            let mut f = AtomForm::new(Atom::new("N", ketch_core::geom::Vec2::default()), vec![0]);
             f.charge = t.into();
             f.charge()
         };

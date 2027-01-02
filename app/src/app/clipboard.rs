@@ -1,13 +1,13 @@
 //! Copy and paste.
 
 use egui::Context;
-use ketcher_core::editor::Tool;
-use ketcher_core::ket;
-use ketcher_core::model::Struct;
-use ketcher_indigo::{Format, Input};
+use ketch_core::editor::Tool;
+use ketch_core::ket;
+use ketch_core::model::Struct;
+use ketch_indigo::{Format, Input};
 use std::rc::Rc;
 
-use super::Ketcher;
+use super::Ketch;
 use crate::files;
 use crate::worker::{Output, Purpose};
 
@@ -29,7 +29,7 @@ fn picture_format(vector: bool) -> &'static str {
     }
 }
 
-impl Ketcher {
+impl Ketch {
     /// The selection, or everything when nothing is selected.
     pub(crate) fn chosen_part(&self) -> Struct {
         let e = &self.editor;
@@ -98,7 +98,7 @@ impl Ketcher {
         let dpi = 300.0;
         let options = &self.editor.options;
         let image = if vector {
-            Some(ketcher_core::svg::export(&part, options, 10.0).into_bytes())
+            Some(ketch_core::svg::export(&part, options, 10.0).into_bytes())
         } else {
             files::picture(&part, options, dpi)
                 .and_then(|(size, pixels)| files::png(size, &pixels, dpi))

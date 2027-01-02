@@ -1,11 +1,11 @@
 //! Shapes in space and Haworth projections say the same about stereochemistry
 //! as the drawings they come from, as the real library reads them.
 
-use ketcher_core::model::{BondStereo, Struct};
-use ketcher_core::scene::Item;
-use ketcher_core::shape::{Chain, NoShape};
-use ketcher_core::{geom::v2, ket, library, mol};
-use ketcher_indigo::{Action, Engine, Format, Input};
+use ketch_core::model::{BondStereo, Struct};
+use ketch_core::scene::Item;
+use ketch_core::shape::{Chain, NoShape};
+use ketch_core::{geom::v2, ket, library, mol};
+use ketch_indigo::{Action, Engine, Format, Input};
 
 fn engine() -> Option<Engine> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine");

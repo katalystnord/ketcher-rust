@@ -15,17 +15,17 @@ mod text;
 use std::collections::BTreeSet;
 
 use egui::{Context, vec2};
-use ketcher_core::editor::Request;
-use ketcher_core::geom::Vec2;
-use ketcher_core::label;
-use ketcher_core::model::{BondTopology, Id, RGroup, SGroup, SGroupKind, Struct};
-use ketcher_core::monomers::{Kinds, LinkEnd};
-use ketcher_core::polymer::{Chain, Unit};
-use ketcher_core::scene::Item;
-use ketcher_core::unroll;
-use ketcher_indigo::Properties;
+use ketch_core::editor::Request;
+use ketch_core::geom::Vec2;
+use ketch_core::label;
+use ketch_core::model::{BondTopology, Id, RGroup, SGroup, SGroupKind, Struct};
+use ketch_core::monomers::{Kinds, LinkEnd};
+use ketch_core::polymer::{Chain, Unit};
+use ketch_core::scene::Item;
+use ketch_core::unroll;
+use ketch_indigo::Properties;
 
-use crate::app::Ketcher;
+use crate::app::Ketch;
 use crate::chains::ChainChange;
 use crate::create::CreateForm;
 use crate::names::Names;
@@ -173,7 +173,7 @@ pub enum Agreed {
     DeletePreset(String),
     /// Change all monomers of a kind, starting from the first.
     EditMonomers(Id, BTreeSet<Id>),
-    Delete(ketcher_core::edit::Selection),
+    Delete(ketch_core::edit::Selection),
 }
 
 impl Dialog {
@@ -212,11 +212,11 @@ impl Dialog {
         Dialog::Values { values: None, names, decimals: [3, 3, 1] }
     }
     pub fn save() -> Dialog {
-        Dialog::Save(SaveForm { format: 1, name: "ketcher".into(), text: None, job: None })
+        Dialog::Save(SaveForm { format: 1, name: "ketch".into(), text: None, job: None })
     }
 
     /// What the canvas asked for.
-    pub fn from_request(app: &Ketcher, request: Request) -> Option<Dialog> {
+    pub fn from_request(app: &Ketch, request: Request) -> Option<Dialog> {
         let s = &app.editor.doc;
         Some(match request {
             Request::Atoms(ids) => {
@@ -310,7 +310,7 @@ impl Dialog {
     }
 
     /// For the enhanced stereo button. `None` without stereocenters.
-    pub fn stereo(app: &Ketcher) -> Option<Dialog> {
+    pub fn stereo(app: &Ketch) -> Option<Dialog> {
         let e = &app.editor;
         let chosen = e.doc.atoms_of(&e.selection);
         let atoms: Vec<Id> = e
@@ -330,7 +330,7 @@ impl Dialog {
 }
 
 /// Show the open dialog, if any, and carry out what it says.
-pub fn show(app: &mut Ketcher, ctx: &Context) {
+pub fn show(app: &mut Ketch, ctx: &Context) {
     let Some(mut dialog) = app.dialog.take() else { return };
     let stays = match &mut dialog {
         Dialog::Atom(form) => form.show(app, ctx),
@@ -398,7 +398,7 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
 }
 
 fn joint(
-    app: &mut Ketcher,
+    app: &mut Ketch,
     ctx: &Context,
     link: Option<Id>,
     ids: &mut [Id; 2],
@@ -438,7 +438,7 @@ fn joint(
     answer == Answer::Stay
 }
 
-fn view_3d(app: &mut Ketcher, ctx: &Context, view: &mut View3d) -> bool {
+fn view_3d(app: &mut Ketch, ctx: &Context, view: &mut View3d) -> bool {
     let space = ctx.content_rect().size() * vec2(0.6, 0.6);
     let look = app.settings.look_3d();
     let answer = window(ctx, "3D View", space.x + 24.0, &["Apply", "Cancel"], true, |ui| {
@@ -457,16 +457,16 @@ fn view_3d(app: &mut Ketcher, ctx: &Context, view: &mut View3d) -> bool {
     answer == Answer::Stay
 }
 
-fn about(app: &Ketcher, ctx: &Context) -> bool {
+fn about(app: &Ketch, ctx: &Context) -> bool {
     let answer = window(ctx, "About", 320.0, &["Close"], true, |ui| {
-        ui.label(theme::bold("Ketcher in Rust").size(18.0));
+        ui.label(theme::bold("Ketch").size(18.0));
         ui.label(concat!("Version ", env!("CARGO_PKG_VERSION")));
         match &app.worker.status {
             Some(Ok(v)) => ui.label(format!("Indigo {v}")),
             Some(Err(_)) => ui.label("Indigo library not found"),
             None => ui.label("Loading Indigo"),
         };
-        ui.hyperlink("https://github.com/katalystnord/ketcher-rust");
+        ui.hyperlink("https://github.com/katalystnord/ketch");
         Answer::Stay
     });
     answer == Answer::Stay

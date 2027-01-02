@@ -2,11 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use ketcher_core::edit::{End, History, Template};
-use ketcher_core::geom::{Vec2, v2};
-use ketcher_core::model::*;
-use ketcher_core::scene::Item;
-use ketcher_core::topology::{Topology, ValenceMode};
+use ketch_core::edit::{End, History, Template};
+use ketch_core::geom::{Vec2, v2};
+use ketch_core::model::*;
+use ketch_core::scene::Item;
+use ketch_core::topology::{Topology, ValenceMode};
 
 fn carbon(x: f64, y: f64) -> Atom {
     Atom::new("C", v2(x, y))
@@ -16,9 +16,9 @@ fn single() -> Bond {
 }
 fn ring(name: &str) -> Template {
     let text = include_str!("../data/rings.sdf");
-    let records = ketcher_core::mol::read_sdf(text);
+    let records = ketch_core::mol::read_sdf(text);
     let at = records.iter().position(|r| r.molfile.starts_with(name)).expect("in the file");
-    let mol = ketcher_core::mol::read(&records[at].molfile).expect("readable");
+    let mol = ketch_core::mol::read(&records[at].molfile).expect("readable");
     let (atom, bond) = (mol.atoms.ids().next(), mol.bonds.ids().next());
     Template { name: name.into(), mol, atom, bond, ..Default::default() }
 }
@@ -183,8 +183,8 @@ fn kinds_this_program_does_not_know_are_saved_as_they_were() {
             "sgroups": [{"type": "MIX", "atoms": [0, 1]}],
         },
     });
-    let s = ketcher_core::ket::read(&file.to_string()).unwrap();
-    let saved: serde_json::Value = serde_json::from_str(&ketcher_core::ket::write(&s)).unwrap();
+    let s = ketch_core::ket::read(&file.to_string()).unwrap();
+    let saved: serde_json::Value = serde_json::from_str(&ketch_core::ket::write(&s)).unwrap();
     assert_eq!(saved["root"]["nodes"][1]["data"]["mode"], "zigzag");
     let (before, after) = (&file["mol0"], &saved["mol0"]);
     assert_eq!(after["bonds"], before["bonds"]);
@@ -202,11 +202,11 @@ fn highlights_are_for_looking_only_and_bonds_turn() {
         s.add_bond(End::New(carbon(0.0, 0.0)), End::New(carbon(1.0, 0.0)), &like)
     };
     let bond = s.bonds.ids().next().unwrap();
-    let plain = ketcher_core::ket::write(&s);
+    let plain = ketch_core::ket::write(&s);
     let all = s.select_all();
     s.highlight(&all, Some([1, 2, 3]));
     assert_eq!(s.highlights.len(), 3);
-    assert_eq!(ketcher_core::ket::write(&s), plain);
+    assert_eq!(ketch_core::ket::write(&s), plain);
     assert!(s.copy(&all).highlights.is_empty());
     s.highlight(&[Item::Atom(a)].into(), None);
     assert_eq!(s.highlights.len(), 2);

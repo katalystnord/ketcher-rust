@@ -1,10 +1,10 @@
 //! The toolbars around the canvas.
 
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui, vec2};
-use ketcher_core::create::Draft;
-use ketcher_core::elements::element;
+use ketch_core::create::Draft;
+use ketch_core::elements::element;
 
-use super::Ketcher;
+use super::Ketch;
 use super::commands::{ATOMS, Button, CHEMISTRY, COPIES, LEFT, LEFT_MACRO, RINGS, TOP};
 use crate::canvas;
 use crate::dialogs::Dialog;
@@ -27,7 +27,7 @@ fn tip(name: &str, keys: &str) -> String {
     if keys.is_empty() { name.into() } else { format!("{name} ({keys})") }
 }
 
-impl Ketcher {
+impl Ketch {
     fn top_group(&mut self, ui: &mut Ui, group: &[Button]) {
         let ctx = ui.ctx().clone();
         for (id, name, keys) in group {

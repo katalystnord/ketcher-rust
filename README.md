@@ -1,8 +1,10 @@
-# Ketcher in Rust
+# Ketch
 
-A port of [Ketcher](https://github.com/epam/ketcher), the chemical structure
-editor by EPAM Systems, to Rust and [egui](https://github.com/emilk/egui). It
-is one native program: no browser, no server.
+Ketch is a port of [Ketcher](https://github.com/epam/ketcher), the chemical
+structure editor by EPAM Systems, to Rust and
+[egui](https://github.com/emilk/egui). It is one native program: no browser, no
+server. The name is a nod to Ketcher, to sketching, and to *kemi*, Swedish for
+chemistry. Until version 0.3.1 it was called ketcher-rust.
 
 **This is young.** Small molecules and reactions work with Ketcher's tools,
 shortcuts, dialogs and templates, and the Macromolecules mode has its layouts,
@@ -19,14 +21,14 @@ from chemical names and names for structures, and opening ChemSketch files (`.sk
 
 ## Installing
 
-The [releases](https://github.com/katalystnord/ketcher-rust/releases) have an
+The [releases](https://github.com/katalystnord/ketch/releases) have an
 AppImage for Linux, which runs once it is made executable, a `.deb` for Debian 12
 and Ubuntu 22.04 or newer, and archives for Windows and Intel Macs. Those two are
 not signed, so the system warns about them. The `.deb` installs with
 
-    sudo apt install ./ketcher-rust_0.3.1_amd64.deb
+    sudo apt install ./ketch_0.4.0_amd64.deb
 
-and starts from the menu, or as `ketcher-rust`.
+and starts from the menu, or as `ketch`.
 
 ## Building it
 
@@ -34,7 +36,7 @@ You need Rust 1.93 or newer, and Python 3 once, to download EPAM's Indigo
 library:
 
     python3 scripts/fetch-engine.py
-    cargo run --release -p ketcher
+    cargo run --release -p ketch
 
 A file can be given as an argument. Without Indigo the program runs, but
 SMILES, InChI, names, layout, checks and calculated values do not.

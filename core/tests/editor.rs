@@ -2,12 +2,12 @@
 
 use std::rc::Rc;
 
-use ketcher_core::edit::Template;
-use ketcher_core::editor::*;
-use ketcher_core::geom::{Vec2, v2};
-use ketcher_core::library;
-use ketcher_core::model::*;
-use ketcher_core::scene::{Item, Options};
+use ketch_core::edit::Template;
+use ketch_core::editor::*;
+use ketch_core::geom::{Vec2, v2};
+use ketch_core::library;
+use ketch_core::model::*;
+use ketch_core::scene::{Item, Options};
 
 const PX: f64 = 1.0 / 40.0;
 
@@ -43,7 +43,7 @@ fn benzene() -> Tool {
 fn sdf_value_right_before_the_end_marker() {
     let one = "A\n\n\n  0  0\nM  END\n> <x>\n1\n";
     let two = one.replace("> <x>", "\n> <x>\n\n> <y>");
-    let records = ketcher_core::mol::read_sdf(&format!("{one}$$$$\n{two}\n$$$$\n{one}"));
+    let records = ketch_core::mol::read_sdf(&format!("{one}$$$$\n{two}\n$$$$\n{one}"));
     let x: Vec<_> = records.iter().map(|r| r.props.len()).collect();
     assert_eq!(x, [1, 2, 1]);
     assert_eq!(records[1].prop("y"), Some("1"));
@@ -195,8 +195,8 @@ fn arrows_shapes_and_their_handles() {
     drag(&mut e, at(10.0, 0.0), at(13.0, 2.0));
     let m = e.doc.multitail_arrows.values().next().unwrap();
     assert_eq!((m.head, m.spine[0].x), (v2(13.0, 1.0), 11.0));
-    let text = ketcher_core::ket::write(&e.doc);
-    assert_eq!(ketcher_core::ket::read(&text).unwrap().multitail_arrows.len(), 1);
+    let text = ketch_core::ket::write(&e.doc);
+    assert_eq!(ketch_core::ket::read(&text).unwrap().multitail_arrows.len(), 1);
 }
 
 #[test]
@@ -292,10 +292,9 @@ fn a_drag_can_be_abandoned() {
 
 #[test]
 fn data_groups_follow_their_context() {
-    use ketcher_core::model::{Bond, SGroup};
+    use ketch_core::model::{Bond, SGroup};
     let mut s = Struct::default();
-    let atom =
-        |s: &mut Struct, x: f64| s.atoms.add(ketcher_core::model::Atom::new("C", v2(x, 0.0)));
+    let atom = |s: &mut Struct, x: f64| s.atoms.add(ketch_core::model::Atom::new("C", v2(x, 0.0)));
     let ids: Vec<_> = [0.0, 1.0, 2.0, 5.0].map(|x| atom(&mut s, x)).to_vec();
     s.bonds.add(Bond::new(ids[0], ids[1], BondKind::Single, BondStereo::None));
     s.bonds.add(Bond::new(ids[1], ids[2], BondKind::Single, BondStereo::None));
@@ -334,9 +333,9 @@ fn haptic_bonds_survive_reading_and_writing() {
             "attachmentGroups": [{"id": "0", "atoms": [1, 2]}],
         },
     });
-    let mut s = ketcher_core::ket::read(&ket.to_string()).unwrap();
+    let mut s = ketch_core::ket::read(&ket.to_string()).unwrap();
     let write = |s: &Struct| -> serde_json::Value {
-        serde_json::from_str(&ketcher_core::ket::write(s)).unwrap()
+        serde_json::from_str(&ketch_core::ket::write(s)).unwrap()
     };
     let out = write(&s);
     assert_eq!(out["root"]["connections"], ket["root"]["connections"]);
@@ -373,7 +372,7 @@ fn structure_selection_takes_whole_molecules() {
 
 #[test]
 fn a_haptic_bond_is_drawn() {
-    use ketcher_core::scene::{Form, Item, Options, Scene, Seg};
+    use ketch_core::scene::{Form, Item, Options, Scene, Seg};
 
     let atom = |l: &str, x: f64| serde_json::json!({"label": l, "location": [x, 0.0, 0.0]});
     let ket = serde_json::json!({
@@ -393,7 +392,7 @@ fn a_haptic_bond_is_drawn() {
             "attachmentGroups": [{"id": "0", "atoms": [1, 2]}],
         },
     });
-    let s = ketcher_core::ket::read(&ket.to_string()).unwrap();
+    let s = ketch_core::ket::read(&ket.to_string()).unwrap();
     let o = Options::default();
     let scene = Scene::new(&s, &o);
     let lines: Vec<&[Seg]> = scene

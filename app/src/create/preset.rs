@@ -4,12 +4,12 @@
 use std::collections::BTreeSet;
 
 use egui::{Color32, Painter, Pos2, Response, Stroke, Ui, vec2};
-use ketcher_core::create::{BASE, Draft, Nucleotide, PHOSPHATE};
-use ketcher_core::model::Id;
-use ketcher_core::monomers::Library;
+use ketch_core::create::{BASE, Draft, Nucleotide, PHOSPHATE};
+use ketch_core::model::Id;
+use ketch_core::monomers::Library;
 
 use super::{BASES, CreateForm};
-use crate::app::Ketcher;
+use crate::app::Ketch;
 use crate::dialogs::{combo, field, grid};
 use crate::theme;
 
@@ -226,7 +226,7 @@ impl CreateForm {
     }
 
     /// Whether it could be saved.
-    pub(super) fn save_preset(&self, app: &mut Ketcher) -> bool {
+    pub(super) fn save_preset(&self, app: &mut Ketch) -> bool {
         let Some(form) = &self.preset else { return false };
         if !form.nucleotide.problems(&self.draft, &app.library).is_empty() {
             return false;

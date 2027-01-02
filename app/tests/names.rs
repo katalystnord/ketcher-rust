@@ -2,9 +2,9 @@
 
 use std::path::Path;
 
-use ketcher::names::{EVERYDAY, KNOWN, Mixture, hints, of, open, to_smiles};
-use ketcher_core::{ket, mol};
-use ketcher_indigo::{Engine, Format, Input};
+use ketch::names::{EVERYDAY, KNOWN, Mixture, hints, of, open, to_smiles};
+use ketch_core::{ket, mol};
+use ketch_indigo::{Engine, Format, Input};
 
 fn engine() -> Option<Engine> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine");

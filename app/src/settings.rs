@@ -1,7 +1,7 @@
 //! What the Settings window changes, kept between runs.
 
-use ketcher_core::scene::{Color, HydrogenLabels, Options, StereoColors, StereoLabels};
-use ketcher_core::topology::ValenceMode;
+use ketch_core::scene::{Color, HydrogenLabels, Options, StereoColors, StereoLabels};
+use ketch_core::topology::ValenceMode;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
@@ -163,7 +163,7 @@ impl Settings {
             },
             snake: false,
             sequence: false,
-            line: ketcher_core::scene::LINE,
+            line: ketch_core::scene::LINE,
         }
     }
 

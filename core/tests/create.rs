@@ -1,12 +1,12 @@
 //! Making monomers out of structures.
 
-use ketcher_core::create::{About, BASE, Draft, Nucleotide, PHOSPHATE, SUGAR};
-use ketcher_core::edit::Selection;
-use ketcher_core::geom::v2;
-use ketcher_core::ket;
-use ketcher_core::model::{Atom, Bond, BondStereo, Id, Struct};
-use ketcher_core::monomers::{Class, Kinds, Library, LinkEnd};
-use ketcher_core::scene::Item;
+use ketch_core::create::{About, BASE, Draft, Nucleotide, PHOSPHATE, SUGAR};
+use ketch_core::edit::Selection;
+use ketch_core::geom::v2;
+use ketch_core::ket;
+use ketch_core::model::{Atom, Bond, BondStereo, Id, Struct};
+use ketch_core::monomers::{Class, Kinds, Library, LinkEnd};
+use ketch_core::scene::Item;
 
 /// N, C, C, O, =O of an amino acid, then a CH3 on the alpha carbon.
 fn alanine() -> (Struct, Vec<Id>) {
@@ -334,7 +334,7 @@ fn several_monomers_become_one() {
     let mut library = Library::get().clone();
     let mut s = Struct::default();
     for letter in ["A", "C", "D", "E"] {
-        let fits = |e: &&ketcher_core::monomers::Entry| {
+        let fits = |e: &&ketch_core::monomers::Entry| {
             e.alias == letter && e.kind.class == Class::Peptide && e.kind.choices == 0
         };
         let entry = library.entries.iter().find(fits).unwrap();

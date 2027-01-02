@@ -1,8 +1,8 @@
 //! Calls to the real library. Skipped, loudly, when it is not there: run
 //! `scripts/fetch-engine.py` first.
 
-use ketcher_core::{edit, ket, model::*};
-use ketcher_indigo::{Action, Engine, Format, Input};
+use ketch_core::{edit, ket, model::*};
+use ketch_indigo::{Action, Engine, Format, Input};
 
 fn engine() -> Option<Engine> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine");
@@ -84,7 +84,7 @@ fn properties_checks_and_errors() {
     let c = s.add_atom(Atom::new("C", Default::default()));
     for i in 0..5 {
         let (sin, cos) = (f64::from(i) * 1.2566).sin_cos();
-        let end = edit::End::New(Atom::new("C", ketcher_core::geom::v2(cos, sin)));
+        let end = edit::End::New(Atom::new("C", ketch_core::geom::v2(cos, sin)));
         s.add_bond(edit::End::Atom(c), end, &Bond::new(0, 0, BondKind::Single, BondStereo::None));
     }
     let report = e.check(&ket::write(&s), "valence", &[]).unwrap();
@@ -138,9 +138,9 @@ fn monomers_expand_to_atoms() {
             .collect::<Vec<_>>()
     );
     println!("--- ket out ---\n{}", &out[..out.len().min(900)]);
-    let mol = e.convert(&out, Input::Auto, ketcher_indigo::Format::MolV3000, &[]).unwrap();
+    let mol = e.convert(&out, Input::Auto, ketch_indigo::Format::MolV3000, &[]).unwrap();
     println!("--- molfile head ---\n{}", mol.lines().take(12).collect::<Vec<_>>().join("\n"));
-    let direct = e.convert(&ket, Input::Auto, ketcher_indigo::Format::MolV3000, &[]).unwrap();
+    let direct = e.convert(&ket, Input::Auto, ketch_indigo::Format::MolV3000, &[]).unwrap();
     println!(
         "--- without expanding ---\n{}",
         direct.lines().take(12).collect::<Vec<_>>().join("\n")
@@ -153,11 +153,11 @@ fn words_and_open_rings_are_refused() {
     let Some(e) = engine() else { return };
     for text in ["oxacyclohexadecane", "18-crown-6", "S18-crown-6", "-hexaoxacyclooct9decane"] {
         let read = e.open(text, Input::Auto, true, &[]);
-        assert!(matches!(read, Err(ketcher_indigo::Error::Word)), "{text}");
+        assert!(matches!(read, Err(ketch_indigo::Error::Word)), "{text}");
     }
     for text in ["1,2-x", "18-c", "S18-c", "C%12CC"] {
         let read = e.open(text, Input::Auto, true, &[]);
-        assert!(matches!(read, Err(ketcher_indigo::Error::OpenRings)), "{text}");
+        assert!(matches!(read, Err(ketch_indigo::Error::OpenRings)), "{text}");
     }
     for text in
         ["C1CC1", "C%12CC%12", "C1.C1", "[18F]C", "C1CC1>>C1CCC1", "CC |$;R1$|", "CCO ethanol"]

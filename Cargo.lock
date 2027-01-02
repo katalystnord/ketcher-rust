@@ -1854,8 +1854,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "ketcher"
-version = "0.3.1"
+name = "ketch"
+version = "0.4.0"
 dependencies = [
  "base64",
  "cfb",
@@ -1865,8 +1865,8 @@ dependencies = [
  "egui_extras",
  "egui_kittest",
  "image",
- "ketcher-core",
- "ketcher-indigo",
+ "ketch-core",
+ "ketch-indigo",
  "nazuchem",
  "png 0.18.1",
  "resvg",
@@ -1879,18 +1879,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "ketcher-core"
-version = "0.3.1"
+name = "ketch-core"
+version = "0.4.0"
 dependencies = [
  "serde_json",
  "ttf-parser",
 ]
 
 [[package]]
-name = "ketcher-indigo"
-version = "0.3.1"
+name = "ketch-indigo"
+version = "0.4.0"
 dependencies = [
- "ketcher-core",
+ "ketch-core",
  "libloading",
 ]
 

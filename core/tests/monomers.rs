@@ -3,17 +3,17 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use ketcher_core::edit::Selection;
-use ketcher_core::editor::{Editor, Pointer, Request, Tool};
-use ketcher_core::geom::{Vec2, v2};
-use ketcher_core::ket;
-use ketcher_core::model::{Id, Struct};
-use ketcher_core::monomers::{Class, Kinds, Library};
-use ketcher_core::scene::{Item, Options};
+use ketch_core::edit::Selection;
+use ketch_core::editor::{Editor, Pointer, Request, Tool};
+use ketch_core::geom::{Vec2, v2};
+use ketch_core::ket;
+use ketch_core::model::{Id, Struct};
+use ketch_core::monomers::{Class, Kinds, Library};
+use ketch_core::scene::{Item, Options};
 
 fn piece(alias: &str, class: Class) -> Struct {
     let l = Library::get();
-    let find = |e: &&ketcher_core::monomers::Entry| {
+    let find = |e: &&ketch_core::monomers::Entry| {
         e.alias == alias && e.kind.class == class && !e.is_preset && e.kind.choices == 0
     };
     l.piece(l.entries.iter().find(find).unwrap())

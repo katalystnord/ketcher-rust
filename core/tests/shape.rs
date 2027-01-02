@@ -2,11 +2,11 @@
 
 use std::f64::consts::PI;
 
-use ketcher_core::editor::{Editor, Pointer, Tool};
-use ketcher_core::geom::v2;
-use ketcher_core::model::*;
-use ketcher_core::shape::{Chain, NoShape};
-use ketcher_core::{library, mol};
+use ketch_core::editor::{Editor, Pointer, Tool};
+use ketch_core::geom::v2;
+use ketch_core::model::*;
+use ketch_core::shape::{Chain, NoShape};
+use ketch_core::{library, mol};
 
 fn sugar(group: &str, name: &str) -> Struct {
     let records = mol::read_sdf(library::STRUCTURES);

@@ -4,7 +4,7 @@ use egui::Context;
 
 use super::Dialog;
 use super::parts::{Answer, combo, field, grid, window};
-use crate::app::Ketcher;
+use crate::app::Ketch;
 use crate::error::Result;
 use crate::worker::Purpose;
 use crate::{files, theme};
@@ -18,7 +18,7 @@ pub struct SaveForm {
     pub job: Option<u64>,
 }
 
-pub(super) fn save(app: &mut Ketcher, ctx: &Context, form: &mut SaveForm) -> bool {
+pub(super) fn save(app: &mut Ketch, ctx: &Context, form: &mut SaveForm) -> bool {
     if form.text.is_none() && form.job.is_none() {
         app.start_preview(form);
     }
@@ -88,7 +88,7 @@ pub(super) fn save(app: &mut Ketcher, ctx: &Context, form: &mut SaveForm) -> boo
     answer != Answer::Cancel
 }
 
-pub(super) fn open(app: &mut Ketcher, ctx: &Context, text: &mut String, kind: &mut usize) -> bool {
+pub(super) fn open(app: &mut Ketch, ctx: &Context, text: &mut String, kind: &mut usize) -> bool {
     let mut from_file = false;
     let buttons = &["Add to Canvas", "Cancel", "<Open as New Project"];
     let answer = window(ctx, "Open Structure", 520.0, buttons, !text.trim().is_empty(), |ui| {

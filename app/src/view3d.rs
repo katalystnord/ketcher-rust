@@ -1,9 +1,9 @@
 //! The 3D viewer: turn the structure in space and keep it as it is seen.
 
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Response, Stroke, Vec2, vec2};
-use ketcher_core::elements::element;
-use ketcher_core::geom::v2;
-use ketcher_core::model::{BondKind, BondStereo, Struct};
+use ketch_core::elements::element;
+use ketch_core::geom::v2;
+use ketch_core::model::{BondKind, BondStereo, Struct};
 
 pub const MODES: [&str; 3] = ["Lines", "Balls and Sticks", "Licorice"];
 pub const THEMES: [&str; 2] = ["Light", "Dark"];
@@ -98,7 +98,7 @@ impl View3d {
         let back = if look.dark { Color32::from_gray(0x20) } else { Color32::from_gray(0xcc) };
         painter.rect_filled(rect, 0.0, back);
         let c = center(s);
-        let distance = |a: &ketcher_core::model::Atom| {
+        let distance = |a: &ketch_core::model::Atom| {
             let d = [a.pos.x - c[0], a.pos.y - c[1], a.z - c[2]];
             dot(d, d).sqrt()
         };
@@ -224,7 +224,7 @@ fn color(label: &str, dark: bool) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ketcher_core::mol;
+    use ketch_core::mol;
 
     #[test]
     fn half_a_turn_swaps_sides_and_wedges_and_a_whole_one_nothing() {

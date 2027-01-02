@@ -2,13 +2,13 @@
 
 use std::collections::BTreeSet;
 
-use ketcher_core::model::{Id, Struct};
-use ketcher_core::monomers::{Class, Kinds, Library};
-use ketcher_core::strands::{Cell, Sort};
+use ketch_core::model::{Id, Struct};
+use ketch_core::monomers::{Class, Kinds, Library};
+use ketch_core::strands::{Cell, Sort};
 
 fn piece(alias: &str, class: Class) -> Struct {
     let l = Library::get();
-    let find = |e: &&ketcher_core::monomers::Entry| {
+    let find = |e: &&ketch_core::monomers::Entry| {
         e.alias == alias && e.kind.class == class && !e.is_preset && e.kind.choices == 0
     };
     l.piece(l.entries.iter().find(find).unwrap())
@@ -189,7 +189,7 @@ fn typing_letters_builds_a_chain() {
     let mut before = None;
     for c in "ACG".chars() {
         let (_, node) = s
-            .insert_letter(c, before.as_ref(), None, ketcher_core::strands::Typing::Rna, library)
+            .insert_letter(c, before.as_ref(), None, ketch_core::strands::Typing::Rna, library)
             .unwrap();
         before = Some(node);
     }
@@ -200,12 +200,12 @@ fn typing_letters_builds_a_chain() {
     // One typed in the middle takes a phosphate of its own.
     let nodes = s.sequences(&Kinds::of(&s));
     let (a, b) = (nodes[0][0].clone(), nodes[0][1].clone());
-    s.insert_letter('U', Some(&a), Some(&b), ketcher_core::strands::Typing::Rna, library).unwrap();
+    s.insert_letter('U', Some(&a), Some(&b), ketch_core::strands::Typing::Rna, library).unwrap();
     assert_eq!(rows(&s), [["AUCG".to_string(), String::new()]]);
 
     let mut s = Struct::default();
     let (_, node) =
-        s.insert_letter('a', None, None, ketcher_core::strands::Typing::Peptide, library).unwrap();
+        s.insert_letter('a', None, None, ketch_core::strands::Typing::Peptide, library).unwrap();
     assert_eq!(node.letter, "A");
     assert_eq!(s.monomers.len(), 1);
 }
@@ -221,7 +221,7 @@ fn a_chain_is_read_after_the_one_a_side_connection_leaves() {
     for (at, y) in [(0, 0.0), (1, 30.0), (2, 10.0)] {
         for m in chains[at] {
             let pos = s.monomers.get(*m).unwrap().pos;
-            s.monomers.get_mut(*m).unwrap().pos = ketcher_core::geom::v2(pos.x, y);
+            s.monomers.get_mut(*m).unwrap().pos = ketch_core::geom::v2(pos.x, y);
         }
     }
     // The chain at the foot hangs off the first one.
@@ -301,7 +301,7 @@ fn hydrogen_bonds_of_strands_go_and_come_back() {
 }
 
 fn key(alias: &str, class: Class) -> Option<String> {
-    let fits = |e: &&ketcher_core::monomers::Entry| {
+    let fits = |e: &&ketch_core::monomers::Entry| {
         e.alias == alias && e.kind.class == class && !e.is_preset && e.kind.choices == 0
     };
     Library::get().entries.iter().find(fits).map(|e| e.key.clone())
@@ -334,7 +334,7 @@ fn a_nucleoside_gets_the_phosphate_it_lacks() {
     let library = Library::get();
     let mut s = rna("A");
     let phosphate = s.monomers.iter().find(|(_, m)| m.alias == "P").unwrap().0;
-    s.delete(&[ketcher_core::scene::Item::Monomer(phosphate)].into());
+    s.delete(&[ketch_core::scene::Item::Monomer(phosphate)].into());
     let letters = s.letters_of(&all(&s));
     assert_eq!(letters.nodes[0].sort, Sort::Nucleoside);
     s.rebuild(&letters.nodes, &[None, None, key("P", Class::Phosphate)], true, library);
@@ -348,7 +348,7 @@ fn a_letter_goes_in_both_strands() {
     s.add_antisense(&all(&s), false, library);
     let blocks = s.blocks(&Kinds::of(&s));
     let [left, right] = [0, 1].map(|i| [0, 1].map(|row| blocks[0].columns[i][row].node()));
-    let how = ketcher_core::strands::Typing::Rna;
+    let how = ketch_core::strands::Typing::Rna;
     s.insert_in_sync('G', left, right, how, library).unwrap();
     assert_eq!(rows(&s), [["AGCp".to_string(), "UCGp".to_string()]]);
     assert_eq!(s.links.values().filter(|l| l.is_hydrogen()).count(), 3);

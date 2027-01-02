@@ -3,7 +3,7 @@
 use egui::{Context, Ui, vec2};
 
 use super::parts::{APPLY, Answer, combo, grid, row, window};
-use crate::app::Ketcher;
+use crate::app::Ketch;
 use crate::error::{Error, Result};
 use crate::settings::{self, JOURNAL_STYLES, Settings};
 use crate::theme;
@@ -143,7 +143,7 @@ fn load_settings(s: &mut Settings) -> Result<()> {
 }
 
 pub(super) fn settings(
-    app: &mut Ketcher,
+    app: &mut Ketch,
     ctx: &Context,
     form: &mut Settings,
     tab: &mut usize,

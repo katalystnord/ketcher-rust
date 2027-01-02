@@ -3,16 +3,16 @@
 use std::collections::{BTreeMap, HashMap};
 
 use egui::{Color32, Context, Ui, vec2};
-use ketcher_core::edit::Template;
-use ketcher_core::editor::Tool;
-use ketcher_core::geom::{Rect, Vec2, v2};
-use ketcher_core::model::{Id, SGroupKind, Struct};
-use ketcher_core::scene::{Options, Scene};
-use ketcher_core::{library, mol};
+use ketch_core::edit::Template;
+use ketch_core::editor::Tool;
+use ketch_core::geom::{Rect, Vec2, v2};
+use ketch_core::model::{Id, SGroupKind, Struct};
+use ketch_core::scene::{Options, Scene};
+use ketch_core::{library, mol};
 use std::rc::Rc;
 
 use super::parts::{Answer, field, grid, window};
-use crate::app::{Ketcher, chevron};
+use crate::app::{Ketch, chevron};
 use crate::canvas::{self, View};
 use crate::error::Result;
 use crate::theme;
@@ -110,7 +110,7 @@ impl TemplateForm {
         TemplateForm { tab, search: String::new() }
     }
 
-    pub(super) fn show(&mut self, app: &mut Ketcher, ctx: &Context) -> bool {
+    pub(super) fn show(&mut self, app: &mut Ketch, ctx: &Context) -> bool {
         let mut picked = None;
         let answer = window(ctx, "Structure Library", 564.0, &["Close"], true, |ui| {
             let height = (ctx.content_rect().height() - 260.0).clamp(120.0, 420.0);
@@ -205,7 +205,7 @@ fn library_group(ui: &mut Ui, name: &str, count: usize, search: bool) -> bool {
 /// are joined along; either can be clicked.
 fn attachment_picture(
     ui: &mut Ui,
-    app: &mut Ketcher,
+    app: &mut Ketch,
     mol: &Struct,
     scene: &Scene,
     o: &Options,
@@ -238,7 +238,7 @@ fn attachment_picture(
     let near_atom = mol.atoms.iter().map(|(id, a)| (a.pos.dist(p), id));
     let near_atom = near_atom.min_by(|a, b| a.0.total_cmp(&b.0)).filter(|(d, _)| *d < 0.6);
     let near_bond = mol.bonds.iter().map(|(id, b)| {
-        (ketcher_core::geom::dist_to_segment(p, mol.pos(b.begin), mol.pos(b.end)), id)
+        (ketch_core::geom::dist_to_segment(p, mol.pos(b.begin), mol.pos(b.end)), id)
     });
     let near_bond = near_bond.min_by(|a, b| a.0.total_cmp(&b.0)).filter(|(d, _)| *d < 0.3);
     match (near_atom, near_bond) {
@@ -249,7 +249,7 @@ fn attachment_picture(
     }
 }
 
-fn template_cell(ui: &mut Ui, app: &mut Ketcher, tab: usize, i: usize) -> bool {
+fn template_cell(ui: &mut Ui, app: &mut Ketch, tab: usize, i: usize) -> bool {
     let name = app.libraries.get(tab)[i].name.clone();
     let (rect, r) = ui.allocate_exact_size(vec2(122.0, 118.0), egui::Sense::click());
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
@@ -280,7 +280,7 @@ fn template_cell(ui: &mut Ui, app: &mut Ketcher, tab: usize, i: usize) -> bool {
 }
 
 pub(super) fn save_template(
-    app: &mut Ketcher,
+    app: &mut Ketch,
     ctx: &Context,
     name: &mut String,
     atom: &mut Option<Id>,

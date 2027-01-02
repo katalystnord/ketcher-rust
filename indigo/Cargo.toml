@@ -1,5 +1,5 @@
 [package]
-name = "ketcher-indigo"
+name = "ketch-indigo"
 description = "EPAM's Indigo chemistry library, called the way Ketcher calls it"
 version.workspace = true
 edition.workspace = true
@@ -12,7 +12,7 @@ authors.workspace = true
 libloading = "0.8"
 
 [dev-dependencies]
-ketcher-core = { path = "../core" }
+ketch-core = { path = "../core" }
 
 [lints]
 workspace = true

@@ -1,9 +1,9 @@
 //! Monomers and presets of the library in the place of letters.
 
-use ketcher_core::model::Struct;
-use ketcher_core::monomers::{Class, Entry, Kinds, Library};
-use ketcher_core::replace::Swap;
-use ketcher_core::strands::{Node, Typing};
+use ketch_core::model::Struct;
+use ketch_core::monomers::{Class, Entry, Kinds, Library};
+use ketch_core::replace::Swap;
+use ketch_core::strands::{Node, Typing};
 
 fn typed(text: &str, how: Typing) -> Struct {
     let (mut s, library) = (Struct::default(), Library::get());

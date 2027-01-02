@@ -1,10 +1,10 @@
 //! Names of folded groups: lowered counts, and turned around on the left.
 
-use ketcher_core::editor::*;
-use ketcher_core::geom::{Rect, Vec2, v2};
-use ketcher_core::library;
-use ketcher_core::model::*;
-use ketcher_core::scene::{Form, Item, Mark, Options, Scene};
+use ketch_core::editor::*;
+use ketch_core::geom::{Rect, Vec2, v2};
+use ketch_core::library;
+use ketch_core::model::*;
+use ketch_core::scene::{Form, Item, Mark, Options, Scene};
 
 /// A carbon with this group of the library on a bond in this direction.
 fn bonded(name: &str, dir: Vec2) -> Struct {

@@ -2,9 +2,9 @@
 //! monomers go in a row. Sizes are Ketcher's, for a scale of 40 pixels.
 
 use egui::{Align2, Color32, FontId, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
-use ketcher_core::geom::v2;
+use ketch_core::geom::v2;
 
-use crate::app::Ketcher;
+use crate::app::Ketch;
 use crate::theme;
 
 const HEIGHT: f32 = 28.0;
@@ -21,7 +21,7 @@ pub fn whole_line(count: usize) -> usize {
     ((count.min(MOST) + EVERY / 2) / EVERY).max(1) * EVERY
 }
 
-impl Ketcher {
+impl Ketch {
     fn row_length(&self) -> usize {
         if self.is_sequence() { self.panel.rows[1] } else { self.per_row() }
     }

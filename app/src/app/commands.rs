@@ -1,19 +1,19 @@
 //! Buttons and shortcuts, and what each of them does.
 
 use egui::{Context, Event, Key, Modifiers};
-use ketcher_core::create::Draft;
-use ketcher_core::editor::{SelectMode, Tool};
-use ketcher_core::elements::element;
-use ketcher_core::geom::{Vec2, v2};
-use ketcher_core::ket;
-use ketcher_core::model::{Atom, BondKind, BondStereo, Brackets, ShapeMode, Struct};
-use ketcher_core::polymer;
-use ketcher_core::scene::Item;
-use ketcher_core::shape::Chain;
-use ketcher_core::topology::Topology;
-use ketcher_indigo::{Action, Format, Input};
+use ketch_core::create::Draft;
+use ketch_core::editor::{SelectMode, Tool};
+use ketch_core::elements::element;
+use ketch_core::geom::{Vec2, v2};
+use ketch_core::ket;
+use ketch_core::model::{Atom, BondKind, BondStereo, Brackets, ShapeMode, Struct};
+use ketch_core::polymer;
+use ketch_core::scene::Item;
+use ketch_core::shape::Chain;
+use ketch_core::topology::Topology;
+use ketch_indigo::{Action, Format, Input};
 
-use super::Ketcher;
+use super::Ketch;
 use crate::create::CreateForm;
 use crate::dialogs::{Dialog, TemplateForm};
 use crate::error::Error;
@@ -348,7 +348,7 @@ pub fn commands() -> Vec<&'static str> {
     out
 }
 
-impl Ketcher {
+impl Ketch {
     pub fn choose(&mut self, tool: Tool) {
         self.editor.choose(tool);
     }

@@ -1,14 +1,14 @@
 //! The menu of a right click on the canvas.
 
 use egui::{Sense, Stroke, Ui, vec2};
-use ketcher_core::arrange::Arrange;
-use ketcher_core::create::Draft;
-use ketcher_core::edit::Selection;
-use ketcher_core::editor::{Request, Tool};
-use ketcher_core::model::{Id, SGroup, SGroupKind};
-use ketcher_core::scene::{Color, Item};
+use ketch_core::arrange::Arrange;
+use ketch_core::create::Draft;
+use ketch_core::edit::Selection;
+use ketch_core::editor::{Request, Tool};
+use ketch_core::model::{Id, SGroup, SGroupKind};
+use ketch_core::scene::{Color, Item};
 
-use super::Ketcher;
+use super::Ketch;
 use crate::canvas;
 use crate::dialogs::{self, Dialog};
 
@@ -24,7 +24,7 @@ const HIGHLIGHTS: [(&str, Color); 8] = [
     ("Magenta", [0xff, 0x00, 0xff]),
 ];
 
-impl Ketcher {
+impl Ketch {
     pub(super) fn context_menu(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let mut ask: Option<Request> = None;

@@ -577,7 +577,7 @@ pub fn write(s: &Struct) -> Result<String> {
 }
 
 fn header(name: &str) -> String {
-    format!("{}\n  Ketcher                 2D 1   1.00000     0.00000     0\n\n", name.trim())
+    format!("{}\n  Ketch                   2D 1   1.00000     0.00000     0\n\n", name.trim())
 }
 
 /// The most atoms or bonds that fit the three columns of a counts line.
@@ -920,7 +920,7 @@ pub fn write_rxn(s: &Struct) -> Result<String> {
         sides[side].push(part);
     }
     let count = |i: usize| sides[i].len();
-    let mut out = format!("$RXN\n{}\n  Ketcher\n\n{:3}{:3}", s.name, count(0), count(1));
+    let mut out = format!("$RXN\n{}\n  Ketch\n\n{:3}{:3}", s.name, count(0), count(1));
     if count(2) > 0 {
         write!(out, "{:3}", count(2)).unwrap();
     }

@@ -1,11 +1,11 @@
 //! Monomers shown as the atoms they are made of.
 
-use ketcher_core::model::Struct;
-use ketcher_core::monomers::{Class, Library};
+use ketch_core::model::Struct;
+use ketch_core::monomers::{Class, Library};
 
 fn piece(alias: &str, class: Class) -> Struct {
     let l = Library::get();
-    let find = |e: &&ketcher_core::monomers::Entry| {
+    let find = |e: &&ketch_core::monomers::Entry| {
         e.alias == alias && e.kind.class == class && !e.is_preset && e.kind.choices == 0
     };
     l.piece(l.entries.iter().find(find).unwrap())
@@ -46,7 +46,7 @@ fn a_bond_takes_the_leaving_groups_away() {
     assert_eq!(first.atoms.atoms.len(), 6);
     assert_eq!(second.atoms.atoms.len(), 6);
     // Each sits where its monomer is.
-    let near = |s: &Struct, drawn: &ketcher_core::expand::Drawn, id| {
+    let near = |s: &Struct, drawn: &ketch_core::expand::Drawn, id| {
         let at = s.monomers.get(id).unwrap().pos;
         drawn.atoms.atoms.values().all(|a| (a.pos - at).len() < 3.0)
     };
@@ -64,8 +64,8 @@ fn the_flag_says_which_monomers_are_drawn_out() {
     assert_eq!(shown.len(), 1);
     assert!(shown.contains_key(&ids[1]));
     // It survives being written to a file and read back.
-    let text = ketcher_core::ket::write(&s);
-    let back = ketcher_core::ket::read(&text).unwrap();
+    let text = ketch_core::ket::write(&s);
+    let back = ketch_core::ket::read(&text).unwrap();
     let ids: Vec<_> = back.monomers.ids().collect();
     assert!(back.is_expanded(ids[1]) && !back.is_expanded(ids[0]));
     s.set_monomer_expanded(ids[1], false);
@@ -74,8 +74,8 @@ fn the_flag_says_which_monomers_are_drawn_out() {
 
 #[test]
 fn a_monomer_shown_as_atoms_is_picked_up_by_its_atoms() {
-    use ketcher_core::editor::{Editor, Pointer, SelectMode, Tool};
-    use ketcher_core::scene::Item;
+    use ketch_core::editor::{Editor, Pointer, SelectMode, Tool};
+    use ketch_core::scene::Item;
 
     let mut e = Editor::default();
     e.edit(|s| *s = peptide("AC"));
@@ -91,7 +91,7 @@ fn a_monomer_shown_as_atoms_is_picked_up_by_its_atoms() {
         .atoms
         .values()
         .max_by(|a, b| {
-            let of = |p: ketcher_core::geom::Vec2| p.dist(e.doc.monomers.get(ids[0]).unwrap().pos);
+            let of = |p: ketch_core::geom::Vec2| p.dist(e.doc.monomers.get(ids[0]).unwrap().pos);
             of(a.pos).total_cmp(&of(b.pos))
         })
         .unwrap()

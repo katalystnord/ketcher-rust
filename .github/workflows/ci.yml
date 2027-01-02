@@ -36,14 +36,14 @@ jobs:
         shell: bash
       - run: cargo test --release --workspace --no-fail-fast
         env:
-          KETCHER_ENGINE: ${{ github.workspace }}/engine
+          KETCH_ENGINE: ${{ github.workspace }}/engine
           KETCHER_DIR: ${{ github.workspace }}/ketcher-upstream
       - uses: actions/upload-artifact@v7
         with:
-          name: ketcher-rust-${{ matrix.os }}
+          name: ketch-${{ matrix.os }}
           path: |
-            target/release/ketcher
-            target/release/ketcher.exe
+            target/release/ketch
+            target/release/ketch.exe
             engine
 
   # Built on an old system, so that it runs on newer ones.
@@ -54,21 +54,21 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y squashfs-tools
       - run: python3 scripts/fetch-engine.py
-      - run: cargo build --release -p ketcher
+      - run: cargo build --release -p ketch
       - run: python3 scripts/appimage.py
       - run: python3 scripts/deb.py
       # Installed where nothing is yet, to see that it asks for all it needs.
       - run: >
           docker run --rm -v "$PWD/target:/in:ro" debian:12 sh -c
           'apt-get update -qq && apt-get install -y -qq --no-install-recommends /in/*.deb
-          && ! ldd /usr/bin/ketcher-rust /usr/lib/ketcher-rust/libindigo.so | grep "not found"'
+          && ! ldd /usr/bin/ketch /usr/lib/ketch/libindigo.so | grep "not found"'
       - uses: actions/upload-artifact@v7
         with:
-          name: ketcher-rust-appimage
+          name: ketch-appimage
           path: target/*.AppImage
       - uses: actions/upload-artifact@v7
         with:
-          name: ketcher-rust-deb
+          name: ketch-deb
           path: target/*.deb
 
   lint:

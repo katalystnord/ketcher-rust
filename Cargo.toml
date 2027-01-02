@@ -8,11 +8,11 @@ exclude = ["vendor"]
 nazuchem-kernel = { path = "vendor/nazuchem-kernel" }
 
 [workspace.package]
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.93"
 license = "Apache-2.0"
-repository = "https://github.com/katalystnord/ketcher-rust"
+repository = "https://github.com/katalystnord/ketch"
 authors = ["Katalyst Nord"]
 
 [profile.dev.package."*"]

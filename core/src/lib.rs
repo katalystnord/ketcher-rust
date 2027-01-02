@@ -1,4 +1,4 @@
-//! Headless core of Ketcher in Rust: model, chemistry rules, file formats,
+//! Headless core of Ketch: model, chemistry rules, file formats,
 //! editing and drawing. Nothing in here knows about a window.
 
 pub mod arrange;

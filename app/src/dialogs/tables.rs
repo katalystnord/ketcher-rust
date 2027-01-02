@@ -1,13 +1,13 @@
 //! The periodic table and the table of generic groups.
 
 use egui::{Color32, Context, RichText, Ui, vec2};
-use ketcher_core::elements::{ELEMENTS, Element, element};
-use ketcher_core::generics::GENERICS;
-use ketcher_core::geom::Vec2;
-use ketcher_core::model::{Atom, AtomList};
+use ketch_core::elements::{ELEMENTS, Element, element};
+use ketch_core::generics::GENERICS;
+use ketch_core::geom::Vec2;
+use ketch_core::model::{Atom, AtomList};
 
 use super::parts::{Answer, window};
-use crate::app::Ketcher;
+use crate::app::Ketch;
 use crate::theme;
 
 /// Its buttons: place, note, whether that is above, and labels.
@@ -146,7 +146,7 @@ fn shade(kind: &str) -> Color32 {
 }
 
 pub(super) fn periodic(
-    app: &mut Ketcher,
+    app: &mut Ketch,
     ctx: &Context,
     kind: &mut usize,
     chosen: &mut Vec<&'static str>,
@@ -243,7 +243,7 @@ pub(super) fn periodic(
     answer == Answer::Stay
 }
 
-pub(super) fn extended(app: &mut Ketcher, ctx: &Context) -> bool {
+pub(super) fn extended(app: &mut Ketch, ctx: &Context) -> bool {
     let mut picked = None;
     let answer = window(ctx, "Extended Table", 390.0, &["Close"], true, |ui| {
         picked = generics_table(ui);

@@ -3,12 +3,12 @@
 use std::collections::BTreeSet;
 
 use egui::{Context, vec2};
-use ketcher_core::model::Id;
-use ketcher_core::polymer::{Chain, Part};
-use ketcher_indigo::{Action, Properties};
+use ketch_core::model::Id;
+use ketch_core::polymer::{Chain, Part};
+use ketch_indigo::{Action, Properties};
 
 use super::parts::{APPLY, Answer, combo, grid, row, window};
-use crate::app::Ketcher;
+use crate::app::Ketch;
 use crate::names::Names;
 use crate::theme;
 use crate::worker::{Output, Purpose};
@@ -54,7 +54,7 @@ fn round(text: &str, places: usize) -> String {
     out
 }
 
-fn run_check(app: &mut Ketcher, on: [bool; 12]) {
+fn run_check(app: &mut Ketch, on: [bool; 12]) {
     let chosen = |name: &str| CHECKS.iter().zip(on).any(|(c, on)| on && c.0 == name);
     let e = &app.editor;
     // Ketcher looks at these two itself.
@@ -79,7 +79,7 @@ fn run_check(app: &mut Ketcher, on: [bool; 12]) {
         .map(|(c, _)| c.0)
         .collect();
     let what = what.join(";");
-    let (ket, set) = (ketcher_core::ket::write(&app.editor.doc), app.settings.engine());
+    let (ket, set) = (ketch_core::ket::write(&app.editor.doc), app.settings.engine());
     app.worker.run(Purpose::Check, move |e| {
         if what.is_empty() {
             return Ok(Output::Text("{}".into()));
@@ -101,7 +101,7 @@ pub fn check_results(own: &[(String, String)], json: &str) -> Vec<(String, Strin
 }
 
 pub(super) fn check(
-    app: &mut Ketcher,
+    app: &mut Ketch,
     ctx: &Context,
     on: &mut [bool; 12],
     results: &mut Option<Vec<(String, String)>>,
@@ -245,7 +245,7 @@ pub(super) fn chains(
     answer == Answer::Stay
 }
 
-pub(super) fn automap(app: &mut Ketcher, ctx: &Context, mode: &mut usize) -> bool {
+pub(super) fn automap(app: &mut Ketch, ctx: &Context, mode: &mut usize) -> bool {
     let answer = window(ctx, "Reaction Auto-Mapping", 300.0, APPLY, true, |ui| {
         grid(ui, "automap", |ui| combo(ui, "Mode", mode, &AUTOMAP));
         Answer::Stay

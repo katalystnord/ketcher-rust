@@ -1,12 +1,12 @@
 //! Choosing among the structures of a PowerPoint file.
 
 use egui::{Color32, Context, Ui, vec2};
-use ketcher_core::geom::{Rect, v2};
-use ketcher_core::model::Struct;
-use ketcher_core::scene::Scene;
+use ketch_core::geom::{Rect, v2};
+use ketch_core::model::Struct;
+use ketch_core::scene::Scene;
 
 use super::parts::{Answer, window};
-use crate::app::Ketcher;
+use crate::app::Ketch;
 use crate::canvas::{self, View};
 use crate::error::Result;
 use crate::theme;
@@ -30,7 +30,7 @@ impl SlidesForm {
     }
 
     /// Take what Indigo made of one.
-    pub fn arrived(&mut self, app: &Ketcher, job: u64, result: Result<Struct>) {
+    pub fn arrived(&mut self, app: &Ketch, job: u64, result: Result<Struct>) {
         if let Some((_, i)) = self.job.take_if(|j| j.0 == job) {
             self.read[i] = Some(result.map(|s| {
                 let scene = Scene::new(&s, &app.editor.options);
@@ -39,7 +39,7 @@ impl SlidesForm {
         }
     }
 
-    pub(super) fn show(&mut self, app: &mut Ketcher, ctx: &Context) -> bool {
+    pub(super) fn show(&mut self, app: &mut Ketch, ctx: &Context) -> bool {
         let i = self.chosen;
         if self.job.is_none() && self.read.get(i).is_some_and(Option::is_none) {
             self.job = Some((app.read_slide(&self.files[i]), i));
@@ -92,7 +92,7 @@ impl SlidesForm {
 /// A structure that is being read, what came of it, or why not.
 pub(super) fn picture(
     ui: &mut Ui,
-    app: &mut Ketcher,
+    app: &mut Ketch,
     size: egui::Vec2,
     read: Option<&Result<(Struct, Scene)>>,
 ) {

@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Align, Color32, FontId, Galley, Stroke, TextBuffer, Ui};
-use ketcher_core::font::Style;
-use ketcher_core::model::{Paragraph, TextRun};
+use ketch_core::font::Style;
+use ketch_core::model::{Paragraph, TextRun};
 
 /// Text and the look of each of its characters.
 #[derive(Debug, Clone, Default)]

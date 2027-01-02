@@ -1,8 +1,8 @@
 //! Ways of bonds between monomers.
 
-use ketcher_core::geom::{Vec2, v2};
-use ketcher_core::model::{Id, Struct};
-use ketcher_core::monomers::{Kinds, Monomer};
+use ketch_core::geom::{Vec2, v2};
+use ketch_core::model::{Id, Struct};
+use ketch_core::monomers::{Kinds, Monomer};
 use serde_json::{Map, Value};
 
 fn monomer(pos: Vec2) -> Monomer {

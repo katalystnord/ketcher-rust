@@ -3,12 +3,12 @@
 use std::collections::BTreeSet;
 
 use egui::{Context, Ui, vec2};
-use ketcher_core::edit::Selection;
-use ketcher_core::geom::Vec2;
-use ketcher_core::model::{Atom, Brackets, Id, RGroup, SGroup, SGroupKind};
+use ketch_core::edit::Selection;
+use ketch_core::geom::Vec2;
+use ketch_core::model::{Atom, Brackets, Id, RGroup, SGroup, SGroupKind};
 
 use super::parts::{self, APPLY, Answer, combo, field, grid, number, row, suggest, window};
-use crate::app::Ketcher;
+use crate::app::Ketch;
 use crate::theme;
 
 pub struct GroupForm {
@@ -93,7 +93,7 @@ impl GroupForm {
         self.group.brackets
     }
 
-    pub(super) fn show(&mut self, app: &mut Ketcher, ctx: &Context) -> bool {
+    pub(super) fn show(&mut self, app: &mut Ketch, ctx: &Context) -> bool {
         let g = &mut self.group;
         let ready = match g.kind {
             SGroupKind::Data => !g.field_name.is_empty() && !g.field_value.is_empty(),
@@ -267,7 +267,7 @@ fn range_is_valid(text: &str) -> bool {
             })
 }
 
-pub(super) fn abbreviation(app: &mut Ketcher, ctx: &Context, group: &mut Id) -> bool {
+pub(super) fn abbreviation(app: &mut Ketch, ctx: &Context, group: &mut Id) -> bool {
     let buttons = &["Remove Abbreviation", "Cancel"];
     let answer = window(ctx, "Edit Abbreviation", 360.0, buttons, true, |ui| {
         ui.label(
@@ -283,7 +283,7 @@ pub(super) fn abbreviation(app: &mut Ketcher, ctx: &Context, group: &mut Id) -> 
 }
 
 pub(super) fn rgroup_label(
-    app: &mut Ketcher,
+    app: &mut Ketch,
     ctx: &Context,
     atom: &mut Option<Id>,
     at: &mut Vec2,
@@ -308,7 +308,7 @@ pub(super) fn rgroup_label(
 }
 
 pub(super) fn rgroup_fragment(
-    app: &mut Ketcher,
+    app: &mut Ketch,
     ctx: &Context,
     atom: &mut Id,
     number: &mut Option<u32>,
@@ -331,12 +331,7 @@ pub(super) fn rgroup_fragment(
     answer == Answer::Stay
 }
 
-pub(super) fn logic(
-    app: &mut Ketcher,
-    ctx: &Context,
-    number: &mut u32,
-    group: &mut RGroup,
-) -> bool {
+pub(super) fn logic(app: &mut Ketch, ctx: &Context, number: &mut u32, group: &mut RGroup) -> bool {
     let fine = range_is_valid(&group.range);
     let others: Vec<u32> = app.editor.doc.rgroups.keys().copied().filter(|n| n != number).collect();
     let answer = window(ctx, "R-Group Logic Condition", 330.0, APPLY, fine, |ui| {
@@ -358,11 +353,11 @@ pub(super) fn logic(
 }
 
 /// How many units to write out.
-pub(super) fn unroll(app: &mut Ketcher, ctx: &Context, group: Id, count: &mut u32) -> bool {
+pub(super) fn unroll(app: &mut Ketch, ctx: &Context, group: Id, count: &mut u32) -> bool {
     let answer = window(ctx, "Write Out Units", 260.0, APPLY, true, |ui| {
         grid(ui, "unroll", |ui| {
             row(ui, "Number of units", |ui| {
-                ui.add(egui::DragValue::new(count).range(1..=ketcher_core::unroll::MOST))
+                ui.add(egui::DragValue::new(count).range(1..=ketch_core::unroll::MOST))
             });
         });
         Answer::Stay

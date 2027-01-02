@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build Ketcher and pack it and engine/ into a .deb in target/.
+"""Build Ketch and pack it and engine/ into a .deb in target/.
 
     python3 scripts/deb.py [PROGRAM]
 
@@ -24,15 +24,17 @@ LIBRARIES = """libgcc-s1 libdbus-1-3 libegl1 libgl1 libwayland-client0
 libwayland-egl1 libx11-6 libx11-xcb1 libxcb1 libxcursor1 libxi6
 libxkbcommon0 libxkbcommon-x11-0 libxrender1""".split()
 
-CONTROL = """Package: ketcher-rust
+CONTROL = """Package: ketch
 Version: {version}
 Section: science
 Priority: optional
 Architecture: amd64
 Maintainer: Katalyst Nord <katalystnord@users.noreply.github.com>
-Homepage: https://github.com/katalystnord/ketcher-rust
+Homepage: https://github.com/katalystnord/ketch
 Installed-Size: {size}
 Depends: libc6 (>= {glibc}), {libraries}
+Replaces: ketcher-rust
+Conflicts: ketcher-rust
 Recommends: xdg-desktop-portal | zenity
 Description: chemical structure editor
  Draws molecules, reactions, polymers and macromolecules, and works offline.
@@ -43,8 +45,8 @@ Description: chemical structure editor
 """
 
 COPYRIGHT = """Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: Ketcher in Rust
-Source: https://github.com/katalystnord/ketcher-rust
+Upstream-Name: Ketch
+Source: https://github.com/katalystnord/ketch
 Comment: What comes from others is in the file NOTICE beside this one.
 
 Files: *
@@ -52,7 +54,7 @@ Copyright: 2026 Katalyst Nord
            2018 EPAM Systems
 License: Apache-2.0
 
-Files: usr/bin/ketcher-rust
+Files: usr/bin/ketch
 Copyright: 2010 Google Corporation
            2012 Red Hat, Inc.
 License: OFL-1.1
@@ -81,8 +83,8 @@ def main():
         program = pathlib.Path(sys.argv[1])
     else:
         # Or else an old program would go into the package unnoticed.
-        subprocess.run(["cargo", "build", "--release", "-p", "ketcher"], cwd=ROOT, check=True)
-        program = ROOT / "target/release/ketcher"
+        subprocess.run(["cargo", "build", "--release", "-p", "ketch"], cwd=ROOT, check=True)
+        program = ROOT / "target/release/ketch"
     engine = [ROOT / "engine" / f"lib{n}.so" for n in ("indigo", "indigo-inchi")]
     for file in [program, *engine]:
         if not file.is_file():
@@ -98,22 +100,21 @@ def main():
         file.write_bytes(content if isinstance(content, bytes) else content.encode())
         file.chmod(mode)
 
-    put("usr/bin/ketcher-rust", program.read_bytes(), 0o755)
+    put("usr/bin/ketch", program.read_bytes(), 0o755)
     for file in engine:
-        put(f"usr/lib/ketcher-rust/{file.name}", file.read_bytes())
-    put("usr/share/applications/ketcher-rust.desktop",
-        DESKTOP.replace("Exec=ketcher ", "Exec=ketcher-rust "))
-    put("usr/share/icons/hicolor/256x256/apps/ketcher-rust.png",
+        put(f"usr/lib/ketch/{file.name}", file.read_bytes())
+    put("usr/share/applications/ketch.desktop", DESKTOP)
+    put("usr/share/icons/hicolor/256x256/apps/ketch.png",
         (ROOT / "app/assets/icon.png").read_bytes())
-    doc = "usr/share/doc/ketcher-rust"
+    doc = "usr/share/doc/ketch"
     put(f"{doc}/copyright", COPYRIGHT)
     for name in ("NOTICE", "core/data/LICENSE-LiberationSans.txt",
                  "app/data/LICENSE-nazuchem.txt"):
         put(f"{doc}/{pathlib.Path(name).name}", (ROOT / name).read_bytes())
     date = time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime())
     put(f"{doc}/changelog.gz", gzip.compress(
-        f"ketcher-rust ({version}) stable; urgency=medium\n\n"
-        f"  * See https://github.com/katalystnord/ketcher-rust/releases/tag/v{version}\n\n"
+        f"ketch ({version}) stable; urgency=medium\n\n"
+        f"  * See https://github.com/katalystnord/ketch/releases/tag/v{version}\n\n"
         f" -- Katalyst Nord <katalystnord@users.noreply.github.com>  {date}\n".encode()))
 
     files = sorted(f for f in tree.rglob("*") if f.is_file())
@@ -125,7 +126,7 @@ def main():
     for folder in [tree, *(d for d in tree.rglob("*") if d.is_dir())]:
         folder.chmod(0o755)
 
-    out = ROOT / f"target/ketcher-rust_{version}_amd64.deb"
+    out = ROOT / f"target/ketch_{version}_amd64.deb"
     subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", tree, out],
                    check=True, stdout=subprocess.DEVNULL)
     print(out)

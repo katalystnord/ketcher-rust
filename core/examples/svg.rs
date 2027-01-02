@@ -1,6 +1,6 @@
 //! Draw a KET, molfile, RXN or ChemSketch file: `cargo run --example svg -- in.ket out.svg`
 
-use ketcher_core::{ket, mol, scene::Options, sk2, svg};
+use ketch_core::{ket, mol, scene::Options, sk2, svg};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();

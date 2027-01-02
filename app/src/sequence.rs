@@ -3,15 +3,15 @@
 use std::collections::BTreeSet;
 
 use egui::{Color32, Key, Modifiers, Pos2, Stroke, Ui};
-use ketcher_core::edit::Selection;
-use ketcher_core::geom::v2;
-use ketcher_core::model::Id;
-use ketcher_core::monomers::{Entry, Kinds};
-use ketcher_core::replace::Swap;
-use ketcher_core::scene::{Item, Letter, Slot, UNDER, layout};
-use ketcher_core::strands::{Node, Typing, complement};
+use ketch_core::edit::Selection;
+use ketch_core::geom::v2;
+use ketch_core::model::Id;
+use ketch_core::monomers::{Entry, Kinds};
+use ketch_core::replace::Swap;
+use ketch_core::scene::{Item, Letter, Slot, UNDER, layout};
+use ketch_core::strands::{Node, Typing, complement};
 
-use crate::app::Ketcher;
+use crate::app::Ketch;
 use crate::chains::ChainChange;
 use crate::theme;
 
@@ -50,7 +50,7 @@ impl Default for Sequencing {
 
 pub const TYPINGS: [Typing; 3] = [Typing::Rna, Typing::Dna, Typing::Peptide];
 
-impl Ketcher {
+impl Ketch {
     pub fn is_sequence(&self) -> bool {
         self.is_macro && self.panel.layout == 2
     }
@@ -494,7 +494,7 @@ impl Ketcher {
         self.layout_now();
         let view = self.view();
         let scale = self.editor.options.scale as f32 / 40.0;
-        let at = |p: ketcher_core::geom::Vec2| view.pos(p * f64::from(scale));
+        let at = |p: ketch_core::geom::Vec2| view.pos(p * f64::from(scale));
         for l in &self.sequencing.letters {
             let on = self.editor.selection.contains(&Item::Monomer(l.node.first));
             let first = Item::Monomer(l.node.first);

@@ -8,23 +8,23 @@ use std::time::{Duration, Instant};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use ketcher::app::{Ketcher, screen_of_atom, screen_of_group, screen_of_monomer};
-use ketcher::dialogs::Dialog;
-use ketcher::names::{Name, Names};
-use ketcher::worker::Purpose;
-use ketcher_core::editor::Tool;
-use ketcher_core::geom::v2;
-use ketcher_core::model::{Arrow, ArrowMode, Atom, Bond, BondKind, BondStereo, Brackets, Id};
-use ketcher_core::monomers::{Class, Entry};
-use ketcher_core::scene::Item;
+use ketch::app::{Ketch, screen_of_atom, screen_of_group, screen_of_monomer};
+use ketch::dialogs::Dialog;
+use ketch::names::{Name, Names};
+use ketch::worker::Purpose;
+use ketch_core::editor::Tool;
+use ketch_core::geom::v2;
+use ketch_core::model::{Arrow, ArrowMode, Atom, Bond, BondKind, BondStereo, Brackets, Id};
+use ketch_core::monomers::{Class, Entry};
+use ketch_core::scene::Item;
 
-type Window = Harness<'static, Ketcher>;
+type Window = Harness<'static, Ketch>;
 
 fn window() -> Window {
     let mut h = Harness::builder()
         .with_size(vec2(1200.0, 800.0))
         .with_step_dt(1.0 / 60.0)
-        .build_eframe(|cc| Ketcher::new(&cc.egui_ctx, None));
+        .build_eframe(|cc| Ketch::new(&cc.egui_ctx, None));
     // Pictures would go to the real clipboard.
     h.state_mut().settings.copy_format = 2;
     h.run_steps(3);
@@ -226,15 +226,15 @@ fn double_click_edits_an_atom() {
 
 #[test]
 fn every_button_has_an_icon() {
-    for id in ketcher::app::buttons() {
-        assert!(ketcher::icons::icon(id).is_some(), "no icon for {id}");
+    for id in ketch::app::buttons() {
+        assert!(ketch::icons::icon(id).is_some(), "no icon for {id}");
     }
 }
 
 /// Every command, and every window that opens, on an empty and a full canvas.
 #[test]
 fn every_command_runs() {
-    let ids = ketcher::app::commands();
+    let ids = ketch::app::commands();
     assert!(ids.len() > 80);
     for drawn in [false, true] {
         let mut h = window();
@@ -551,7 +551,7 @@ fn writes_formatted_text() {
 fn the_extended_table_shows_every_generic_atom() {
     let mut h = window();
     run(&mut h, "extended-table");
-    for (label, _) in ketcher_core::generics::GENERICS.iter().flat_map(|g| g.items) {
+    for (label, _) in ketch_core::generics::GENERICS.iter().flat_map(|g| g.items) {
         assert!(h.query_all_by_label(label).count() > 0, "{label} is missing");
     }
     press_button(&mut h, "ACY");
@@ -641,7 +641,7 @@ fn unclear_bonds_are_asked_about() {
 /// Every format of polymers goes in and out through the real library.
 #[test]
 fn sequences_are_read_and_written() {
-    use ketcher::files::{OPENS, SAVES};
+    use ketch::files::{OPENS, SAVES};
     let mut h = window();
     let cases = [
         ("Detect automatically", "PEPTIDE1{A.C.[dA]}$$$$V2.0", "HELM", 3),
@@ -694,7 +694,7 @@ fn a_new_monomer_can_be_used_in_sequences() {
     press_button(&mut h, "Create Monomer");
     press_button(&mut h, "Submit");
     let Some(Dialog::Create(form)) = &mut h.state_mut().dialog else { panic!("it went away") };
-    form.about.class = Some(ketcher_core::monomers::Class::Peptide);
+    form.about.class = Some(ketch_core::monomers::Class::Peptide);
     (form.about.code, form.about.analog) = ("MyCys".into(), "C".into());
     let part = &form.draft.part;
     let find = |label: &str| {
@@ -719,7 +719,7 @@ fn a_new_monomer_can_be_used_in_sequences() {
     assert!(h.state().dialog.is_none(), "it is not known to Indigo");
     assert_eq!(h.state().editor.doc.monomers.len(), 3);
     let Dialog::Save(mut form) = Dialog::save() else { unreachable!() };
-    form.format = ketcher::files::SAVES.iter().position(|s| s.0 == "HELM").unwrap();
+    form.format = ketch::files::SAVES.iter().position(|s| s.0 == "HELM").unwrap();
     h.state_mut().dialog = Some(Dialog::Save(form));
     h.run_steps(3);
     wait(&mut h);
@@ -738,7 +738,7 @@ fn a_nucleotide_is_marked_and_kept_as_a_preset() {
         return;
     }
     run(&mut h, "create-monomer");
-    let form = |h: &mut Window, f: &dyn Fn(&mut ketcher::create::CreateForm)| {
+    let form = |h: &mut Window, f: &dyn Fn(&mut ketch::create::CreateForm)| {
         let Some(Dialog::Create(form)) = &mut h.state_mut().dialog else { panic!("no form") };
         f(form);
     };
@@ -783,7 +783,7 @@ fn a_nucleotide_is_marked_and_kept_as_a_preset() {
 
     // Indigo knows the new monomers.
     let Dialog::Save(mut form) = Dialog::save() else { unreachable!() };
-    form.format = ketcher::files::SAVES.iter().position(|s| s.0 == "HELM").unwrap();
+    form.format = ketch::files::SAVES.iter().position(|s| s.0 == "HELM").unwrap();
     h.state_mut().dialog = Some(Dialog::Save(form));
     h.run_steps(3);
     wait(&mut h);
@@ -809,7 +809,7 @@ fn sequences_are_typed_and_paired() {
     }
     let letters = |h: &Window| {
         let doc = &h.state().editor.doc;
-        let kinds = ketcher_core::monomers::Kinds::of(doc);
+        let kinds = ketch_core::monomers::Kinds::of(doc);
         doc.sequences(&kinds)
             .iter()
             .map(|c| c.iter().map(|n| n.letter.clone()).collect::<String>())
@@ -916,7 +916,7 @@ fn macromolecule_properties_are_shown() {
 /// Settings go to a file with Ketcher's own names, and come back.
 #[test]
 fn settings_travel_through_a_file() {
-    let s = ketcher::settings::Settings {
+    let s = ketch::settings::Settings {
         bond_length: 42.0,
         hydrogen_labels: 1,
         stereo_labels: 2,
@@ -934,12 +934,12 @@ fn settings_travel_through_a_file() {
     assert!(text.contains("\"resetToSelect\": false"), "{text}");
     assert!(text.contains("\"imageResolution\": \"600\""), "{text}");
 
-    let mut back = ketcher::settings::Settings::default();
+    let mut back = ketch::settings::Settings::default();
     back.from_file(&text).unwrap();
     assert_eq!(back, s);
 
     // A file of Ketcher's own, holding only some of the settings.
-    let mut part = ketcher::settings::Settings::default();
+    let mut part = ketch::settings::Settings::default();
     let before = part.clone();
     let written = r#"{"bondLength":55,"resetToSelect":"paste","miewTheme":"dark",
         "stereoLabelStyle":"Off","valence-mode":"biovia-2017","smart-layout":false}"#;
@@ -1029,7 +1029,7 @@ fn a_structure_of_your_own_is_kept_as_a_template() {
     assert_eq!(mine.bond, last_bond);
 
     // And it comes back from the file it is kept in.
-    let mut again = ketcher::dialogs::Libraries::default();
+    let mut again = ketch::dialogs::Libraries::default();
     again.restore(kept);
     assert_eq!(again.get(0).last().unwrap().name, "My ethanol");
 }
@@ -1039,10 +1039,10 @@ fn a_picture_larger_than_the_graphics_card_takes_is_shown() {
     let mut h = window();
     let most = h.ctx.input(|i| i.max_texture_side);
     let size = [most + 1000, 3];
-    let png = ketcher::files::png(size, &vec![200; size[0] * size[1] * 4], 96.0).unwrap();
+    let png = ketch::files::png(size, &vec![200; size[0] * size[1] * 4], 96.0).unwrap();
     let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png);
-    let rect = ketcher_core::geom::Rect::centered(ketcher_core::geom::v2(0.0, 0.0), 8.0, 1.0);
-    let picture = ketcher_core::model::Image { format: "image/png".into(), rect, data };
+    let rect = ketch_core::geom::Rect::centered(ketch_core::geom::v2(0.0, 0.0), 8.0, 1.0);
+    let picture = ketch_core::model::Image { format: "image/png".into(), rect, data };
     h.state_mut().editor.edit(|s| s.images.add(picture.clone()));
     h.run_steps(5);
     // Only what is shown got smaller.
@@ -1056,14 +1056,9 @@ fn a_drawing_with_an_atom_far_away_can_be_opened() {
         for far in [1e6, 1e12, 1e300] {
             let mut h = window();
             h.state_mut().editor.edit(|s| {
-                let atom = |x| ketcher_core::model::Atom::new("C", ketcher_core::geom::v2(x, 0.0));
+                let atom = |x| ketch_core::model::Atom::new("C", ketch_core::geom::v2(x, 0.0));
                 let ends = [0.0, far].map(|x| s.atoms.add(atom(x)));
-                s.bonds.add(ketcher_core::model::Bond::new(
-                    ends[0],
-                    ends[1],
-                    kind,
-                    BondStereo::None,
-                ));
+                s.bonds.add(ketch_core::model::Bond::new(ends[0], ends[1], kind, BondStereo::None));
             });
             h.run_steps(5);
         }
@@ -1072,7 +1067,7 @@ fn a_drawing_with_an_atom_far_away_can_be_opened() {
 
 #[test]
 fn a_settings_file_cannot_ask_for_the_impossible() {
-    let mut s = ketcher::settings::Settings::default();
+    let mut s = ketch::settings::Settings::default();
     let odd = r##"{"bondLength": 1e300, "fontsz": -5, "rotationStep": 0, "hashSpacing": 0,
         "colorOfAbsoluteCenters": "#a\u00e9a\u00e9"}"##;
     s.from_file(odd).unwrap();
@@ -1185,11 +1180,11 @@ fn slides(embedded: &[&[u8]]) -> Vec<u8> {
 
 #[test]
 fn a_structure_is_picked_from_a_powerpoint_file() {
-    let engine = ketcher_indigo::Engine::find().unwrap();
+    let engine = ketch_indigo::Engine::find().unwrap();
     let cdx = |smiles| {
-        let (from, to) = (ketcher_indigo::Input::Auto, ketcher_indigo::Format::CdxBase64);
+        let (from, to) = (ketch_indigo::Input::Auto, ketch_indigo::Format::CdxBase64);
         let ket = engine.open(smiles, from, true, &Vec::new()).unwrap();
-        ketcher::files::from_base64(&engine.convert(&ket, from, to, &Vec::new()).unwrap()).unwrap()
+        ketch::files::from_base64(&engine.convert(&ket, from, to, &Vec::new()).unwrap()).unwrap()
     };
     let file = slides(&[&cdx("CCO"), b"something else", &cdx("c1ccccc1")]);
     let mut h = window();
@@ -1268,7 +1263,7 @@ fn both_strands_are_edited_and_rebuilt_together() {
     h.run_steps(3);
     let rows = |h: &Window| {
         let doc = &h.state().editor.doc;
-        let blocks = doc.blocks(&ketcher_core::monomers::Kinds::of(doc));
+        let blocks = doc.blocks(&ketch_core::monomers::Kinds::of(doc));
         [0, 1].map(|row| {
             let letters = blocks[0].columns.iter().filter_map(|c| c[row].node());
             letters.map(|n| n.letter.as_str()).collect::<String>()
@@ -1295,7 +1290,7 @@ fn both_strands_are_edited_and_rebuilt_together() {
 
     // The first letter gets another base, and so does the one below it.
     let doc = &h.state().editor.doc;
-    let first = doc.sequences(&ketcher_core::monomers::Kinds::of(doc))[0][0].clone();
+    let first = doc.sequences(&ketch_core::monomers::Kinds::of(doc))[0][0].clone();
     h.state_mut().modify_letters(vec![first]);
     h.run_steps(3);
     press_button(&mut h, "Base: A");
@@ -1325,7 +1320,7 @@ fn a_bond_moves_to_other_attachment_points() {
     h.run_steps(3);
     press_button(&mut h, "Reconnect");
     let ends = |h: &Window| h.state().editor.doc.links.values().next().unwrap().ends.clone();
-    let end = |i: usize, p: &str| ketcher_core::monomers::LinkEnd::Monomer(ids[i], p.into());
+    let end = |i: usize, p: &str| ketch_core::monomers::LinkEnd::Monomer(ids[i], p.into());
     assert_eq!(ends(&h), [end(0, "R2"), end(1, "R3")]);
     run(&mut h, "undo");
     assert_eq!(ends(&h), [end(0, "R2"), end(1, "R1")]);
@@ -1443,7 +1438,7 @@ fn the_caret_goes_in_the_lower_strand() {
     h.run_steps(3);
     let rows = |h: &Window| {
         let doc = &h.state().editor.doc;
-        let blocks = doc.blocks(&ketcher_core::monomers::Kinds::of(doc));
+        let blocks = doc.blocks(&ketch_core::monomers::Kinds::of(doc));
         let columns = blocks.iter().flat_map(|b| &b.columns);
         let row = |row: usize| {
             let letters = columns.clone().filter_map(|c| c[row].node());
@@ -1453,7 +1448,7 @@ fn the_caret_goes_in_the_lower_strand() {
     };
     let strands = |h: &Window| {
         let doc = &h.state().editor.doc;
-        doc.sequences(&ketcher_core::monomers::Kinds::of(doc)).len()
+        doc.sequences(&ketch_core::monomers::Kinds::of(doc)).len()
     };
     // In sync, what is typed below is for the lower strand.
     h.state_mut().sequencing.caret = 1;
@@ -1558,7 +1553,7 @@ fn several_monomers_are_made_into_one() {
     h.run_steps(3);
     let Some(Dialog::Create(form)) = &mut h.state_mut().dialog else { panic!("no form") };
     assert_eq!(form.draft.points.len(), 1);
-    form.about.class = Some(ketcher_core::monomers::Class::Chem);
+    form.about.class = Some(ketch_core::monomers::Class::Chem);
     form.about.code = "Both".into();
     form.draft.renumber(0, 1);
     h.run_steps(3);
@@ -1626,9 +1621,9 @@ fn a_haptic_bond_of_atoms_gets_another_type() {
     let mut h = window();
     h.state_mut().editor.edit(|s| {
         let mut atom = |label: &str, x| {
-            s.atoms.add(ketcher_core::model::Atom::new(label, ketcher_core::geom::v2(x, 0.0)))
+            s.atoms.add(ketch_core::model::Atom::new(label, ketch_core::geom::v2(x, 0.0)))
         };
-        let ends = [atom("Fe", 0.0), atom("C", 1.5)].map(ketcher_core::haptic::HapticEnd::Atom);
+        let ends = [atom("Fe", 0.0), atom("C", 1.5)].map(ketch_core::haptic::HapticEnd::Atom);
         s.add_haptic(ends).unwrap();
     });
     h.run_steps(3);
@@ -1645,7 +1640,7 @@ fn a_haptic_bond_of_atoms_gets_another_type() {
 #[test]
 fn a_repeating_unit_takes_two_clicks() {
     let mut h = window();
-    h.state_mut().read(b"CCOCC", ketcher::worker::Purpose::Open);
+    h.state_mut().read(b"CCOCC", ketch::worker::Purpose::Open);
     wait(&mut h);
     run(&mut h, "sgroup-round");
     let ids = atoms(&h);
@@ -1657,21 +1652,21 @@ fn a_repeating_unit_takes_two_clicks() {
         let all = h.state().editor.doc.sgroups.values();
         all.map(|g| (g.atoms.len(), g.brackets, g.subscript.clone())).collect()
     };
-    let round = Some(ketcher_core::model::Brackets::Round);
+    let round = Some(ketch_core::model::Brackets::Round);
     assert_eq!(groups(&h), [(1, round, "n".to_string())]);
     // Indigo does not know about the shape, but it survives a new layout.
     run(&mut h, "layout");
     wait(&mut h);
     assert_eq!(groups(&h), [(1, round, "n".to_string())]);
     // ChemDraw's format gets it by way of a molfile.
-    assert!(ketcher::files::for_engine(&h.state().editor.doc).contains("M  SBT  1   1   1"));
+    assert!(ketch::files::for_engine(&h.state().editor.doc).contains("M  SBT  1   1   1"));
 }
 
 #[test]
 fn a_polymer_weighs_what_its_chain_does() {
-    use ketcher::dialogs::Dialog;
+    use ketch::dialogs::Dialog;
     let mut h = window();
-    h.state_mut().read(b"COCCOC", ketcher::worker::Purpose::Open);
+    h.state_mut().read(b"COCCOC", ketch::worker::Purpose::Open);
     wait(&mut h);
     run(&mut h, "sgroup-round");
     let ids = atoms(&h);
@@ -1686,7 +1681,7 @@ fn a_polymer_weighs_what_its_chain_does() {
     let ours = chains[0].0.weight(&[3.0]);
     h.state_mut().dialog = None;
     // Three units drawn out, by Indigo.
-    h.state_mut().read(b"COCCOCCOCCOC", ketcher::worker::Purpose::Open);
+    h.state_mut().read(b"COCCOCCOCCOC", ketch::worker::Purpose::Open);
     wait(&mut h);
     run(&mut h, "analyse");
     wait(&mut h);
@@ -1760,15 +1755,15 @@ fn a_label_is_typed_on_an_atom() {
 
 #[test]
 fn a_pdf_has_the_size_of_the_drawing() {
-    use ketcher::settings::{JOURNAL_STYLES, Settings};
+    use ketch::settings::{JOURNAL_STYLES, Settings};
     let mut h = window();
-    h.state_mut().read(b"CCO", ketcher::worker::Purpose::Open);
+    h.state_mut().read(b"CCO", ketch::worker::Purpose::Open);
     wait(&mut h);
     let mut widths = Vec::new();
     for style in &JOURNAL_STYLES {
         let mut set = Settings::default();
         set.set_style(style);
-        let pdf = ketcher::files::pdf(&h.state().editor.doc, &set.options()).unwrap();
+        let pdf = ketch::files::pdf(&h.state().editor.doc, &set.options()).unwrap();
         assert!(pdf.starts_with(b"%PDF"));
         let text = String::from_utf8_lossy(&pdf);
         assert!(text.contains("/FontFile"), "letters stay letters");
@@ -1786,10 +1781,10 @@ fn a_pdf_has_the_size_of_the_drawing() {
 #[test]
 fn a_file_that_cannot_be_read_does_not_name_the_window() {
     let mut h = window();
-    let folder = std::env::temp_dir().join(format!("ketcher-rust-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("ketch-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let (good, bad) = (folder.join("good.ket"), folder.join("bad.ket"));
-    let ket = ketcher_core::ket::write(&h.state().editor.doc);
+    let ket = ketch_core::ket::write(&h.state().editor.doc);
     std::fs::write(&good, ket).unwrap();
     std::fs::write(&bad, "{").unwrap();
     h.state_mut().open_path(&good);
@@ -1800,16 +1795,16 @@ fn a_file_that_cannot_be_read_does_not_name_the_window() {
 
 #[test]
 fn a_job_that_breaks_does_not_stop_the_next() {
-    use ketcher::worker::{Output, Purpose};
+    use ketch::worker::{Output, Purpose};
     let mut h = window();
     wait(&mut h);
     if h.state().worker.is_missing() {
         return;
     }
     let worker = &mut h.state_mut().worker;
-    worker.run(Purpose::Preview, |_| -> ketcher_indigo::Result<Output> { panic!("on purpose") });
+    worker.run(Purpose::Preview, |_| -> ketch_indigo::Result<Output> { panic!("on purpose") });
     let next =
-        worker.run(Purpose::Preview, |e| ketcher_indigo::Result::Ok(Output::Text(e.version())));
+        worker.run(Purpose::Preview, |e| ketch_indigo::Result::Ok(Output::Text(e.version())));
     let mut done = Vec::new();
     while done.len() < 2 {
         done.extend(worker.poll());
@@ -1988,7 +1983,7 @@ fn layout_leaves_curved_arrows_where_they_hold_on() {
             height,
         });
     });
-    h.state_mut().transform(ketcher_indigo::Action::Layout);
+    h.state_mut().transform(ketch_indigo::Action::Layout);
     wait(&mut h);
     let s = &h.state().editor.doc;
     let a = s.arrows.values().next().unwrap();
@@ -2001,7 +1996,7 @@ fn layout_leaves_curved_arrows_where_they_hold_on() {
 
 #[test]
 fn short_bonds_of_a_journal_are_drawn_at_a_size_to_work_with() {
-    use ketcher::settings::{JOURNAL_STYLES, Settings};
+    use ketch::settings::{JOURNAL_STYLES, Settings};
     let mut h = window();
     let on_screen = |h: &Window| h.state().settings.bond_length * f64::from(h.state().zoom);
     assert_eq!(h.state().zoom, 1.0);

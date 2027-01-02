@@ -1,12 +1,12 @@
 //! Curved arrows that go along with atoms and bonds, and moving by keys.
 
-use ketcher_core::arrange::Arrange;
-use ketcher_core::edit::Selection;
-use ketcher_core::editor::*;
-use ketcher_core::geom::{Vec2, v2};
-use ketcher_core::label;
-use ketcher_core::model::*;
-use ketcher_core::scene::{Item, Options};
+use ketch_core::arrange::Arrange;
+use ketch_core::edit::Selection;
+use ketch_core::editor::*;
+use ketch_core::geom::{Vec2, v2};
+use ketch_core::label;
+use ketch_core::model::*;
+use ketch_core::scene::{Item, Options};
 
 const ARC: ArrowMode = ArrowMode::ArcFilledTriangle;
 

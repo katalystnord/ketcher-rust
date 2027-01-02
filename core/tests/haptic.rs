@@ -2,14 +2,14 @@
 
 use std::collections::BTreeSet;
 
-use ketcher_core::edit::Selection;
-use ketcher_core::editor::*;
-use ketcher_core::geom::v2;
-use ketcher_core::haptic::{HapticEnd, NOT_HAPTIC, ONLY_HAPTIC};
-use ketcher_core::model::*;
-use ketcher_core::scene::Item;
-use ketcher_core::topology::{Topology, ValenceMode};
-use ketcher_core::{ket, mol};
+use ketch_core::edit::Selection;
+use ketch_core::editor::*;
+use ketch_core::geom::v2;
+use ketch_core::haptic::{HapticEnd, NOT_HAPTIC, ONLY_HAPTIC};
+use ketch_core::model::*;
+use ketch_core::scene::Item;
+use ketch_core::topology::{Topology, ValenceMode};
+use ketch_core::{ket, mol};
 
 const PX: f64 = 1.0 / 40.0;
 const SINGLE: Tool = Tool::Bond { kind: BondKind::Single, stereo: BondStereo::None };

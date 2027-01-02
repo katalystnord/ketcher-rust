@@ -2,10 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use ketcher_core::geom::v2;
-use ketcher_core::model::*;
-use ketcher_core::polymer::{Chain, chains, ions_left_out};
-use ketcher_core::topology::{Topology, ValenceMode};
+use ketch_core::geom::v2;
+use ketch_core::model::*;
+use ketch_core::polymer::{Chain, chains, ions_left_out};
+use ketch_core::topology::{Topology, ValenceMode};
 
 /// A chain of these atoms, with a unit around some of them.
 fn drawn(atoms: &[&str], units: &[(&[Id], &str)]) -> Struct {

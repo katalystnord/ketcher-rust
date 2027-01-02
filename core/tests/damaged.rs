@@ -14,10 +14,10 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use ketcher_core::create::Draft;
-use ketcher_core::model::{Id, SGroupKind, Struct};
-use ketcher_core::monomers::{Kinds, Library};
-use ketcher_core::{ket, library, mol, scene::Options, svg};
+use ketch_core::create::Draft;
+use ketch_core::model::{Id, SGroupKind, Struct};
+use ketch_core::monomers::{Kinds, Library};
+use ketch_core::{ket, library, mol, scene::Options, svg};
 use serde_json::{Value, json};
 
 /// Far longer than any of these small files needs, even without optimization.

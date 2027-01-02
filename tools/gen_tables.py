@@ -9,7 +9,7 @@ from pathlib import Path
 
 ketcher = Path(sys.argv[1])
 root = Path(__file__).resolve().parent.parent
-const = ketcher / "packages/ketcher-core/src/domain/constants"
+const = ketcher / "packages/ketch-core/src/domain/constants"
 
 colors = dict(re.findall(r"(\w+): .(#[0-9a-f]{6}).", (const / "elementColor.ts").read_text()))
 src = (const / "elements.ts").read_text()

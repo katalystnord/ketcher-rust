@@ -2,12 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use ketcher_core::editor::*;
-use ketcher_core::geom::{Vec2, v2};
-use ketcher_core::model::*;
-use ketcher_core::repeat::{NO_UNIT, OVERLAP};
-use ketcher_core::scene::{Item, Options};
-use ketcher_core::{ket, mol};
+use ketch_core::editor::*;
+use ketch_core::geom::{Vec2, v2};
+use ketch_core::model::*;
+use ketch_core::repeat::{NO_UNIT, OVERLAP};
+use ketch_core::scene::{Item, Options};
+use ketch_core::{ket, mol};
 
 /// A zigzag of carbons with these bonds between them.
 fn chain(n: u32) -> Struct {
@@ -247,9 +247,8 @@ fn a_click_on_the_n_asks_for_another() {
     let mut e = editor(chain(6));
     click_bonds(&mut e, [1, 3]);
     e.choose(Tool::Select(SelectMode::Rectangle));
-    let text = |m: &&ketcher_core::scene::Mark| {
-        matches!(m.form, ketcher_core::scene::Form::Text { .. })
-            && matches!(m.item, Item::SGroup(_))
+    let text = |m: &&ketch_core::scene::Mark| {
+        matches!(m.form, ketch_core::scene::Form::Text { .. }) && matches!(m.item, Item::SGroup(_))
     };
     let r = e.scene.marks.iter().find(text).and_then(|m| m.form.bounds()).unwrap();
     let at = r.center() * (1.0 / e.options.scale);
