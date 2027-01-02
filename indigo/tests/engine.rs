@@ -146,3 +146,22 @@ fn monomers_expand_to_atoms() {
         direct.lines().take(12).collect::<Vec<_>>().join("\n")
     );
 }
+
+/// These crash Indigo itself.
+#[test]
+fn words_and_open_rings_are_refused() {
+    let Some(e) = engine() else { return };
+    for text in ["oxacyclohexadecane", "18-crown-6", "S18-crown-6", "-hexaoxacyclooct9decane"] {
+        let read = e.open(text, Input::Auto, true, &[]);
+        assert!(matches!(read, Err(ketcher_indigo::Error::Word)), "{text}");
+    }
+    for text in ["1,2-x", "18-c", "S18-c", "C%12CC"] {
+        let read = e.open(text, Input::Auto, true, &[]);
+        assert!(matches!(read, Err(ketcher_indigo::Error::OpenRings)), "{text}");
+    }
+    for text in
+        ["C1CC1", "C%12CC%12", "C1.C1", "[18F]C", "C1CC1>>C1CCC1", "CC |$;R1$|", "CCO ethanol"]
+    {
+        assert!(e.open(text, Input::Auto, true, &[]).is_ok(), "{text}");
+    }
+}

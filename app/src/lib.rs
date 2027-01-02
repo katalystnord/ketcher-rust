@@ -9,6 +9,7 @@ pub mod error;
 pub mod files;
 pub mod icons;
 pub mod macromolecules;
+pub mod names;
 pub mod properties;
 pub mod rich;
 pub mod ruler;

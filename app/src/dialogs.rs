@@ -4,6 +4,7 @@ mod atoms;
 mod checks;
 mod files;
 mod groups;
+mod name;
 mod parts;
 mod settings;
 mod slides;
@@ -27,6 +28,7 @@ use ketcher_indigo::Properties;
 use crate::app::Ketcher;
 use crate::chains::ChainChange;
 use crate::create::CreateForm;
+use crate::names::Names;
 use crate::rich::Rich;
 use crate::settings::Settings;
 use crate::theme;
@@ -38,6 +40,7 @@ use groups::GroupForm;
 pub use atoms::{BONDS, query_menu};
 pub use checks::check_results;
 pub use files::SaveForm;
+pub use name::NameForm;
 pub use parts::{Answer, combo, field, grid, outlined, window};
 pub use slides::SlidesForm;
 pub use templates::{Libraries, TemplateForm};
@@ -106,6 +109,7 @@ pub enum Dialog {
     },
     Values {
         values: Option<Box<Properties>>,
+        names: Names,
         decimals: [usize; 3],
     },
     /// The same for polymers, with how many there are of each unit.
@@ -149,6 +153,8 @@ pub enum Dialog {
         title: String,
         text: String,
     },
+    /// Type a name, get the structure.
+    Name(Box<NameForm>),
     /// The structures of a PowerPoint file.
     Slides(Box<SlidesForm>),
     /// Something to agree to before it is done.
@@ -202,8 +208,8 @@ impl Dialog {
         let chains = chains.into_iter().map(with_n).collect();
         Dialog::Chains { chains, left_out, decimals: 1 }
     }
-    pub fn values() -> Dialog {
-        Dialog::Values { values: None, decimals: [3, 3, 1] }
+    pub fn values(names: Names) -> Dialog {
+        Dialog::Values { values: None, names, decimals: [3, 3, 1] }
     }
     pub fn save() -> Dialog {
         Dialog::Save(SaveForm { format: 1, name: "ketcher".into(), text: None, job: None })
@@ -351,7 +357,7 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
         Dialog::Check { on, results } => checks::check(app, ctx, on, results),
         Dialog::Label { item, text } => atoms::label(app, ctx, *item, text),
         Dialog::Unroll { group, count } => groups::unroll(app, ctx, *group, count),
-        Dialog::Values { values, decimals } => checks::values(ctx, values, decimals),
+        Dialog::Values { values, names, decimals } => checks::values(ctx, values, names, decimals),
         Dialog::Chains { chains, left_out, decimals } => {
             checks::chains(ctx, chains, left_out, decimals)
         }
@@ -365,6 +371,7 @@ pub fn show(app: &mut Ketcher, ctx: &Context) {
             templates::save_template(app, ctx, name, atom, bond, trouble)
         }
         Dialog::Message { title, text } => message(ctx, title, text),
+        Dialog::Name(form) => form.show(app, ctx),
         Dialog::Slides(form) => form.show(app, ctx),
         Dialog::Confirm { title, text, change } => {
             let answer = window(ctx, title, 420.0, &["Yes", "Cancel"], true, |ui| {

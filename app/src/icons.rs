@@ -118,6 +118,7 @@ icons! {
     "base"
     "phosphate"
     "molecules-mode"
+    "name"
     "open"
     "paste"
     "period-table"

@@ -1,0 +1,858 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Origin: adapted
+// Source: RDKit | Code/GraphMol/SmilesParse/smiles.ll | 0e0d85f4ca34aeae15dfc0f7cf5503bdb0a8e985
+// Source: RDKit | Code/GraphMol/SmilesParse/smiles.yy | 0e0d85f4ca34aeae15dfc0f7cf5503bdb0a8e985
+// Source: RDKit | Code/GraphMol/SmilesParse/SmilesParseOps.cpp | 0e0d85f4ca34aeae15dfc0f7cf5503bdb0a8e985
+// Source: RDKit | Code/GraphMol/Canon.cpp | 0e0d85f4ca34aeae15dfc0f7cf5503bdb0a8e985
+// Source: ReShiki | crates/chemistry/src/smiles.rs | be63a799aa03a83dc6ec74bb294f4d42b89298d3
+// Copyright (C) 2001-2022 Randal Henne, Greg Landrum, Rational Discovery LLC
+// Changes: Rust adaptation; forward an explicit borrowed Budget through stereoisomer enumeration.
+
+//! SMILES graph construction adapted from RDKit smiles.ll/smiles.yy,
+//! SmilesParseOps.cpp and Canon.cpp (2026.03.6).
+//! Copyright (C) 2001-2022 Randal Henne, Greg Landrum, Rational Discovery LLC
+//! and other RDKit contributors. BSD-3-Clause; see licenses/rdkit/LICENSE.
+//!
+//! `parse` reads the raw graph; `prepare` removes eligible hydrogens,
+//! sanitizes and perceives stereo. `read` also handles CX extensions and names.
+// Copied from crates/chemistry/src/smiles.rs at be63a799aa03a83dc6ec74bb294f4d42b89298d3; changed: forward an explicit borrowed Budget through stereoisomer enumeration
+mod atom;
+mod chirality;
+mod prepare;
+pub mod stereo;
+pub mod symbols;
+pub mod traversal;
+pub mod write;
+pub use prepare::{Prepared, prepare};
+mod read;
+pub use read::reaction_part;
+pub use read::{Imported, read, read_preserving_stereo_groups};
+
+#[cfg(test)]
+mod tests;
+
+use super::{
+    graph::{Atom, Bond, Graph},
+    kekulize::Direction,
+    ranking::{AtomMetadata, BondMetadata, Metadata},
+    stereo::perception::State,
+};
+use crate::{budget::Budget, stereo::CumuleneEz};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("Invalid SMILES at byte {0}")]
+    Syntax(usize),
+    #[error("SMILES contains unsupported chemistry: {0}")]
+    Unsupported(&'static str),
+    #[error("SMILES exceeds parser resource limits")]
+    Limit,
+    #[error(transparent)]
+    Hydrogens(#[from] super::hydrogens::Error),
+    #[error(transparent)]
+    Sanitization(#[from] super::sanitize::Error),
+    #[error("{prefix}{0}", prefix = if .0 == super::stereo::CIP_WORK_LIMIT_MESSAGE { "" } else { "SMILES stereochemistry: " })]
+    Stereo(String),
+    #[error(transparent)]
+    Cx(#[from] super::cx::Error),
+    #[error(transparent)]
+    Spatial(#[from] super::stereo::SpatialError),
+    #[error(transparent)]
+    Atropisomer(#[from] super::stereo::AtropError),
+    #[error(transparent)]
+    Write(Box<write::Error>),
+}
+type Result<T> = std::result::Result<T, Error>;
+
+/// The stereoisomers a structure denotes, as canonical isomeric SMILES.
+/// Ungrouped and absolute centres stay fixed; each OR (`o`) or AND (`&`)
+/// group is the given configuration or its full inversion, independently of
+/// the other groups. Import converts a molecule-level `r` into one AND group
+/// over tetrahedral centres outside explicit `a`, `o` and `&` groups. With no
+/// independent explicit OR/AND groups, inversion-equivalent structures need
+/// no added group.
+/// OR and AND groups expand alike.
+pub fn stereoisomers(text: &str, budget: &Budget) -> Result<BTreeSet<String>> {
+    let mut state = read(text, budget)?.prepared.state;
+    let units = tetrahedral_inversion_units(&state);
+    state.metadata.groups.clear();
+    let count = configuration_count(&units).ok_or(Error::Limit)?;
+    (0..count)
+        .map(|mask| canonical_smiles(&inverted_stereo_groups(&state, &units, mask)))
+        .collect()
+}
+
+fn tetrahedral_inversion_units(state: &State) -> Vec<Vec<usize>> {
+    state
+        .metadata
+        .groups
+        .iter()
+        .filter(|group| matches!(group.kind, 1 | 2))
+        .map(|group| {
+            group
+                .atoms
+                .iter()
+                .copied()
+                .filter(|&atom| tetrahedral_center(state, atom))
+                .collect::<Vec<_>>()
+        })
+        .filter(|unit| !unit.is_empty())
+        .collect()
+}
+
+fn tetrahedral_center(state: &State, atom: usize) -> bool {
+    state
+        .metadata
+        .atoms
+        .get(atom)
+        .is_some_and(|m| matches!(m.chiral_tag, 1 | 2))
+}
+
+fn configuration_count(units: &[Vec<usize>]) -> Option<usize> {
+    1usize.checked_shl(u32::try_from(units.len()).ok()?)
+}
+
+fn inverted_stereo_groups(state: &State, units: &[Vec<usize>], mask: usize) -> State {
+    let flipped = units
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| mask & (1 << index) != 0)
+        .flat_map(|(_, unit)| unit.iter().copied())
+        .collect();
+    let mut member = state.clone();
+    invert_tetrahedral(&mut member, &flipped);
+    member
+}
+
+/// Test for a common marked stereochemical representative, including matching
+/// group kind and membership. Matching one representative with these groups
+/// also matches every allowed full-group inversion. Return false if a match
+/// cannot be established within the bounded search.
+pub fn equivalent_marked_stereo(left: &State, right: &State, budget: &Budget) -> Result<bool> {
+    compare_marked_stereo((left, &[]), (right, &[]), budget)
+}
+
+/// Compare marked prepared molecules, preserving the depicted geometry across
+/// odd cumulenes even when a tetrahedral group inversion changes CIP priority.
+pub fn equivalent_marked_prepared(
+    left: &Prepared,
+    right: &Prepared,
+    budget: &Budget,
+) -> Result<bool> {
+    compare_marked_stereo(
+        (&left.state, &left.cumulene_ez),
+        (&right.state, &right.cumulene_ez),
+        budget,
+    )
+}
+
+fn compare_marked_stereo(
+    (left, left_ez): (&State, &[CumuleneEz]),
+    (right, right_ez): (&State, &[CumuleneEz]),
+    budget: &Budget,
+) -> Result<bool> {
+    let left_signature = marked_stereo_signature(left, left_ez, budget)?;
+    let right_signature = marked_stereo_signature(right, right_ez, budget)?;
+    if left_signature == right_signature {
+        return Ok(true);
+    }
+
+    // Each inversion must cover an entire group. The shared tetrahedral
+    // inverter cannot change bond stereo or overlapping group membership.
+    for state in [left, right] {
+        let mut grouped = HashSet::new();
+        if state.metadata.groups.iter().any(|group| {
+            group.atoms.iter().any(|&atom| !grouped.insert(atom))
+                || group.kind != 0
+                    && (!group.bonds.is_empty()
+                        || !group
+                            .atoms
+                            .iter()
+                            .all(|&atom| tetrahedral_center(state, atom)))
+        }) {
+            return Ok(false);
+        }
+    }
+    let left_units = tetrahedral_inversion_units(left);
+    let right_units = tetrahedral_inversion_units(right);
+    let (Some(left_count), Some(right_count)) = (
+        configuration_count(&left_units),
+        configuration_count(&right_units),
+    ) else {
+        return Ok(false);
+    };
+    // The direct comparison above is cheap even for many groups. Cap the
+    // exponential fallback in the default configuration as well as under a
+    // caller's work budget.
+    const MAX_CONFIGURATIONS: usize = 256;
+    const MAX_COMPARISON_WORK: usize = 2_000_000;
+    let work = |state: &State, count: usize| {
+        (state.graph.atoms.len() + state.graph.bonds.len()).saturating_mul(count)
+    };
+    if left_count.saturating_add(right_count) > MAX_CONFIGURATIONS
+        || work(left, left_count).saturating_add(work(right, right_count))
+            > budget.work_units().min(MAX_COMPARISON_WORK)
+    {
+        return Ok(false);
+    }
+    let mut left_signatures = BTreeSet::from([left_signature]);
+    for mask in 1..left_count {
+        let member = inverted_stereo_groups(left, &left_units, mask);
+        left_signatures.insert(marked_stereo_signature(&member, left_ez, budget)?);
+    }
+    if left_signatures.contains(&right_signature) {
+        return Ok(true);
+    }
+    for mask in 1..right_count {
+        let member = inverted_stereo_groups(right, &right_units, mask);
+        if left_signatures.contains(&marked_stereo_signature(&member, right_ez, budget)?) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[derive(Eq, Ord, PartialEq, PartialOrd)]
+struct MarkedStereoSignature {
+    smiles: String,
+    groups: Vec<(u8, Vec<usize>, Vec<usize>)>,
+}
+
+fn marked_stereo_signature(
+    state: &State,
+    cumulenes: &[CumuleneEz],
+    budget: &Budget,
+) -> Result<MarkedStereoSignature> {
+    let mut encoded;
+    let state = if state
+        .metadata
+        .bonds
+        .iter()
+        .any(|bond| matches!(bond.stereo, 6 | 7))
+    {
+        encoded = crate::identity::encode_axis_markers(state, budget)
+            .map_err(|_| Error::Unsupported("marked axial stereochemistry"))?;
+        // Recompute M/P after each inversion since the altered tetrahedral
+        // centres may rank the axis ligands. Keep the original site atom map.
+        for (target, source) in encoded.metadata.atoms.iter_mut().zip(&state.metadata.atoms) {
+            if !target.map_present {
+                target.map_number = source.map_number;
+                target.map_present = source.map_present;
+            }
+        }
+        &encoded
+    } else {
+        state
+    };
+    // When assignable, E/Z can break traversal ties between otherwise
+    // equivalent chains. Recompute it for the current group representative.
+    let written = if cumulenes.is_empty() {
+        write::write(state, Default::default())
+    } else {
+        write::with_cumulenes_and_options(state, Some(cumulenes), Default::default(), false)
+    }
+    .map_err(|error| Error::Write(Box::new(error)))?;
+    let positions = |order: &[usize], members: &[usize]| {
+        order
+            .iter()
+            .enumerate()
+            .filter_map(|(i, item)| members.contains(item).then_some(i))
+            .collect::<Vec<_>>()
+    };
+    let mut groups: Vec<_> = state
+        .metadata
+        .groups
+        .iter()
+        .map(|group| {
+            (
+                group.kind,
+                positions(&written.atom_order, &group.atoms),
+                positions(&written.bond_order, &group.bonds),
+            )
+        })
+        .collect();
+    groups.sort_unstable();
+    Ok(MarkedStereoSignature {
+        smiles: written.text,
+        groups,
+    })
+}
+
+fn invert_tetrahedral(state: &mut State, flipped: &HashSet<usize>) {
+    for (atom, meta) in state.metadata.atoms.iter_mut().enumerate() {
+        if flipped.contains(&atom) {
+            meta.chiral_tag = 3 - meta.chiral_tag;
+        }
+    }
+    // Ring member signs record equal or opposite winding of two centres.
+    for (atom, properties) in state.properties.atoms.iter_mut().enumerate() {
+        for other in properties.ring_members.iter_mut().flatten() {
+            let partner = other.unsigned_abs() as usize - 1;
+            if flipped.contains(&atom) != flipped.contains(&partner) {
+                *other = -*other;
+            }
+        }
+    }
+}
+
+fn canonical_smiles(state: &State) -> Result<String> {
+    Ok(write::write(state, Default::default())
+        .map_err(|error| Error::Write(Box::new(error)))?
+        .text)
+}
+
+#[derive(Debug, Serialize)]
+pub struct Parsed {
+    pub graph: Graph,
+    pub metadata: Metadata,
+    pub directions: Vec<Direction>,
+    /// Textual bond order, including ring closures, for CX bond references.
+    pub bond_indices: Vec<usize>,
+    #[serde(skip)]
+    pub ring_bonds: Vec<bool>,
+    pub dummy_labels: Vec<Option<String>>,
+    // Import can remove a query bond with its explicit hydrogen. Preserve the
+    // marker until that stage; surviving queries cannot become editable bonds.
+    #[serde(skip)]
+    pub query_bonds: Vec<bool>,
+}
+
+#[derive(Clone, Copy)]
+struct BondSpec {
+    order: Option<u8>,
+    direction: Direction,
+    reverse: bool,
+    query: bool,
+}
+impl Default for BondSpec {
+    fn default() -> Self {
+        Self {
+            order: None,
+            direction: Direction::None,
+            reverse: false,
+            query: false,
+        }
+    }
+}
+struct RingEnd {
+    atom: usize,
+    spec: BondSpec,
+    slot: usize,
+    index: usize,
+}
+struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    parsed: Parsed,
+    adjacent: Vec<Vec<(usize, usize)>>,
+    closures: Vec<Vec<Option<usize>>>,
+    starts: Vec<bool>,
+    default_chirality: Vec<bool>,
+    rings: BTreeMap<u32, Vec<RingEnd>>,
+    pairs: HashSet<(usize, usize)>,
+    bond_count: usize,
+}
+
+/// Read a bare SMILES graph without modifying hydrogen or chemical state.
+/// Query bonds are rejected; stereo classes are retained for later cleanup.
+/// Do not use this result as a sanitized molecule or skip later import stages.
+pub fn parse(text: &str) -> Result<Parsed> {
+    let parsed = parse_inner(text)?;
+    if parsed.query_bonds.iter().any(|&query| query) {
+        return Err(Error::Unsupported("query bond"));
+    }
+    Ok(parsed)
+}
+
+fn parse_inner(text: &str) -> Result<Parsed> {
+    if text.len() > 1024 * 1024 {
+        return Err(Error::Limit);
+    }
+    let bytes = text.as_bytes();
+    let start = bytes
+        .iter()
+        .position(|&b| (b as std::os::raw::c_char) > 32)
+        .unwrap_or(bytes.len());
+    let end = bytes
+        .iter()
+        .rposition(|&b| (b as std::os::raw::c_char) > 32)
+        .map_or(start, |i| i + 1);
+    let mut reader = Reader {
+        bytes: bytes.get(start..end).ok_or(Error::Limit)?,
+        pos: 0,
+        parsed: Parsed {
+            graph: Graph {
+                atoms: Vec::new(),
+                bonds: Vec::new(),
+            },
+            metadata: Metadata::default(),
+            directions: Vec::new(),
+            bond_indices: Vec::new(),
+            ring_bonds: Vec::new(),
+            dummy_labels: Vec::new(),
+            query_bonds: Vec::new(),
+        },
+        adjacent: Vec::new(),
+        closures: Vec::new(),
+        starts: Vec::new(),
+        default_chirality: Vec::new(),
+        rings: BTreeMap::new(),
+        pairs: HashSet::new(),
+        bond_count: 0,
+    };
+    if reader.bytes.is_empty() {
+        return if text.is_empty() {
+            Ok(reader.parsed)
+        } else {
+            Err(Error::Syntax(start))
+        };
+    }
+    reader.read()?;
+    reader.close_rings()?;
+    reader.chirality()?;
+    Ok(reader.parsed)
+}
+
+impl Reader<'_> {
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+    fn starts_with(&self, bytes: &[u8]) -> bool {
+        self.bytes
+            .get(self.pos..)
+            .is_some_and(|s| s.starts_with(bytes))
+    }
+    fn invalid(&self) -> Error {
+        Error::Syntax(self.pos)
+    }
+    fn eat(&mut self, byte: u8) -> bool {
+        if self.peek() == Some(byte) {
+            self.pos += 1;
+            true
+        } else {
+            false
+        }
+    }
+    fn require(&mut self, byte: u8) -> Result<()> {
+        if self.eat(byte) {
+            Ok(())
+        } else {
+            Err(self.invalid())
+        }
+    }
+    fn number(&mut self) -> Result<u32> {
+        let first = self
+            .peek()
+            .filter(u8::is_ascii_digit)
+            .ok_or_else(|| self.invalid())?;
+        self.pos += 1;
+        let mut n = u32::from(first - b'0');
+        if n == 0 {
+            return Ok(0);
+        }
+        while let Some(digit) = self.peek().filter(u8::is_ascii_digit) {
+            if n >= i32::MAX as u32 / 10 {
+                return Err(self.invalid());
+            }
+            n = n * 10 + u32::from(digit - b'0');
+            self.pos += 1;
+        }
+        Ok(n)
+    }
+    fn spec(&mut self) -> Result<BondSpec> {
+        let mut spec = BondSpec::default();
+        if self.starts_with(b"->") || self.starts_with(b"<-") {
+            spec.order = Some(5);
+            spec.reverse = self.peek() == Some(b'<');
+            self.pos += 2;
+        } else {
+            match self.peek() {
+                Some(b'-') => spec.order = Some(1),
+                Some(b'=') => spec.order = Some(2),
+                Some(b'#') => spec.order = Some(3),
+                Some(b':') => spec.order = Some(4),
+                Some(b'$') => spec.order = Some(6),
+                Some(b'/') => spec.direction = Direction::Up,
+                Some(b'\\') => {
+                    spec.direction = Direction::Down;
+                    self.eat(b'\\');
+                    if self.peek() != Some(b'\\') {
+                        return Ok(spec);
+                    }
+                }
+                Some(b'~') => {
+                    spec.order = Some(0);
+                    spec.query = true;
+                }
+                _ => return Ok(spec),
+            }
+            self.pos += 1;
+        }
+        Ok(spec)
+    }
+    fn ring_number(&mut self) -> Result<u32> {
+        if self.eat(b'%') {
+            if self.eat(b'(') {
+                let mut value = 0;
+                let mut count = 0;
+                while let Some(d) = self.peek().filter(u8::is_ascii_digit) {
+                    count += 1;
+                    if count > 5 {
+                        return Err(self.invalid());
+                    }
+                    value = value * 10 + u32::from(d - b'0');
+                    self.pos += 1;
+                }
+                if count == 0 {
+                    return Err(self.invalid());
+                }
+                self.require(b')')?;
+                Ok(value)
+            } else {
+                let tens = self
+                    .peek()
+                    .filter(|b| (b'1'..=b'9').contains(b))
+                    .ok_or_else(|| self.invalid())?;
+                self.pos += 1;
+                let units = self
+                    .peek()
+                    .filter(u8::is_ascii_digit)
+                    .ok_or_else(|| self.invalid())?;
+                self.pos += 1;
+                Ok(u32::from(tens - b'0') * 10 + u32::from(units - b'0'))
+            }
+        } else {
+            let n = self
+                .peek()
+                .filter(u8::is_ascii_digit)
+                .ok_or_else(|| self.invalid())?;
+            self.pos += 1;
+            Ok(u32::from(n - b'0'))
+        }
+    }
+    fn add_atom(&mut self, start: bool) -> Result<usize> {
+        if self.parsed.graph.atoms.len() >= 100_000 {
+            return Err(Error::Limit);
+        }
+        let (atom, meta, label, default_chirality) = self.atom()?;
+        let id = self.parsed.graph.atoms.len();
+        self.parsed.graph.atoms.push(atom);
+        self.parsed.metadata.atoms.push(meta);
+        self.parsed.dummy_labels.push(label);
+        self.adjacent.push(Vec::new());
+        self.closures.push(Vec::new());
+        self.starts.push(start);
+        self.default_chirality.push(default_chirality);
+        Ok(id)
+    }
+    fn add_bond(
+        &mut self,
+        mut a: usize,
+        mut b: usize,
+        spec: BondSpec,
+        index: usize,
+    ) -> Result<usize> {
+        if self.parsed.graph.bonds.len() >= 300_000 {
+            return Err(Error::Limit);
+        }
+        if a == b || !self.pairs.insert((a.min(b), a.max(b))) {
+            return Err(self.invalid());
+        }
+        let aromatic = self
+            .parsed
+            .graph
+            .atoms
+            .get(a)
+            .zip(self.parsed.graph.atoms.get(b))
+            .ok_or(Error::Limit)?;
+        let order = spec
+            .order
+            .unwrap_or(if aromatic.0.aromatic && aromatic.1.aromatic {
+                4
+            } else {
+                1
+            });
+        if spec.reverse {
+            std::mem::swap(&mut a, &mut b);
+        }
+        let id = self.parsed.graph.bonds.len();
+        self.parsed.graph.bonds.push(Bond {
+            a,
+            b,
+            order,
+            aromatic: order == 4,
+        });
+        self.parsed.metadata.bonds.push(BondMetadata::default());
+        self.parsed.directions.push(spec.direction);
+        self.parsed.bond_indices.push(index);
+        self.parsed.ring_bonds.push(false);
+        self.parsed.query_bonds.push(spec.query);
+        self.adjacent.get_mut(a).ok_or(Error::Limit)?.push((b, id));
+        self.adjacent.get_mut(b).ok_or(Error::Limit)?.push((a, id));
+        Ok(id)
+    }
+    fn read(&mut self) -> Result<()> {
+        let mut active = self.add_atom(true)?;
+        let mut branches = Vec::new();
+        while !matches!(self.peek(), None | Some(b'\n')) {
+            if self.eat(b')') {
+                active = branches.pop().ok_or_else(|| self.invalid())?;
+            } else if self.eat(b'.') {
+                active = self.add_atom(true)?;
+            } else {
+                let branch = self.eat(b'(');
+                if branch {
+                    if branches.len() >= 4096 {
+                        return Err(Error::Limit);
+                    }
+                    branches.push(active);
+                }
+                let spec = self.spec()?;
+                if !branch && self.peek().is_some_and(|b| b.is_ascii_digit() || b == b'%') {
+                    self.ring(active, spec)?;
+                } else {
+                    let next = self.add_atom(false)?;
+                    self.add_bond(active, next, spec, self.bond_count)?;
+                    self.bond_count += 1;
+                    active = next;
+                }
+            }
+        }
+        if branches.is_empty() {
+            Ok(())
+        } else {
+            Err(self.invalid())
+        }
+    }
+    fn ring(&mut self, atom: usize, spec: BondSpec) -> Result<()> {
+        let label = self.ring_number()?;
+        if self.bond_count >= 300_000 {
+            return Err(Error::Limit);
+        }
+        let degree = self.adjacent.get(atom).ok_or(Error::Limit)?.len();
+        let meta = self
+            .parsed
+            .metadata
+            .atoms
+            .get_mut(atom)
+            .ok_or(Error::Limit)?;
+        if atom + 1 != self.parsed.graph.atoms.len()
+            && (degree == 1 || degree == 2 && atom != 0 || degree == 3 && atom == 0)
+            && matches!(meta.chiral_tag, 1 | 2)
+        {
+            meta.chiral_tag = 3 - meta.chiral_tag;
+        }
+        let slots = self.closures.get_mut(atom).ok_or(Error::Limit)?;
+        let slot = slots.len();
+        slots.push(None);
+        let ends = self.rings.entry(label).or_default();
+        ends.push(RingEnd {
+            atom,
+            spec,
+            slot,
+            index: self.bond_count,
+        });
+        if ends.len().is_multiple_of(2) {
+            self.bond_count += 1;
+        }
+        Ok(())
+    }
+    fn close_rings(&mut self) -> Result<()> {
+        for ends in std::mem::take(&mut self.rings).into_values() {
+            if ends.len() % 2 != 0 {
+                return Err(self.invalid());
+            }
+            for pair in ends.as_chunks::<2>().0.iter() {
+                let first = pair.first().ok_or(Error::Limit)?;
+                let second = pair.get(1).ok_or(Error::Limit)?;
+                let (chosen, other) = if first.spec.order.is_some() {
+                    (first, second)
+                } else {
+                    (second, first)
+                };
+                let mut spec = chosen.spec;
+                // Native ring grammar creates a plain partial bond from the
+                // token's type. An unspecified query token loses its predicate
+                // here, then receives the endpoints' default bond order.
+                if spec.query {
+                    spec.query = false;
+                    spec.order = None;
+                }
+                // A direction copied from the opposite end changes orientation.
+                if spec.direction == Direction::None {
+                    spec.direction = if spec.reverse {
+                        other.spec.direction
+                    } else {
+                        match other.spec.direction {
+                            Direction::Up => Direction::Down,
+                            Direction::Down => Direction::Up,
+                            d => d,
+                        }
+                    };
+                }
+                let id = self.add_bond(chosen.atom, other.atom, spec, second.index)?;
+                *self.parsed.ring_bonds.get_mut(id).ok_or(Error::Limit)? = true;
+                for end in pair {
+                    *self
+                        .closures
+                        .get_mut(end.atom)
+                        .and_then(|v| v.get_mut(end.slot))
+                        .ok_or(Error::Limit)? = Some(id);
+                }
+            }
+        }
+        Ok(())
+    }
+    fn chirality(&mut self) -> Result<()> {
+        // Resolve the degree-two shorthand before the tetrahedral adjustments.
+        // Terminal atom order, including closure tokens, defines the collapsed
+        // tetrahedron; the two central bonds alone cannot encode its winding.
+        for id in 0..self.parsed.graph.atoms.len() {
+            let meta = self.parsed.metadata.atoms.get(id).ok_or(Error::Limit)?;
+            if !matches!(meta.chiral_tag, 1 | 2 | 5) {
+                continue;
+            }
+            if meta.chiral_tag != 5
+                && !self
+                    .default_chirality
+                    .get(id)
+                    .copied()
+                    .ok_or(Error::Limit)?
+            {
+                continue;
+            }
+            let adjacent = self.adjacent.get(id).ok_or(Error::Limit)?;
+            if adjacent.len() != 2
+                || !adjacent.iter().all(|(_, b)| {
+                    self.parsed
+                        .graph
+                        .bonds
+                        .get(*b)
+                        .is_some_and(|b| b.order == 2)
+                })
+            {
+                continue;
+            }
+            let Some(terminals) = crate::stereo::allene::terminals(&self.parsed.graph, id) else {
+                continue;
+            };
+            let value = if meta.chiral_tag == 5 {
+                meta.chiral_permutation.unwrap_or(0)
+            } else {
+                u32::from(3 - meta.chiral_tag)
+            };
+            // Unspecified @AL remains unsupported at the chemistry boundary.
+            if !matches!(value, 1 | 2) {
+                continue;
+            }
+            let orders = [
+                self.chiral_bond_order(terminals[0])?,
+                self.chiral_bond_order(terminals[1])?,
+            ];
+            let permutation = chirality::allene_permutation(
+                &self.parsed.graph,
+                id,
+                value,
+                [&orders[0], &orders[1]],
+                terminals.map(|a| self.starts.get(a).copied().unwrap_or(false)),
+            )?;
+            let meta = self.parsed.metadata.atoms.get_mut(id).ok_or(Error::Limit)?;
+            meta.chiral_tag = 5;
+            meta.chiral_permutation = Some(permutation);
+        }
+        for (id, meta) in self.parsed.metadata.atoms.iter_mut().enumerate() {
+            if !matches!(meta.chiral_tag, 1 | 2 | 6..=8) {
+                continue;
+            }
+            let adjacent = self.adjacent.get(id).ok_or(Error::Limit)?;
+            // Invalid extreme degrees must not create quadratic parser work.
+            if adjacent.len() > 256 {
+                return Err(Error::Limit);
+            }
+            let closures = self
+                .closures
+                .get(id)
+                .ok_or(Error::Limit)?
+                .iter()
+                .copied()
+                .collect::<Option<Vec<_>>>()
+                .ok_or(Error::Limit)?;
+            let mut neighbors = adjacent
+                .iter()
+                .copied()
+                .filter(|(_, bond)| !closures.contains(bond))
+                .collect::<Vec<_>>();
+            neighbors.sort_unstable();
+            let split = neighbors.partition_point(|(other, _)| *other < id);
+            let ordered = neighbors
+                .iter()
+                .take(split)
+                .map(|(_, b)| *b)
+                .chain(closures.iter().copied())
+                .chain(neighbors.iter().skip(split).map(|(_, b)| *b))
+                .collect::<Vec<_>>();
+            if matches!(meta.chiral_tag, 6..=8) {
+                meta.chiral_permutation = Some(chirality::permutation(
+                    meta.chiral_tag,
+                    meta.chiral_permutation.unwrap_or(0),
+                    &ordered,
+                    adjacent,
+                    *self.starts.get(id).ok_or(Error::Limit)?,
+                )?);
+                continue;
+            }
+            let mut odd = false;
+            for (i, a) in ordered.iter().enumerate() {
+                for b in ordered.iter().skip(i + 1) {
+                    odd ^= a > b;
+                }
+            }
+            let atom = self.parsed.graph.atoms.get(id).ok_or(Error::Limit)?;
+            let unsaturated = adjacent.iter().any(|(_, b)| {
+                self.parsed
+                    .graph
+                    .bonds
+                    .get(*b)
+                    .is_some_and(|b| matches!(b.order, 2..=4 | 6 | 7))
+            });
+            if adjacent.len() == 3
+                && ((*self.starts.get(id).ok_or(Error::Limit)? && atom.explicit_hydrogens == 1)
+                    || (atom.explicit_hydrogens != 1 && closures.len() == 1 && !unsaturated))
+            {
+                odd = !odd;
+            }
+            if odd {
+                meta.chiral_tag = 3 - meta.chiral_tag;
+            }
+        }
+        Ok(())
+    }
+
+    fn chiral_bond_order(&self, id: usize) -> Result<Vec<usize>> {
+        let adjacent = self.adjacent.get(id).ok_or(Error::Limit)?;
+        let closures = self
+            .closures
+            .get(id)
+            .ok_or(Error::Limit)?
+            .iter()
+            .copied()
+            .collect::<Option<Vec<_>>>()
+            .ok_or(Error::Limit)?;
+        let mut neighbors = adjacent
+            .iter()
+            .copied()
+            .filter(|(_, bond)| !closures.contains(bond))
+            .collect::<Vec<_>>();
+        neighbors.sort_unstable();
+        let split = neighbors.partition_point(|(other, _)| *other < id);
+        Ok(neighbors
+            .iter()
+            .take(split)
+            .map(|(_, b)| *b)
+            .chain(closures.iter().copied())
+            .chain(neighbors.iter().skip(split).map(|(_, b)| *b))
+            .collect())
+    }
+}

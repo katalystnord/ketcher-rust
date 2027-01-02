@@ -24,6 +24,8 @@ pub enum Error {
     File(PathBuf, std::io::Error),
     /// Not a settings file, and what is wrong with it if it is not even JSON.
     Settings(Option<serde_json::Error>),
+    /// A chemical name, and the part of it that means nothing if that is known.
+    Name(Option<String>),
     Slides(zip::result::ZipError),
     EmptyFile,
     EmptyCanvas,
@@ -43,6 +45,8 @@ impl fmt::Display for Error {
             Error::File(path, e) => write!(f, "{}: {e}", path.display()),
             Error::Settings(Some(e)) => write!(f, "This is no settings file: {e}"),
             Error::Settings(None) => write!(f, "This is no settings file."),
+            Error::Name(Some(part)) => write!(f, "This part of the name is not known: {part}"),
+            Error::Name(None) => write!(f, "This name is not known, or could mean several things."),
             Error::Slides(_) => {
                 write!(f, "It is not a PowerPoint file, or it is password protected.")
             }

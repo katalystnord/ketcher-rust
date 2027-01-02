@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
 members = ["core", "indigo", "app"]
+exclude = ["vendor"]
+
+# See vendor/README.md.
+[patch.crates-io]
+nazuchem-kernel = { path = "vendor/nazuchem-kernel" }
 
 [workspace.package]
 version = "0.3.1"

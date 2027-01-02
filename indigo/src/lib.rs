@@ -22,6 +22,10 @@ pub enum Error {
     Refused(String),
     ZeroByte,
     NothingToRead,
+    /// Plain words, which are no structure.
+    Word,
+    /// A ring bond in SMILES that leads nowhere.
+    OpenRings,
     /// Nothing can be calculated while parts are left open.
     RGroups,
 }
@@ -35,6 +39,8 @@ impl std::fmt::Display for Error {
             Error::Refused(why) => write!(f, "{why}"),
             Error::ZeroByte => write!(f, "The text contains a zero byte"),
             Error::NothingToRead => write!(f, "Nothing to read"),
+            Error::Word => write!(f, "These are words, and no structure"),
+            Error::OpenRings => write!(f, "This is no SMILES: a ring is opened and not closed"),
             Error::RGroups => write!(f, "Cannot calculate properties for RGroups"),
         }
     }
@@ -440,6 +446,61 @@ struct Object<'a> {
     reaction: bool,
 }
 
+/// What is SMILES in this text, if it can be SMILES at all.
+fn smiles_part(text: &str) -> Option<&str> {
+    let text = text.trim();
+    let others = ["InChI", "AuxInfo", "VmpD", "{", "<", "$", ">"];
+    let is_other = text.contains('\n') || others.iter().any(|o| text.starts_with(o));
+    text.split_whitespace().next().filter(|_| !is_other)
+}
+
+/// Whether there is a word in this that no SMILES has. Indigo reads a few names,
+/// and crashes on others, such as `oxacyclohexadecane`.
+fn has_word(text: &str) -> bool {
+    let mut words = text.split(|c: char| !c.is_ascii_lowercase());
+    words.any(|w| w.len() > 3 && w.contains(|c| !"bcnops".contains(c)))
+}
+
+/// Whether a ring is left open, or opened before there is an atom. Indigo
+/// crashes on some of those, such as `S18-c`.
+fn has_open_rings(text: &str) -> bool {
+    let mut open = std::collections::BTreeSet::new();
+    let (mut depth, mut is_first) = (0, true);
+    let mut rest = text.chars().peekable();
+    while let Some(c) = rest.next() {
+        let ring = match c {
+            '[' => {
+                depth += 1;
+                is_first = false;
+                continue;
+            }
+            ']' => {
+                depth -= 1;
+                continue;
+            }
+            _ if depth > 0 => continue,
+            '%' => {
+                let mut two = || rest.next_if(char::is_ascii_digit);
+                let (a, b) = (two(), two());
+                a.zip(b).map(|(a, b)| format!("{a}{b}"))
+            }
+            '0'..='9' => Some(format!("0{c}")),
+            _ => {
+                is_first &= !(c.is_ascii_alphabetic() || c == '*');
+                continue;
+            }
+        };
+        let Some(ring) = ring else { continue };
+        if is_first {
+            return true;
+        }
+        if !open.remove(&ring) {
+            open.insert(ring);
+        }
+    }
+    !open.is_empty()
+}
+
 impl Drop for Object<'_> {
     fn drop(&mut self) {
         // SAFETY: the handle is ours and its session is still current.
@@ -507,6 +568,16 @@ impl<'a> Session<'a> {
         query: bool,
         document: bool,
     ) -> Result<Object<'a>> {
+        if matches!(input, Input::Auto | Input::Smarts)
+            && let Some(line) = smiles_part(data)
+        {
+            if has_word(line) {
+                return Err(Error::Word);
+            }
+            if has_open_rings(line) {
+                return Err(Error::OpenRings);
+            }
+        }
         let a = &self.engine.api;
         let text = c(data)?;
         let (p, n) = (text.as_ptr(), data.len() as c_int);

@@ -14,8 +14,8 @@ tool, and written out as a whole chain. Other additions to Ketcher are the
 weights of polymer chains, keys that grow rings or go from atom to atom, typed
 groups such as Boc, turning a molecule until a bond is level, curved arrows that
 stay at their atoms and bonds, aligning, journal styles, PDF, a button that gives
-a drawing its shape in space, Haworth and Fischer projections of sugars, and opening
-ChemSketch files (`.sk2`).
+a drawing its shape in space, Haworth and Fischer projections of sugars, structures
+from chemical names and names for structures, and opening ChemSketch files (`.sk2`).
 
 ## Installing
 
@@ -37,7 +37,7 @@ library:
     cargo run --release -p ketcher
 
 A file can be given as an argument. Without Indigo the program runs, but
-SMILES, InChI, layout, checks and calculated values do not.
+SMILES, InChI, names, layout, checks and calculated values do not.
 
 To pack it as an AppImage or a `.deb` on Linux, after a release build:
 
@@ -56,3 +56,9 @@ Ketcher checkout. Without `KETCHER_DIR` they look for one in
 
 Apache License 2.0, as Ketcher. See [NOTICE](NOTICE) for the work this is
 based on and what it includes.
+
+The chemical names come from [nazuchem](https://crates.io/crates/nazuchem) by
+Ameyanagi, out of the drawing program
+[ReShiki](https://github.com/Ameyanagi/ReShiki). It is a port to Rust of OPSIN by
+Daniel Lowe and of openclatura. The structures of some everyday names are from
+[PubChem](https://pubchem.ncbi.nlm.nih.gov).

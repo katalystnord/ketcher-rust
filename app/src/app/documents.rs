@@ -11,6 +11,7 @@ use super::Ketcher;
 use crate::dialogs::{self, Dialog, SaveForm, SlidesForm};
 use crate::error::{Error, Result};
 use crate::files::{self, Read, Save};
+use crate::names;
 use crate::slides;
 use crate::worker::{Output, Purpose};
 
@@ -33,10 +34,26 @@ impl Ketcher {
             }
             Read::Engine { text, input, layout } => {
                 let set = self.settings.engine();
-                self.worker
-                    .run(purpose, move |e| e.open(&text, input, layout, &set).map(Output::Text));
+                self.worker.run(purpose, move |e| {
+                    // Names go first: Indigo takes "aspirin" for SMILES, while no
+                    // SMILES is a name.
+                    let named = layout.then(|| names::open(e, &text, &set));
+                    if let Some(Ok(ket)) = named {
+                        return Ok(Output::Text(ket));
+                    }
+                    match (e.open(&text, input, layout, &set), named) {
+                        (Err(ketcher_indigo::Error::Word), Some(Err(why))) => Err(why),
+                        (read, _) => read.map(Output::Text).map_err(Error::Engine),
+                    }
+                });
             }
         }
+    }
+
+    /// Have Indigo draw what a name stands for. Returns the number of the job.
+    pub(crate) fn read_name(&mut self, name: &str) -> u64 {
+        let (name, set) = (name.to_string(), self.settings.engine());
+        self.worker.run(Purpose::Named, move |e| names::open(e, &name, &set).map(Output::Text))
     }
 
     /// Read text whose format cannot be told from what it looks like.
@@ -272,17 +289,25 @@ impl Ketcher {
                     form.job = None;
                     form.text = Some(r.map(|o| match o {
                         Output::Text(t) => t,
-                        Output::Values(_) => String::new(),
+                        _ => String::new(),
                     }));
                 }
             }
-            (Purpose::Slide, result) => {
+            (Purpose::Smiles, result) => {
+                if let Some(Dialog::Values { names, .. }) = &mut self.dialog {
+                    let found = if let Ok(Output::Smiles(all)) = result { all } else { Vec::new() };
+                    names.arrived(id, found);
+                }
+            }
+            (purpose @ (Purpose::Slide | Purpose::Named), result) => {
                 let read = match result {
                     Ok(Output::Text(t)) => ket::read(&t).map_err(Error::Ket),
                     Ok(_) => return,
                     Err(e) => Err(e),
                 };
-                if let Some(Dialog::Slides(mut form)) = self.dialog.take_if(is_slides) {
+                if let (Purpose::Named, Some(Dialog::Name(form))) = (&purpose, &mut self.dialog) {
+                    form.arrived(&self.editor.options, id, read);
+                } else if let Some(Dialog::Slides(mut form)) = self.dialog.take_if(is_slides) {
                     form.arrived(self, id, read);
                     self.dialog = Some(Dialog::Slides(form));
                 }

@@ -10,6 +10,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use ketcher::app::{Ketcher, screen_of_atom, screen_of_group, screen_of_monomer};
 use ketcher::dialogs::Dialog;
+use ketcher::names::{Name, Names};
 use ketcher::worker::Purpose;
 use ketcher_core::editor::Tool;
 use ketcher_core::geom::v2;
@@ -380,6 +381,98 @@ fn opens_smiles_and_calculates() {
         Some(Dialog::Save(f)) => assert!(matches!(&f.text, Some(Ok(t)) if t.contains("V2000"))),
         _ => panic!("no save window"),
     }
+}
+
+fn names(h: &mut Window) -> Vec<Option<Name>> {
+    run(h, "analyse");
+    wait(h);
+    for _ in 0..1000 {
+        if let Some(Dialog::Values { names: Names::Done(all), .. }) = &h.state().dialog {
+            let all = all.clone();
+            h.state_mut().dialog = None;
+            return all;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        h.step();
+    }
+    panic!("no names");
+}
+
+#[test]
+fn a_typed_name_becomes_a_structure() {
+    let mut h = window();
+    wait(&mut h);
+    if h.state().worker.is_missing() {
+        return;
+    }
+    run(&mut h, "name");
+    let wait_for = |h: &mut Window, ready: bool| {
+        h.run_steps(3);
+        wait(h);
+        match &h.state().dialog {
+            Some(Dialog::Name(form)) => assert_eq!(form.is_ready(), ready, "{}", form.name),
+            _ => panic!("no window for names"),
+        }
+    };
+    type_key(&mut h, "aspir");
+    wait_for(&mut h, false);
+    type_key(&mut h, "in");
+    wait_for(&mut h, true);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert!(h.state().dialog.is_none());
+    click(&mut h, middle());
+    assert_eq!(atoms(&h).len(), 13);
+
+    // Pasted names are read as well, and what is neither says so.
+    h.state_mut().read(b"(2S)-2-aminopropanoic acid", Purpose::Open);
+    wait(&mut h);
+    assert_eq!(atoms(&h).len(), 6);
+    let named = names(&mut h);
+    assert_eq!(named.len(), 1);
+    assert_eq!(named[0].as_ref().unwrap().text, "(2S)-2-aminopropanoic acid");
+    for (text, atoms_read) in [("aspirin", 13), ("18-crown-6", 18), ("C1CC1", 3)] {
+        h.state_mut().read(text.as_bytes(), Purpose::Open);
+        wait(&mut h);
+        assert_eq!(atoms(&h).len(), atoms_read, "{text}");
+    }
+    for text in ["18-crown-66", "S18-crown-6", "C1CC"] {
+        h.state_mut().read(text.as_bytes(), Purpose::Open);
+        wait(&mut h);
+        assert!(matches!(h.state().dialog, Some(Dialog::Message { .. })), "{text}");
+        h.state_mut().dialog = None;
+    }
+}
+
+#[test]
+fn every_molecule_gets_its_name() {
+    let mut h = window();
+    wait(&mut h);
+    if h.state().worker.is_missing() {
+        return;
+    }
+    let mut named = |text: &str, label: Option<&str>| -> Vec<String> {
+        h.state_mut().read(text.as_bytes(), Purpose::Open);
+        wait(&mut h);
+        if let Some(label) = label {
+            for a in h.state_mut().editor.doc.atoms.values_mut() {
+                a.stereo_label = a.stereo_label.as_ref().map(|_| label.into());
+            }
+        }
+        let all = names(&mut h).into_iter();
+        all.map(|n| n.map_or(String::new(), |n| n.text)).collect()
+    };
+    assert_eq!(
+        named("C=Cc1ccccc1.[Na+].C1CCOC1.[Cl-]", None),
+        ["ethenylbenzene", "sodium chloride", "oxolane"]
+    );
+    assert_eq!(named("C[C@H](O)CC", None), ["(2S)-butan-2-ol"]);
+    assert_eq!(named("C[C@H](O)CC", Some("&1")), ["rac-(2S)-butan-2-ol"]);
+    assert_eq!(named("C[C@H](O)CC", Some("or1")), ["rel-(2S)-butan-2-ol"]);
+    // Its own mirror image.
+    let meso = named("C[C@H](O)[C@@H](C)O", Some("&1"));
+    assert_eq!(meso, ["(2R,3S)-butane-2,3-diol"]);
+    assert_eq!(named("*CC", None), [""]);
 }
 
 #[test]
@@ -1693,8 +1786,9 @@ fn a_job_that_breaks_does_not_stop_the_next() {
         return;
     }
     let worker = &mut h.state_mut().worker;
-    worker.run(Purpose::Preview, |_| panic!("on purpose"));
-    let next = worker.run(Purpose::Preview, |e| Ok(Output::Text(e.version())));
+    worker.run(Purpose::Preview, |_| -> ketcher_indigo::Result<Output> { panic!("on purpose") });
+    let next =
+        worker.run(Purpose::Preview, |e| ketcher_indigo::Result::Ok(Output::Text(e.version())));
     let mut done = Vec::new();
     while done.len() < 2 {
         done.extend(worker.poll());

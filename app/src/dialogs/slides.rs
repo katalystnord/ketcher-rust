@@ -72,7 +72,7 @@ impl SlidesForm {
                         }
                     });
                 });
-                self.picture(ui, app);
+                picture(ui, app, vec2(410.0, 344.0), self.read[self.chosen].as_ref());
             });
             Answer::Stay
         });
@@ -87,27 +87,33 @@ impl SlidesForm {
         }
         false
     }
+}
 
-    fn picture(&self, ui: &mut Ui, app: &mut Ketcher) {
-        let (rect, _) = ui.allocate_exact_size(vec2(410.0, 344.0), egui::Sense::hover());
-        let stroke = egui::Stroke::new(1.0, theme::LINE);
-        ui.painter().rect(rect, 4.0, Color32::WHITE, stroke, egui::StrokeKind::Inside);
-        let inside = rect.shrink(12.0);
-        match &self.read[self.chosen] {
-            None => {
-                let middle = egui::Rect::from_center_size(rect.center(), vec2(32.0, 32.0));
-                ui.put(middle, egui::Spinner::new());
-            }
-            Some(Err(e)) => {
-                let text = egui::Label::new(format!("Error: {e}")).wrap();
-                ui.put(inside, text);
-            }
-            Some(Ok((s, scene))) => {
-                let bounds = scene.bounds().unwrap_or(Rect::centered(v2(0.0, 0.0), 1.0, 1.0));
-                let view = View::fit(bounds, inside, 1.0);
-                let painter = ui.painter_at(rect);
-                canvas::paint(&painter, &view, scene, s, &mut app.pictures, 1.0);
-            }
+/// A structure that is being read, what came of it, or why not.
+pub(super) fn picture(
+    ui: &mut Ui,
+    app: &mut Ketcher,
+    size: egui::Vec2,
+    read: Option<&Result<(Struct, Scene)>>,
+) {
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let stroke = egui::Stroke::new(1.0, theme::LINE);
+    ui.painter().rect(rect, 4.0, Color32::WHITE, stroke, egui::StrokeKind::Inside);
+    let inside = rect.shrink(12.0);
+    match read {
+        None => {
+            let middle = egui::Rect::from_center_size(rect.center(), vec2(32.0, 32.0));
+            ui.put(middle, egui::Spinner::new());
+        }
+        Some(Err(e)) => {
+            let text = egui::Label::new(format!("Error: {e}")).wrap();
+            ui.put(inside, text);
+        }
+        Some(Ok((s, scene))) => {
+            let bounds = scene.bounds().unwrap_or(Rect::centered(v2(0.0, 0.0), 1.0, 1.0));
+            let view = View::fit(bounds, inside, 1.0);
+            let painter = ui.painter_at(rect);
+            canvas::paint(&painter, &view, scene, s, &mut app.pictures, 1.0);
         }
     }
 }

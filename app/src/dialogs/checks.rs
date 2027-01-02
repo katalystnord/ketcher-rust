@@ -9,6 +9,7 @@ use ketcher_indigo::{Action, Properties};
 
 use super::parts::{APPLY, Answer, combo, grid, row, window};
 use crate::app::Ketcher;
+use crate::names::Names;
 use crate::theme;
 use crate::worker::{Output, Purpose};
 
@@ -148,9 +149,10 @@ pub(super) fn check(
 pub(super) fn values(
     ctx: &Context,
     values: &mut Option<Box<Properties>>,
+    names: &mut Names,
     decimals: &mut [usize; 3],
 ) -> bool {
-    let answer = window(ctx, "Calculated Values", 260.0, &["Close"], true, |ui| {
+    let answer = window(ctx, "Calculated Values", 320.0, &["Close"], true, |ui| {
         let Some(v) = values else {
             ui.spinner();
             return Answer::Stay;
@@ -160,7 +162,7 @@ pub(super) fn values(
             ui.horizontal(|ui| {
                 let mut shown = places.map_or(text.to_string(), |i| round(text, decimals[i]));
                 let whole = places.is_none() || rows > 1;
-                let width = if whole { 236.0 } else { 170.0 };
+                let width = if whole { 296.0 } else { 230.0 };
                 let edit = egui::TextEdit::multiline(&mut shown).desired_rows(rows);
                 let edit = edit.background_color(theme::DISABLED).margin(vec2(7.0, 4.0));
                 ui.add(edit.desired_width(width));
@@ -174,6 +176,7 @@ pub(super) fn values(
         line("Molecular Weight", &v.weight, Some(0), 1);
         line("Exact Mass", &v.monoisotopic_mass, Some(1), 1);
         line("Elemental Analysis", &v.composition, Some(2), 4);
+        names.show(ui);
         Answer::Stay
     });
     answer == Answer::Stay

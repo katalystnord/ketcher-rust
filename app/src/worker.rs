@@ -22,6 +22,10 @@ pub enum Purpose {
     },
     /// One of the structures of a PowerPoint file.
     Slide,
+    /// What a name stands for, to be looked at.
+    Named,
+    /// Each molecule as SMILES, to be given a name.
+    Smiles,
     /// Text for the Save dialog.
     Preview,
     Check,
@@ -35,9 +39,11 @@ pub enum Purpose {
 pub enum Output {
     Text(String),
     Values(Box<Properties>),
+    /// `None` for what has no SMILES.
+    Smiles(Vec<Option<String>>),
 }
 
-type Work = Box<dyn FnOnce(&Engine) -> ketcher_indigo::Result<Output> + Send>;
+type Work = Box<dyn FnOnce(&Engine) -> Result<Output> + Send>;
 type Status = std::result::Result<String, Arc<ketcher_indigo::Error>>;
 
 pub struct Worker {
@@ -77,7 +83,7 @@ impl Worker {
                     // A job that panics must not take the thread along: the
                     // window would wait forever for this and all later ones.
                     Ok(e) => match catch_unwind(AssertUnwindSafe(|| work(e))) {
-                        Ok(done) => done.map_err(Error::Engine),
+                        Ok(done) => done,
                         Err(_) => Err(Error::Broken),
                     },
                     Err(e) => Err(Error::NoEngine(e.clone())),
@@ -105,12 +111,13 @@ impl Worker {
     }
 
     /// Queue work. Returns its number, by which stale results can be told.
-    pub fn run(
+    pub fn run<E: Into<Error>>(
         &mut self,
         purpose: Purpose,
-        work: impl FnOnce(&Engine) -> ketcher_indigo::Result<Output> + Send + 'static,
+        work: impl FnOnce(&Engine) -> std::result::Result<Output, E> + Send + 'static,
     ) -> u64 {
         self.next += 1;
+        let work = |e: &Engine| work(e).map_err(Into::into);
         if let Some(jobs) = &self.jobs
             && jobs.send((self.next, purpose, Box::new(work))).is_ok()
         {

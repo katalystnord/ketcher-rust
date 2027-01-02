@@ -10,6 +10,7 @@ A port of EPAM's Ketcher to Rust and egui.
   pictures of it without a screen; look at them after changing the layout.
 - Test clicks must hold the button for some frames, as `click` in
   `app/tests/window.rs` does. Shorter ones hide bugs.
+- `vendor/`: a crate that had to be changed; see the README there.
 - `tools/gen_tables.py`: regenerates `core/src/elements.rs` and
   `core/data/rings.sdf` from a Ketcher checkout. Do not edit those by hand.
 - Behavior follows upstream. When unsure, read the TypeScript source, not

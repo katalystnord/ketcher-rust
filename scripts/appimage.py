@@ -60,7 +60,8 @@ def main():
     shutil.copy(program, tree / "usr/bin/ketcher")
     for file in libraries:
         shutil.copy(file, lib)
-    for name in ("LICENSE", "NOTICE", "core/data/LICENSE-LiberationSans.txt"):
+    for name in ("LICENSE", "NOTICE", "core/data/LICENSE-LiberationSans.txt",
+                 "app/data/LICENSE-nazuchem.txt"):
         shutil.copy(ROOT / name, doc)
     shutil.copy(ROOT / "app/assets/icon.png", tree / "ketcher-rust.png")
     (tree / ".DirIcon").symlink_to("ketcher-rust.png")

@@ -26,6 +26,9 @@ fn main() {
         "text",
         "bond",
         "open",
+        "name",
+        "no-name",
+        "values",
         "menu",
         "leaving",
         "context",
@@ -122,6 +125,24 @@ fn main() {
             "open" => {
                 let text = "CCO".into();
                 h.state_mut().dialog = Some(ketcher::dialogs::Dialog::Open { text, kind: 0 });
+            }
+            "name" | "no-name" => {
+                h.state_mut().run(&ctx, "name");
+                h.run_steps(3);
+                h.event(Event::Text(
+                    if view == "name" { "penicillin G" } else { "penicilin" }.into(),
+                ));
+                h.run_steps(3);
+                settle(&mut h);
+            }
+            "values" => {
+                let text = b"CC1(C)S[C@@H]2[C@H](NC(=O)Cc3ccccc3)C(=O)N2[C@H]1C(=O)O.C1CCOC1.*CC";
+                h.state_mut().read(text, ketcher::worker::Purpose::Open);
+                settle(&mut h);
+                h.state_mut().run(&ctx, "analyse");
+                settle(&mut h);
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                h.run_steps(5);
             }
             "menu" => {
                 h.get_by_label("Single Bond (1)").click();

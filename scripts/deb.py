@@ -107,7 +107,8 @@ def main():
         (ROOT / "app/assets/icon.png").read_bytes())
     doc = "usr/share/doc/ketcher-rust"
     put(f"{doc}/copyright", COPYRIGHT)
-    for name in ("NOTICE", "core/data/LICENSE-LiberationSans.txt"):
+    for name in ("NOTICE", "core/data/LICENSE-LiberationSans.txt",
+                 "app/data/LICENSE-nazuchem.txt"):
         put(f"{doc}/{pathlib.Path(name).name}", (ROOT / name).read_bytes())
     date = time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime())
     put(f"{doc}/changelog.gz", gzip.compress(

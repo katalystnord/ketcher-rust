@@ -43,6 +43,18 @@ At run time the program loads Indigo (https://github.com/epam/Indigo),
 Copyright (C) EPAM Systems, licensed under the Apache License, Version 2.0.
 It is not part of this repository; scripts/fetch-engine.py downloads it.
 
+Chemical names come from nazuchem (https://crates.io/crates/nazuchem),
+Copyright (c) 2026 Ameyanagi and ReShiki contributors, licensed under
+(MIT OR Apache-2.0) AND MIT AND BSD-3-Clause AND BSD-2-Clause AND Python-2.0.
+It includes ports of OPSIN (Copyright 2017 Daniel Lowe) and openclatura
+(Copyright (c) 2026 lamalab-org), and parts of RDKit, SiMolecule centres and
+CPython. Its notices, and the texts of these licenses, are in
+app/data/LICENSE-nazuchem.txt. vendor/nazuchem-kernel is a part of it, changed as
+vendor/README.md says.
+
+The structures in app/data/everyday-names.tsv are from PubChem
+(https://pubchem.ncbi.nlm.nih.gov), National Library of Medicine.
+
 The test file core/tests/data/chemsketch.sk2 is "Acid 190 NA Neg.sk2" of
 "Sophorolipid MS2 fragmentation pathways - Positive and Negative" by Benjamin
 Ingham and James Winterburn (https://doi.org/10.48420/25285918.v1), licensed

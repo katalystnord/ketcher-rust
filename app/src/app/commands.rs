@@ -11,12 +11,14 @@ use ketcher_core::polymer;
 use ketcher_core::scene::Item;
 use ketcher_core::shape::Chain;
 use ketcher_core::topology::Topology;
-use ketcher_indigo::Action;
+use ketcher_indigo::{Action, Format, Input};
 
 use super::Ketcher;
 use crate::create::CreateForm;
 use crate::dialogs::{Dialog, TemplateForm};
+use crate::error::Error;
 use crate::files;
+use crate::names::{self, Names};
 use crate::worker::{Output, Purpose};
 
 /// Ketcher's own manual, for the version this is a port of.
@@ -31,6 +33,7 @@ pub(super) const TOP: &[&[Button]] = &[
         ("clear", "Clear Canvas", "Ctrl+Del"),
         ("open", "Open...", "Ctrl+O"),
         ("save", "Save As...", "Ctrl+S"),
+        ("name", "Structure from Name...", "Ctrl+Shift+N"),
     ],
     &[("copy", "Copy", "Ctrl+C"), ("paste", "Paste", "Ctrl+V"), ("cut", "Cut", "Ctrl+X")],
     &[("undo", "Undo", "Ctrl+Z"), ("redo", "Redo", "Ctrl+Shift+Z")],
@@ -446,6 +449,7 @@ impl Ketcher {
             }
             "open" => self.dialog = Some(Dialog::Open { text: String::new(), kind: 0 }),
             "save" => self.dialog = Some(Dialog::save()),
+            "name" => self.dialog = Some(Dialog::Name(Box::default())),
             "copy" => self.copy(ctx, false),
             "cut" => self.copy(ctx, true),
             "paste" => {
@@ -496,7 +500,14 @@ impl Ketcher {
                     self.dialog = Some(Dialog::chains(chains, left_out));
                     return;
                 }
-                self.dialog = Some(Dialog::values());
+                let (parts, set) = (names::parts(&part), self.settings.engine());
+                let parts = parts.into_iter().map(|p| (ket::write(&p), names::Mixture::of(&p)));
+                let (kets, mixtures): (Vec<String>, Vec<_>) = parts.unzip();
+                let job = self.worker.run(Purpose::Smiles, move |e| {
+                    let smiles = |k: &String| e.convert(k, Input::Auto, Format::Smiles, &set).ok();
+                    Ok::<_, Error>(Output::Smiles(kets.iter().map(smiles).collect()))
+                });
+                self.dialog = Some(Dialog::values(Names::Asked(job, mixtures)));
                 let (ket, set) = (ket::write(&part), self.settings.engine());
                 self.worker.run(Purpose::Values, move |e| {
                     e.calculate(&ket, &set).map(|v| Output::Values(Box::new(v)))

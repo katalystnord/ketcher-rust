@@ -80,6 +80,18 @@ Compared with Ketcher 3.23.0-rc.1.
   depth or wedges back.
   Clean Up does not go to Indigo for Haworth and Fischer projections, which
   would get crooked there: they are drawn again as what they are.
+- **Chemical names.** Structure from Name (Ctrl+Shift+N) shows the structure while
+  the name is typed; a pasted name works as well. Calculated Values names each
+  molecule, and salts as a whole. The names are made and read by the crate nazuchem
+  (`app/src/names.rs`), which knows systematic names and many old ones;
+  `app/data/everyday-names.tsv` adds others, such as aspirin and THF. A name is shown
+  only if it reads back as the same molecule, or with a note if it cannot be read.
+  It gets `rac-` or `rel-` if all centers are in one such group. Molecules of more
+  than 512 atoms, most metal complexes and fullerenes get no name. Of polymers only
+  names such as poly(ethylene) are read, not polystyrene.
+- **Words are kept from Indigo.** It reads "aspirin" as SMILES, and crashes on some
+  others, such as `18-crown-6`. What has a word in it that no SMILES has, or a ring
+  that is opened and not closed, is refused before it gets there.
 - **Perspective drawings.** The chairs among Ketcher's templates are flat pictures
   whose wedges only make the front edge heavy. All these buttons read a ring with such an
   edge by what is above and below it. Indigo reads those wedges as stereo bonds, so
