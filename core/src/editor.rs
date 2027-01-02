@@ -15,7 +15,7 @@ use crate::model::*;
 use crate::monomers::{Joint, Kinds, REACH as REACH_OF_MONOMER};
 use crate::repeat::{Bracket, Grip, NO_UNIT, OVERLAP};
 use crate::scene::{Form, Item, Options, Scene};
-use crate::shape::NoShape;
+use crate::shape::{Chain, NoShape};
 use crate::topology::Topology;
 
 /// Directions of new bonds, rings and chains snap to this step.
@@ -370,6 +370,12 @@ impl Editor {
     pub fn haworth(&mut self) -> Result<(), NoShape> {
         let parts = self.parts_in_space(None);
         self.shape_up(|s| s.haworth(&parts))
+    }
+
+    /// Draw the sugars that are selected, or all, as open chains.
+    pub fn open_chain(&mut self, how: Chain) -> Result<(), NoShape> {
+        let parts = self.parts_in_space(None);
+        self.shape_up(|s| s.open_chain(&parts, how))
     }
 
     /// Start over with another document, which cannot be undone.

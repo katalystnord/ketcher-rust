@@ -57,6 +57,8 @@ icons! {
     "3d"
     "optimize-3d"
     "haworth"
+    "fischer"
+    "open-chain"
     "turn-3d"
     "about"
     "add-image"

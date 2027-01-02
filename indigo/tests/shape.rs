@@ -3,7 +3,8 @@
 
 use ketcher_core::model::{BondStereo, Struct};
 use ketcher_core::scene::Item;
-use ketcher_core::{geom::v2, ket, library, mol, shape::NoShape};
+use ketcher_core::shape::{Chain, NoShape};
+use ketcher_core::{geom::v2, ket, library, mol};
 use ketcher_indigo::{Action, Engine, Format, Input};
 
 fn engine() -> Option<Engine> {
@@ -25,10 +26,12 @@ fn named(e: &Engine, text: &str) -> String {
 
 /// Alpha and beta sugars, with their names.
 fn sugars() -> Vec<(String, Struct)> {
+    group(&["alpha-D-Sugars", "beta-D-Sugars"])
+}
+
+fn group(names: &[&str]) -> Vec<(String, Struct)> {
     let records = mol::read_sdf(library::STRUCTURES);
-    let rings = records
-        .iter()
-        .filter(|r| r.prop("group").is_some_and(|g| g == "alpha-D-Sugars" || g == "beta-D-Sugars"));
+    let rings = records.iter().filter(|r| r.prop("group").is_some_and(|g| names.contains(&g)));
     let all = rings.map(|r| {
         let text = r.molfile.trim_start_matches(['\r', '\n']);
         let mut s = mol::read(text).unwrap();
@@ -133,6 +136,50 @@ fn chairs_of_the_library_are_the_sugars_they_are_called() {
             let h = h.collect();
             x.delete(&h);
             assert_eq!(named(&e, &mol::write(&x).unwrap()), want, "{name}, {how}");
+        }
+    }
+}
+
+/// Rings open to the chains that the library has under the same name, and those
+/// close to the same rings, but for the center that is new.
+#[test]
+fn rings_open_and_chains_close() {
+    let Some(e) = engine() else { return };
+    let chains = group(&["D-Sugars"]);
+    assert_eq!(chains.len(), 21);
+    let name = |s: &Struct| named(&e, &mol::write(s).unwrap());
+    let chain_of = |ring: &str| {
+        let ring = ring.trim().trim_start_matches("alpha-").trim_start_matches("beta-");
+        let short = ring.trim_end_matches("pyranose").trim_end_matches("furanose");
+        let (_, s) = chains.iter().find(|(n, _)| n.trim() == format!("{short}se")).expect(ring);
+        name(s)
+    };
+    let rings = group(&["alpha-D-Sugars", "beta-D-Sugars", "Sugars"]);
+    assert_eq!(rings.len(), 51);
+    let all = rings.iter().map(|(n, s)| (n, s, chain_of(n)));
+    let all = all.chain(chains.iter().map(|(n, s)| (n, s, name(s))));
+    for (n, s, want) in all {
+        for how in [Chain::Zigzag, Chain::Fischer] {
+            let mut x = s.clone();
+            x.open_chain(&s.components(), how).unwrap();
+            assert_eq!(name(&x), want, "{n}, {how:?}");
+            assert_eq!(named(&e, &ket::write(&x)), want, "{n}, {how:?}, KET");
+            let read = ket::read(&ket::write(&x)).unwrap();
+            for again in [Chain::Fischer, Chain::Zigzag] {
+                let mut y = read.clone();
+                y.open_chain(&read.components(), again).unwrap();
+                assert_eq!(name(&y), want, "{n}, {how:?}, then {again:?}");
+            }
+            let mut shape = x.clone();
+            shape.optimize_3d(&x.components()).unwrap();
+            assert_eq!(name(&shape), want, "{n}, {how:?}, then 3D");
+            let mut ring = x.clone();
+            if ring.haworth(&x.components()).is_ok() {
+                ring.open_chain(&ring.components(), Chain::Zigzag).unwrap();
+                assert_eq!(name(&ring), want, "{n}, {how:?}, closed and opened");
+            } else {
+                assert!(n.trim().ends_with("Erythrulose"), "{n} closes");
+            }
         }
     }
 }

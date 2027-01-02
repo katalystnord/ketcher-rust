@@ -33,6 +33,8 @@ fn main() {
         "3d",
         "shape",
         "haworth",
+        "fischer",
+        "open-chain",
         "copy",
         "macro",
         "macro-rna",
@@ -146,7 +148,7 @@ fn main() {
                 }
             }
             "shape" => h.state_mut().run(&ctx, "optimize-3d"),
-            "haworth" => h.state_mut().run(&ctx, "haworth"),
+            "haworth" | "fischer" | "open-chain" => h.state_mut().run(&ctx, view),
             "copy" => h.get_by_label("Ways to copy").click(),
             "zoom" => h.get_by_label("Zoom").click(),
             "macro" | "macro-rna" | "macro-chem" => {

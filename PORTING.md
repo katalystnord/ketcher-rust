@@ -63,8 +63,16 @@ Compared with Ketcher 3.23.0-rc.1.
   ring is drawn heavy. That is not written to files, but follows from the depth,
   so other programs show thin lines there.
   Drawn H atoms on the ring are left out, unless wedges tell its handedness.
+- **Open chains.** Two more buttons draw a single sugar as a chain: as a zigzag like
+  Ketcher's own chain sugars, or as a Fischer projection, with CHO at the top and
+  the H atoms shown (`core/src/shape/chain.rs`). A ring opens if its first carbon has a
+  free OH. In a Fischer projection depth says the handedness (what is to the
+  left and right is in front), so that files keep it without wedges;
+  Indigo and RDKit both read that. The Haworth button closes a chain again, to a
+  six-membered ring if it is an aldose that can, else to a five-membered one. The
+  chain does not say whether the new center is alpha or beta: it gets a wavy bond.
 - **Perspective drawings.** The chairs among Ketcher's templates are flat pictures
-  whose wedges only make the front edge heavy. Both buttons read a ring with such an
+  whose wedges only make the front edge heavy. All these buttons read a ring with such an
   edge by what is above and below it. Indigo reads those wedges as stereo bonds, so
   SMILES made from the template itself are wrong at some centers.
 - **Repeating units with brackets on the bonds.** The button under the S-group

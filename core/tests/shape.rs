@@ -5,7 +5,7 @@ use std::f64::consts::PI;
 use ketcher_core::editor::{Editor, Pointer, Tool};
 use ketcher_core::geom::v2;
 use ketcher_core::model::*;
-use ketcher_core::shape::NoShape;
+use ketcher_core::shape::{Chain, NoShape};
 use ketcher_core::{library, mol};
 
 fn sugar(group: &str, name: &str) -> Struct {
@@ -53,6 +53,11 @@ fn ring(s: &Struct) -> Vec<Id> {
     let mut path = vec![o];
     assert!(on(&mut path, &near));
     path
+}
+
+fn near_oxygens(s: &Struct, id: Id) -> usize {
+    let is_oxygen = |o: &Id| s.atoms.get(*o).unwrap().label == "O";
+    s.atoms.ids().filter(is_oxygen).filter(|o| s.bond_between(*o, id).is_some()).count()
 }
 
 fn torsion(p: [[f64; 3]; 4]) -> f64 {
@@ -116,6 +121,56 @@ fn pyranoses_are_chairs() {
         }
     }
     assert_eq!(count, 24);
+}
+
+#[test]
+fn glucose_is_right_left_right_right_in_a_fischer_projection() {
+    for (group, name) in [
+        ("alpha-D-Sugars", "alpha-D-Glucopyranose"),
+        ("Sugars", "alpha-D-Glucopyranose"),
+        ("D-Sugars", "D-Glucose"),
+    ] {
+        let mut s = sugar(group, name);
+        s.open_chain(&s.components(), Chain::Fischer).unwrap();
+        let mut names: Vec<_> = s.sgroups.values().map(|g| g.name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["CH2OH", "CHO"]);
+        let mut sides = Vec::new();
+        for b in s.bonds.values() {
+            let (a, z) = (s.atoms.get(b.begin).unwrap(), s.atoms.get(b.end).unwrap());
+            let (c, o) = if a.label == "C" { (a, z) } else { (z, a) };
+            if o.label == "O" && (o.pos.y - c.pos.y).abs() < 0.01 {
+                sides.push((o.pos.y, if o.pos.x > c.pos.x { 'R' } else { 'L' }));
+            }
+        }
+        sides.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(sides.iter().map(|s| s.1).collect::<String>(), "RLRR", "{group}");
+    }
+}
+
+#[test]
+fn what_is_no_single_sugar_does_not_open() {
+    // A glycoside has no free OH at its first carbon.
+    let mut s = sugar("alpha-D-Sugars", "alpha-D-Glucopyranose");
+    let ring = ring(&s);
+    let is_first = |id: Id| s.bonds_of(id).len() == 3 && near_oxygens(&s, id) == 2;
+    let first = ring.into_iter().find(|id| is_first(*id)).unwrap();
+    let oh = s.atoms.ids().find(|o| {
+        s.atoms.get(*o).unwrap().label == "O"
+            && s.bonds_of(*o).len() == 1
+            && s.bond_between(*o, first).is_some()
+    });
+    let methyl = s.atoms.add(Atom::new("C", v2(20.0, 0.0)));
+    s.bonds.add(Bond::new(oh.unwrap(), methyl, BondKind::Single, BondStereo::None));
+    assert_eq!(s.open_chain(&s.components(), Chain::Zigzag), Err(NoShape::NoChain));
+    for name in ["Benzene", "Cyclohexane"] {
+        let records = mol::read_sdf(library::RINGS);
+        let r = records.iter().find(|r| r.molfile.trim_start().starts_with(name)).unwrap();
+        let mut s = mol::read(r.molfile.trim_start_matches(['\r', '\n'])).unwrap();
+        let old = s.clone();
+        assert_eq!(s.open_chain(&s.components(), Chain::Fischer), Err(NoShape::NoChain));
+        assert!(s == old);
+    }
 }
 
 #[test]

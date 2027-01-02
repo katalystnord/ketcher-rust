@@ -9,6 +9,7 @@ use ketcher_core::ket;
 use ketcher_core::model::{Atom, BondKind, BondStereo, Brackets, ShapeMode, Struct};
 use ketcher_core::polymer;
 use ketcher_core::scene::Item;
+use ketcher_core::shape::Chain;
 use ketcher_core::topology::Topology;
 use ketcher_indigo::Action;
 
@@ -45,6 +46,8 @@ pub(super) const TOP: &[&[Button]] = &[
         ("expand-monomers", "Expand monomers to atoms", ""),
         ("optimize-3d", "3D Optimization", ""),
         ("haworth", "Haworth Projection", ""),
+        ("fischer", "Fischer Projection", ""),
+        ("open-chain", "Open Chain", ""),
         ("3d", "3D Viewer", ""),
     ],
     // The last group is on the right.
@@ -539,6 +542,16 @@ impl Ketcher {
             "haworth" => {
                 if let Err(why) = self.editor.haworth() {
                     self.say("Haworth Projection", why.text());
+                }
+            }
+            "fischer" => {
+                if let Err(why) = self.editor.open_chain(Chain::Fischer) {
+                    self.say("Fischer Projection", why.text());
+                }
+            }
+            "open-chain" => {
+                if let Err(why) = self.editor.open_chain(Chain::Zigzag) {
+                    self.say("Open Chain", why.text());
                 }
             }
             "3d" => self.dialog = Some(Dialog::View3d(Box::default())),

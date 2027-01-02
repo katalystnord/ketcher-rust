@@ -1,5 +1,5 @@
 //! Shapes in space: a simple 3D structure from a flat drawing, and sugars as
-//! Haworth projections.
+//! Haworth projections or open chains.
 //!
 //! The 3D structure is for looking at, not for energies. Springs keep bonds,
 //! angles and planes, atoms push each other away, and every stereocenter that
@@ -8,6 +8,10 @@
 //! centers open do wedges stay at the others, since depth says something about
 //! all of them. Such a structure is a flat picture of the shape, because Indigo
 //! misreads wedges between atoms that have depth.
+
+mod chain;
+
+pub use chain::Chain;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::f64::consts::PI;
@@ -128,6 +132,7 @@ pub enum NoShape {
     /// Wedges at atoms that are flat or straight, as in allenes and biaryls.
     Axial,
     NoSugar,
+    NoChain,
 }
 
 impl NoShape {
@@ -140,7 +145,14 @@ impl NoShape {
             NoShape::Axial => {
                 "Wedges at double bonds or aromatic rings cannot be kept in a 3D structure."
             }
-            NoShape::NoSugar => "There is no sugar ring here: five or six atoms, one of them O.",
+            NoShape::NoSugar => {
+                "There is no sugar here: a ring of five or six atoms, one of them O, or a \
+                 chain that can close to one."
+            }
+            NoShape::NoChain => {
+                "This needs a single sugar: a ring whose first carbon has a free OH, or a \
+                 chain with a C=O."
+            }
         }
     }
 }
@@ -170,6 +182,8 @@ struct Balls {
     open: Vec<usize>,
     /// Wedges at atoms that are not tetrahedral.
     is_axial: bool,
+    /// To be drawn flat, with wedges.
+    is_flat: bool,
 }
 
 impl Balls {
@@ -226,6 +240,7 @@ impl Balls {
             hands: Vec::new(),
             open: Vec::new(),
             is_axial: false,
+            is_flat: false,
         };
         b.rings = small_rings(&b.near, b.bonds.iter().map(|(a, z, _)| (*a, *z)));
         b.find_forms();
@@ -972,8 +987,17 @@ impl Struct {
         Ok(())
     }
 
-    /// Draw the sugars of these parts as Haworth projections.
+    /// Draw the sugars of these parts as Haworth projections. Chains close.
     pub fn haworth(&mut self, parts: &[BTreeSet<Id>]) -> Result<(), NoShape> {
+        let mut new = self.clone();
+        let parts: Vec<_> =
+            parts.iter().map(|p| new.close_chain(p).unwrap_or_else(|| p.clone())).collect();
+        new.project(&parts)?;
+        *self = new;
+        Ok(())
+    }
+
+    fn project(&mut self, parts: &[BTreeSet<Id>]) -> Result<(), NoShape> {
         let mut all = Vec::new();
         for part in parts {
             let b = Balls::new(self, part);
@@ -1006,13 +1030,16 @@ impl Struct {
         let rings = sugar_rings(b);
         let extra = (0..b.ids.len()).filter(|i| {
             let on_ring = b.near[*i].iter().any(|j| rings.iter().any(|r| r.contains(j)));
-            let is_plain = self.atoms.get(b.ids[*i]).is_some_and(|a| {
-                a.label == "H" && a.charge == 0 && a.isotope == Atom::new("H", a.pos).isotope
-            });
-            is_plain && on_ring && b.near[*i].len() == 1
+            self.is_plain_hydrogen(b.ids[*i]) && on_ring && b.near[*i].len() == 1
         });
         let extra = extra.map(|i| Item::Atom(b.ids[i])).collect();
         self.delete(&extra);
+    }
+
+    fn is_plain_hydrogen(&self, id: Id) -> bool {
+        self.atoms.get(id).is_some_and(|a| {
+            a.label == "H" && a.charge == 0 && a.isotope == Atom::new("H", a.pos).isotope
+        })
     }
 
     /// Whether any atom of this part is before or behind another.
@@ -1056,7 +1083,7 @@ impl Struct {
             }
             is_marked |= bond.stereo == BondStereo::Either;
         }
-        if b.open.is_empty() && !is_marked {
+        if b.open.is_empty() && !is_marked && !b.is_flat {
             return;
         }
         for (i, near, sign) in &b.hands {
@@ -1121,7 +1148,9 @@ impl Struct {
             let score = side.abs()
                 * if is_between { 0.5 } else { 1.0 }
                 * if b.ring_size(&[i, *j]).is_some() { 0.02 } else { 1.0 }
-                * if is_center { 0.1 } else { 1.0 };
+                * if is_center { 0.1 } else { 1.0 }
+                // In chains, the OH groups have them.
+                * if b.is_flat && b.number[*j] == 6 { 0.1 } else { 1.0 };
             if best.as_ref().is_none_or(|(s, ..)| score > *s) {
                 best =
                     Some((score, id, if side > 0.0 { BondStereo::Up } else { BondStereo::Down }));

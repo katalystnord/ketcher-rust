@@ -296,6 +296,14 @@ fn a_drawing_gets_a_shape_that_turns_on_the_canvas() {
     h.run_steps(3);
     assert!(h.state().dialog.is_some());
     assert!(h.state().editor.doc == flat);
+    for button in ["Fischer Projection", "Open Chain"] {
+        h.state_mut().dialog = None;
+        h.run_steps(3);
+        h.get_by_label(button).click();
+        h.run_steps(3);
+        assert!(h.state().dialog.is_some(), "{button}");
+        assert!(h.state().editor.doc == flat);
+    }
 }
 
 #[test]
