@@ -5,6 +5,7 @@ use std::f64::consts::PI;
 use ketch_core::editor::{Editor, Pointer, Tool};
 use ketch_core::geom::v2;
 use ketch_core::model::*;
+use ketch_core::scene::{Options, Scene};
 use ketch_core::shape::{Chain, NoShape};
 use ketch_core::{library, mol};
 
@@ -278,4 +279,82 @@ fn a_drag_turns_and_one_undo_takes_it_back() {
     assert!(e.doc != shape);
     e.undo();
     assert!(e.doc == shape);
+}
+
+/// A flat drawing from bonds between carbons; double ones are negative.
+fn carbons(at: &[(f64, f64)], bonds: &[(i32, i32)]) -> Struct {
+    let mut s = Struct::default();
+    let ids: Vec<Id> = at.iter().map(|(x, y)| s.atoms.add(Atom::new("C", v2(*x, *y)))).collect();
+    for (a, b) in bonds {
+        let kind = if *b < 0 { BondKind::Double } else { BondKind::Single };
+        s.bonds.add(Bond::new(
+            ids[*a as usize],
+            ids[b.unsigned_abs() as usize],
+            kind,
+            BondStereo::None,
+        ));
+    }
+    s
+}
+
+fn hexagon() -> Vec<(f64, f64)> {
+    (0..6).map(|i| (i as f64 * PI / 3.0).sin_cos()).collect()
+}
+
+const HEXAGON: [(i32, i32); 6] = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 0)];
+
+/// How many wavy bonds 3D optimization makes of it, and whether it has depth.
+fn wavy(s: &Struct) -> (usize, bool) {
+    let mut s = s.clone();
+    s.optimize_3d(&s.components()).unwrap();
+    let is_wavy = |b: &&Bond| b.stereo == BondStereo::Either;
+    (s.bonds.values().filter(is_wavy).count(), s.atoms.values().any(|a| a.z.abs() > 0.1))
+}
+
+#[test]
+fn only_centers_that_are_open_get_wavy_bonds() {
+    let with = |more: &[(f64, f64)], bonds: &[(i32, i32)]| {
+        let at = [hexagon(), more.to_vec()].concat();
+        carbons(&at, &[&HEXAGON[..], bonds].concat())
+    };
+    let methyl = (0.0, 2.0);
+    assert_eq!(wavy(&with(&[methyl], &[(0, 6)])), (0, true), "methylcyclohexane");
+    let both = with(&[methyl, (0.0, -2.0)], &[(0, 6), (3, 7)]);
+    assert_eq!(wavy(&both), (2, false), "1,4-dimethylcyclohexane");
+    // The one-atom bridge goes from 0 to 3.
+    let bridge = (0.2, 0.1);
+    assert_eq!(wavy(&with(&[bridge], &[(0, 6), (3, 6)])), (0, true), "norbornane");
+    let at = [hexagon(), vec![bridge]].concat();
+    let mut ene = HEXAGON.to_vec();
+    ene[1] = (1, -2);
+    ene.extend([(0, 6), (3, 6)]);
+    assert_eq!(wavy(&carbons(&at, &ene)), (0, true), "norbornene");
+    let top = with(&[bridge, (1.0, 0.6)], &[(0, 6), (3, 6), (6, 7)]);
+    assert_eq!(wavy(&top), (0, true), "7-methylnorbornane");
+    // Syn or anti to the double bond.
+    let at = [hexagon(), vec![bridge, (1.0, 0.6)]].concat();
+    ene.push((6, 7));
+    assert!(wavy(&carbons(&at, &ene)).0 > 0, "7-methylnorbornene");
+    let side = with(&[bridge, (1.8, 1.0)], &[(0, 6), (3, 6), (1, 7)]);
+    assert!(wavy(&side).0 > 0, "2-methylnorbornane");
+    // Two rings with a side in common, one of three atoms: only cis.
+    let small = with(&[(1.9, 1.0)], &[(1, 6), (2, 6)]);
+    assert_eq!(wavy(&small), (0, true), "norcarane");
+    let mut s = small;
+    s.optimize_3d(&s.components()).unwrap();
+    // The ring of three is to one side of both: 0 and 3 are on the other.
+    let p: Vec<_> = s.atoms.ids().map(|id| place(&s, id)).collect();
+    let turned = torsion([p[0], p[1], p[2], p[3]]);
+    assert!(turned.abs() < 40.0, "{turned}");
+}
+
+/// C is written where two bonds look like one, but not for how a molecule is turned.
+#[test]
+fn no_carbon_is_written_where_the_bonds_only_look_straight() {
+    let mut s = carbons(&[(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)], &[(0, 1), (1, 2)]);
+    let middle = s.atoms.ids().nth(1).unwrap();
+    let is_written = |s: &Struct| Scene::new(s, &Options::default()).labels.contains_key(&middle);
+    assert!(is_written(&s));
+    s.atoms.get_mut(middle).unwrap().z = 0.6;
+    assert!(!is_written(&s));
 }

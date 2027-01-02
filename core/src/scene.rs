@@ -518,6 +518,22 @@ impl Builder<'_> {
             && bx.stereo == BondStereo::None
             && by.stereo == BondStereo::None
             && hx.dir.cross(hy.dir).abs() < 0.2
+            && self.is_straight(hx, hy)
+    }
+
+    /// Whether two bonds of an atom go straight on in space as well, where a
+    /// turned molecule may only look so.
+    fn is_straight(&self, x: &HalfBond, y: &HalfBond) -> bool {
+        let to = |h: &HalfBond| {
+            let (a, z) = (self.s.atoms.get(h.begin)?, self.s.atoms.get(h.end)?);
+            let d = z.pos - a.pos;
+            Some([d.x, d.y, z.z - a.z])
+        };
+        let Some((a, b)) = to(x).zip(to(y)) else { return true };
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let size = (dot(a, a) * dot(b, b)).sqrt();
+        // The same limit: a sine of 0.2.
+        size == 0.0 || 1.0 - (dot(a, b) / size).powi(2) < 0.04
     }
 
     fn hydrogen_on_left(&self, id: Id, a: &Atom) -> bool {

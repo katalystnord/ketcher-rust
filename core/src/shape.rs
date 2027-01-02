@@ -411,30 +411,84 @@ impl Balls {
             };
             class = (0..class.len()).map(of).collect();
         }
+        let has_hand = |i: usize| self.hands.iter().any(|(c, ..)| *c == i);
         let kinds = |i: usize| {
             let all: BTreeSet<u64> = self.near[i].iter().map(|j| class[*j]).collect();
-            let is_candidate = self.form[i] == Form::Tetrahedral
-                && self.near[i].len() == 4
-                && !self.hands.iter().any(|(c, ..)| *c == i);
-            if is_candidate { all.len() } else { 0 }
+            let is_center = self.form[i] == Form::Tetrahedral && self.near[i].len() == 4;
+            if is_center { all.len() } else { 0 }
         };
-        let in_ring = |i: usize| self.rings.iter().any(|r| r.contains(&i));
-        let may_be_trans = |i: usize| {
-            let outside = |j: &usize| self.ring_size(&[i, *j]).is_none();
-            kinds(i) == 3
-                && in_ring(i)
-                && self.near[i].iter().any(|j| {
-                    (*j < self.ids.len() && outside(j)) || (kinds(*j) == 3 && !outside(j))
-                })
+        let outside = |i: usize, j: usize| self.ring_size(&[i, j]).is_none();
+        // An atom of a ring with something above it, and other things below.
+        let has_sides = |i: usize| {
+            let out: Vec<u64> =
+                self.near[i].iter().filter(|j| outside(i, **j)).map(|j| class[*j]).collect();
+            kinds(i) >= 3
+                && self.rings.iter().any(|r| r.contains(&i))
                 // A CH2 or C(CH3)2 is the same on both sides.
-                && {
-                    let out: Vec<u64> =
-                        self.near[i].iter().filter(|j| outside(j)).map(|j| class[*j]).collect();
-                    out.len() < 2 || out[0] != out[1]
-                }
+                && (out.len() < 2 || out[0] != out[1])
         };
-        let is_open = |i: &usize| kinds(*i) == 4 || may_be_trans(*i);
-        self.open = (0..self.ids.len()).filter(is_open).collect();
+        // Bridgeheads that can only be one way round to each other.
+        let mut tied: BTreeSet<(usize, usize)> = BTreeSet::new();
+        // Of those, the ones that are each other's mirror image.
+        let mut alike: BTreeMap<(usize, usize), [Vec<usize>; 3]> = BTreeMap::new();
+        for ring in &self.rings {
+            for (m, i) in ring.iter().enumerate() {
+                for (n, j) in ring.iter().enumerate().skip(m + 1) {
+                    if !has_sides(*i) || !has_sides(*j) {
+                        continue;
+                    }
+                    let Some(bridges) = self.bridges(ring, m, n) else { continue };
+                    tied.extend([(*i, *j), (*j, *i)]);
+                    let ends = |b: &Vec<usize>| {
+                        b.first().zip(b.last()).is_none_or(|(a, z)| class[*a] == class[*z])
+                    };
+                    if class[*i] == class[*j] && bridges.iter().all(ends) {
+                        alike.entry((*i.min(j), *i.max(j))).or_insert(if i < j {
+                            bridges
+                        } else {
+                            bridges.map(|b| b.into_iter().rev().collect())
+                        });
+                    }
+                }
+            }
+        }
+        // Cis or trans takes a second one in the ring that it can be that to. A
+        // bridgehead is none if its bridges are the same.
+        let is_partner = |i: usize, j: usize| {
+            let is_bridgehead = tied.iter().any(|(a, _)| *a == j);
+            i != j && has_sides(j) && !tied.contains(&(i, j)) && (!is_bridgehead || kinds(j) == 4)
+        };
+        let may_be_trans = |i: usize| {
+            let mut rings = self.rings.iter().filter(|r| r.contains(&i));
+            has_sides(i) && rings.any(|r| r.iter().any(|j| is_partner(i, *j)))
+        };
+        let is_alike = |i: usize| alike.keys().any(|(a, z)| *a == i || *z == i);
+        let is_open = |i: &usize| {
+            !has_hand(*i) && !is_alike(*i) && (kinds(*i) == 4 || kinds(*i) == 3 && may_be_trans(*i))
+        };
+        let mut open: Vec<usize> = (0..self.ids.len()).filter(is_open).collect();
+        // A pair of mirror images has one form only, but that can be one way or the
+        // other to further centers.
+        if alike.len() > 1 || !open.is_empty() || !self.hands.is_empty() {
+            let pairs = alike.keys().flat_map(|(a, z)| [*a, *z]);
+            open.extend(pairs.filter(|i| kinds(*i) == 4 && !has_hand(*i)));
+            open.sort_unstable();
+            open.dedup();
+        } else if let Some(((a, z), bridges)) = alike.pop_first()
+            && bridges.iter().any(Vec::is_empty)
+        {
+            // Nothing else would keep a ring of three from being trans.
+            let side = |i: usize, other: usize, end: fn(&Vec<usize>) -> Option<&usize>| {
+                let ways = bridges.each_ref().map(|b| end(b).copied().unwrap_or(other));
+                let rest = self.near[i].iter().find(|j| !ways.contains(j))?;
+                Some([ways[0], ways[1], ways[2], *rest])
+            };
+            let ends = side(a, z, |b| b.first()).zip(side(z, a, |b| b.last()));
+            if let Some((one, other)) = ends {
+                self.hands.extend([(a, one, 1.0), (z, other, -1.0)]);
+            }
+        }
+        self.open = open;
     }
 
     /// What is known of centers, for these atoms. Centers that do not have the
@@ -485,6 +539,43 @@ impl Balls {
     }
 
     /// Ring of these three atoms in a row, the smallest.
+    /// The atoms of the three ways between two atoms of a ring, if these are so
+    /// short that the two can only be one way round to each other.
+    fn bridges(&self, ring: &[usize], m: usize, n: usize) -> Option<[Vec<usize>; 3]> {
+        let one = ring[m + 1..n].to_vec();
+        let other: Vec<usize> = ring[m + 1..].iter().chain(&ring[..m]).copied().collect();
+        // From the first one backward round the ring to the second.
+        let mut other: Vec<usize> = other.into_iter().filter(|i| !one.contains(i)).collect();
+        other.retain(|i| *i != ring[n]);
+        other.reverse();
+        let (from, to) = (ring[m], ring[n]);
+        // The shortest way outside of this ring.
+        let mut before = BTreeMap::from([(from, from)]);
+        let mut queue = VecDeque::from([from]);
+        while let Some(i) = queue.pop_front() {
+            for j in &self.near[i] {
+                let is_free = *j == to && i != from || !ring.contains(j);
+                if is_free && !before.contains_key(j) {
+                    before.insert(*j, i);
+                    queue.push_back(*j);
+                }
+            }
+        }
+        let mut third = Vec::new();
+        let mut i = *before.get(&to)?;
+        while i != from {
+            third.push(i);
+            i = before[&i];
+        }
+        third.reverse();
+        let all = [one, other, third];
+        let atoms: usize = all.iter().map(Vec::len).sum();
+        // Side by side they can be cis or trans, except on a ring of three.
+        let mut sizes = all.each_ref().map(Vec::len);
+        sizes.sort_unstable();
+        (atoms <= 10 && (sizes[0] > 0 || sizes[1] == 1)).then_some(all)
+    }
+
     fn ring_size(&self, all: &[usize]) -> Option<usize> {
         let with = self.rings.iter().filter(|r| all.iter().all(|i| r.contains(i)));
         with.map(Vec::len).min()

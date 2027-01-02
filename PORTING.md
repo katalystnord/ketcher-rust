@@ -60,6 +60,8 @@ Compared with Ketcher 3.23.0-rc.1.
   the others keep wedges, the open ones get a wavy bond, and the picture stays flat,
   because Indigo misreads wedges between atoms that have depth. Wedges at double
   bonds and aromatic rings (allenes, biaryls) are refused. At most 150 atoms.
+  An atom of a ring counts as open only if there is a second one that it can be cis or
+  trans to; bridgeheads with one possible form, as in norbornane, get that form.
 - **Haworth projections.** The button beside it draws furanoses and pyranoses that
   way, with the rings of disaccharides and longer chains linked up. The front of such a
   ring is drawn heavy. That is not written to files, but follows from the depth,
